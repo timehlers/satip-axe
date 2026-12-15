@@ -47,9 +47,9 @@ convert() {
             print "KMODULES kept: supported USB serial, filesystem and NLS modules only" > report
         else if (key=="DEMUXTS_OLD")
             print "Legacy (kept, inactive): " key > report
-        else if (key ~ /^(TELNETD|INETD|OSCAMD|MINISATIP|MINISATIP_OPTS|STV6210_BAMP)$/)
-            print "Not applied by Stage 89 (kept): " key > report
-        else if (key !~ /^(HOSTNAME|IPV4|IPV4_NETMASK|IPV4_BROADCAST|IPV4_GATEWAY|ETH_MTU|ETH_TXQUEUELEN|NTPD_OPTS|SYSLOGD_OPTS|DROPBEAR|CROND|CUSTOMD|EARLY_CUSTOMD|NFSD|NFSD_HOTPLUG_EXPORT|TTYUSB[0-9]+_(DEV|NAME))$/)
+        else if (key ~ /^(TELNETD|INETD|STV6210_BAMP)$/)
+            print "Not applied (kept): " key > report
+        else if (key !~ /^(OSCAMD|NFS_SHARE|MINISATIP|MINISATIP_OPTS|HOSTNAME|IPV4|IPV4_NETMASK|IPV4_BROADCAST|IPV4_GATEWAY|ETH_MTU|ETH_TXQUEUELEN|NTPD_OPTS|SYSLOGD_OPTS|DROPBEAR|CROND|CUSTOMD|EARLY_CUSTOMD|NFSD|NFSD_HOTPLUG_EXPORT|TTYUSB[0-9]+_(DEV|NAME))$/)
             print "Other setting kept: " key > report
         print
     }

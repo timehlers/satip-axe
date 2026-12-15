@@ -1,5 +1,6 @@
 # Parse the whitespace-separated MINISATIP_OPTS used by the firmware.
 read_quad_unicable() {
+    quad_dvbapi=
     quad_playlist=
     quad_threshold=
     quad_buffer=
@@ -18,6 +19,7 @@ read_quad_unicable() {
         [ "$#" -ge 2 ] || { echo "Missing value for $1" >&2; return 1; }
         case "$2" in ''|-*) echo "Missing value for $1" >&2; return 1 ;; esac
         case "$1" in
+            -o) quad_dvbapi=$2 ;;
             -p) quad_playlist=$2 ;;
             -H) quad_threshold=$2 ;;
             -b) quad_buffer=$2 ;;
