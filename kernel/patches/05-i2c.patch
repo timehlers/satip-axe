@@ -1,0 +1,142 @@
+--- a/drivers/i2c/busses/Kconfig
++++ b/drivers/i2c/busses/Kconfig
+@@ -1120,7 +1120,7 @@
+ 
+ config I2C_ST
+ 	tristate "STMicroelectronics SSC I2C support"
+-	depends on ARCH_STI || COMPILE_TEST
++	depends on ARCH_STI || CPU_SUBTYPE_STX7108 || COMPILE_TEST
+ 	help
+ 	  Enable this option to add support for STMicroelectronics SoCs
+ 	  hardware SSC (Synchronous Serial Controller) as an I2C controller.
+--- a/drivers/i2c/busses/i2c-st.c
++++ b/drivers/i2c/busses/i2c-st.c
+@@ -192,6 +192,7 @@
+ 	u32			sda_min_width_us;
+ 	struct st_i2c_client	client;
+ 	bool			busy;
++	bool			stx7108;
+ };
+ 
+ static inline void st_i2c_set_bits(void __iomem *reg, u32 mask)
+@@ -273,6 +274,18 @@
+ 	u32 val, ns_per_clk;
+ 	struct st_i2c_timings *t = &i2c_timings[i2c_dev->mode];
+ 
++	/* IDL4K board setup already programmed and checked the STM timings.
++	 * As in iic_ssc_reset(), reset the FIFOs without changing timings.
++	 */
++	if (i2c_dev->stx7108) {
++		st_i2c_flush_rx_fifo(i2c_dev);
++		writel_relaxed(0x3f8, i2c_dev->base + SSC_CTL);
++		writel_relaxed(0x1b78, i2c_dev->base + SSC_CTL);
++		writel_relaxed(SSC_I2C_I2CM, i2c_dev->base + SSC_I2C);
++		writel_relaxed(0xdc0, i2c_dev->base + SSC_CLR);
++		return;
++	}
++
+ 	st_i2c_soft_reset(i2c_dev);
+ 
+ 	val = SSC_CLR_REPSTRT | SSC_CLR_NACK | SSC_CLR_SSCARBL |
+@@ -380,6 +393,8 @@
+ 	}
+ 
+ 	dev_err(i2c_dev->dev, "bus not free (status = 0x%08x)\n", sta);
++	if (i2c_dev->stx7108)
++		return -EBUSY;
+ 
+ 	ret = i2c_recover_bus(&i2c_dev->adap);
+ 	if (ret) {
+@@ -573,12 +588,12 @@
+ 	sta = readl_relaxed(i2c_dev->base + SSC_STA);
+ 
+ 	/* Use __fls() to check error bits first */
+-	it = __fls(sta & ien);
+-	if (it < 0) {
++	if (!(sta & ien)) {
+ 		dev_dbg(i2c_dev->dev, "spurious it (sta=0x%04x, ien=0x%04x)\n",
+ 				sta, ien);
+ 		return IRQ_NONE;
+ 	}
++	it = __fls(sta & ien);
+ 
+ 	switch (1 << it) {
+ 	case SSC_STA_TE:
+@@ -713,6 +728,13 @@
+ 	struct st_i2c_dev *i2c_dev = i2c_get_adapdata(i2c_adap);
+ 	int ret, i;
+ 
++	/* IDL4K system bus: only 24C64 random reads, never page writes. */
++	if (i2c_dev->stx7108 && i2c_adap->nr == 1 &&
++	    (num != 2 || msgs[0].addr != 0x50 || msgs[1].addr != 0x50 ||
++	     (msgs[0].flags & ~I2C_M_DMA_SAFE) || msgs[0].len != 2 ||
++	     (msgs[1].flags & ~I2C_M_DMA_SAFE) != I2C_M_RD || !msgs[1].len))
++		return -EOPNOTSUPP;
++
+ 	i2c_dev->busy = true;
+ 
+ 	ret = clk_prepare_enable(i2c_dev->clk);
+@@ -728,6 +750,25 @@
+ 	for (i = 0; (i < num) && !ret; i++)
+ 		ret = st_i2c_xfer_msg(i2c_dev, &msgs[i], i == 0, i == num - 1);
+ 
++	if (i2c_dev->stx7108) {
++		void __iomem *base = i2c_dev->base;
++
++		if (ret) {
++			dev_err(i2c_dev->dev, "msg %d rc=%d sta=%x ien=%x rx=%x\n",
++				i - 1, ret, readl(base + SSC_STA), readl(base + SSC_IEN),
++				readl(base + SSC_RX_FSTAT));
++			disable_irq(i2c_dev->irq);
++		}
++		writel(0, base + SSC_IEN);
++		writel(SSC_I2C_I2CM, base + SSC_I2C);
++		writel(0x1ff, base + SSC_TBUF);
++		writel(0x278, base + SSC_CTL);
++		writel(0xdc0, base + SSC_CLR);
++		readl(base + SSC_IEN);
++		if (ret)
++			enable_irq(i2c_dev->irq);
++	}
++
+ 	pinctrl_pm_select_idle_state(i2c_dev->dev);
+ 
+ 	clk_disable_unprepare(i2c_dev->clk);
+@@ -813,13 +854,12 @@
+ 	if (IS_ERR(i2c_dev->base))
+ 		return PTR_ERR(i2c_dev->base);
+ 
+-	i2c_dev->irq = irq_of_parse_and_map(np, 0);
+-	if (!i2c_dev->irq) {
+-		dev_err(&pdev->dev, "IRQ missing or invalid\n");
+-		return -EINVAL;
+-	}
++	i2c_dev->stx7108 = !np && IS_ENABLED(CONFIG_CPU_SUBTYPE_STX7108);
++	i2c_dev->irq = platform_get_irq(pdev, 0);
++	if (i2c_dev->irq < 0)
++		return i2c_dev->irq;
+ 
+-	i2c_dev->clk = of_clk_get_by_name(np, "ssc");
++	i2c_dev->clk = devm_clk_get(&pdev->dev, "ssc");
+ 	if (IS_ERR(i2c_dev->clk)) {
+ 		dev_err(&pdev->dev, "Unable to request clock\n");
+ 		return PTR_ERR(i2c_dev->clk);
+@@ -855,13 +895,16 @@
+ 	adap->timeout = 2 * HZ;
+ 	adap->retries = 0;
+ 	adap->algo = &st_i2c_algo;
+-	adap->bus_recovery_info = &st_i2c_recovery_info;
++	if (!i2c_dev->stx7108)
++		adap->bus_recovery_info = &st_i2c_recovery_info;
+ 	adap->dev.parent = &pdev->dev;
+ 	adap->dev.of_node = pdev->dev.of_node;
+ 
+ 	init_completion(&i2c_dev->complete);
+ 
+-	ret = i2c_add_adapter(adap);
++	adap->nr = pdev->id;
++	ret = i2c_dev->stx7108 ? i2c_add_numbered_adapter(adap) :
++				 i2c_add_adapter(adap);
+ 	if (ret)
+ 		return ret;
+ 
