@@ -25,15 +25,18 @@ This downloads Linux 6.12.121, verifies the archive, applies the patches in
 set `LINUX_ARCHIVE` to its absolute path. Start with a fresh `out/`
 directory after changing patches or after an interrupted extraction.
 
-The DVB module requires a private copy of the XP70 firmware from your own
-IDL4K 1.25.0.157 installation. The extractor checks the module hash and
-section descriptors before writing any payload.
+The kernel build automatically extracts the XP70 transport processor firmware
+from the original `firmware/idl4k-1.25.0.157.bin` carried over from
+`legacy-2.6`. No separate STAPI installation is needed. The extractor checks
+the image and embedded module SHA-256 hashes and all five section descriptors.
+Run `python3 tools/verify-tp2.py` to print the section hashes independently.
+The vendor image is a firmware source only; its Linux drivers are not installed.
 
 ```sh
-export STAPI=/absolute/path/to/stapi_core_stripped.ko
 make -j4 kernel
 ```
 
 Kernel and in-tree modules are under `out/build/`; the external FLEX and
-watchdog modules are under `out/modules/`. Keep generated firmware headers,
-modules containing the payload and images private. Do not commit `out/`.
+watchdog modules are under `out/modules/`. Do not commit `out/`.
+Check redistribution rights for the vendor image and derived firmware
+before publishing a release.
