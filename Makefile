@@ -6,6 +6,7 @@ build := $(CURDIR)/out/build
 payload := $(src)/drivers/media/dvb-frontends/tp2_payload.h
 firmware := firmware/idl4k-1.25.0.157.bin
 
+.DEFAULT_GOAL := kernel
 .PHONY: prepare kernel-config kernel
 prepare: $(src)/.axe-prepared
 
@@ -26,3 +27,27 @@ kernel: kernel-config $(payload)
 	mkdir -p out/modules
 	cp kernel/modules/Kbuild kernel/modules/*.c out/modules/
 	$(MAKE) -C $(src) O=$(build) M=$(CURDIR)/out/modules modules
+
+packages := base tools admin editor minisatip sat nfs
+programs := $(patsubst tools/target/%.c,out/userspace/bin/%,$(wildcard tools/target/*.c))
+.PHONY: userspace release
+userspace: $(packages:%=out/pkg/%.done) $(programs)
+
+out/pkg/%.done: packages/%.sh packages/build.sh packages/sources
+	sh packages/build.sh $*
+	touch $@
+
+out/pkg/base.done: configs/busybox.config $(wildcard patches/busybox*.patch)
+out/pkg/tools.done: configs/dropbear.h
+out/pkg/nfs.done: patches/nfs-utils-musl.patch
+
+out/userspace/bin/%: tools/target/%.c | prepare
+	mkdir -p $(@D)
+	$(CROSS_COMPILE)gcc -Os -static -s -D__user= -I$(src)/include/uapi/mtd $< -o $@
+
+release: kernel userspace
+	python3 tools/rootfs.py
+	$(MAKE) -C $(src) O=$(build) CONFIG_INITRAMFS_SOURCE=$(CURDIR)/out/rootfs.list vmlinux
+	$(CROSS_COMPILE)objcopy -O binary -R .note -R .note.gnu.build-id -R .comment -R .stab -R .stabstr -S $(build)/vmlinux out/Image
+	python3 -B tools/pack.py out/Image out/stage117.fw
+	sha256sum out/stage117.fw > out/stage117.fw.sha256
