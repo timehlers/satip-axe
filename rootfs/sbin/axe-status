@@ -39,6 +39,6 @@ if [ -f /var/run/axe-dhcp/status ]; then
 fi
 echo "eth0: $(value /sys/class/net/eth0/operstate) speed=$(value /sys/class/net/eth0/speed 2>/dev/null) Mbit/s"
 awk '$1 == "eth0:" {print "eth0: RX errors=" $4 " drops=" $5 " TX errors=" $12 " drops=" $13}' /proc/net/dev
-awk '$2 == "/mnt/data" || $2 == "/media/DISK_IMG" || $3 ~ /^nfs4?$/ {
+awk '$2 == "/mnt/data" || $2 == "/media/DISK_IMG" || $2 == "/media/boot" || $2 ~ /^\/media\/sd/ || $3 ~ /^nfs4?$/ {
     split($4,opt,","); print $2, $3, opt[1]
 }' /proc/mounts

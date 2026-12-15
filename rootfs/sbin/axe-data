@@ -7,6 +7,7 @@ mounted() {
 }
 case "${1:-status}" in
     probe-all)
+        if [ -f /etc/axe-usb-test ]; then exec /bin/axe-nand probe; fi
         insmod /axe_flex_ro.ko all_rw=1 && exit 0
         echo 'AXE FLEX RW failed, trying read-only' >&2
         exec /bin/axe-nand probe ;;

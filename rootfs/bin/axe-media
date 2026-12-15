@@ -12,13 +12,21 @@ attach() {
     [ ! -e "$run/$dev" ] || return 0
     [ -b "/dev/$dev" ] && [ -f "/sys/class/block/$dev/partition" ] || return 0
     path=$(readlink -f "/sys/class/block/$dev") || return 1
-    # USB0 is reserved for recovery. Never mount or export the boot medium.
+    # Identify the controller, not the order of SCSI discovery.
     case "$path" in
+        */ehci-platform.0/usb*/*|*/ohci-platform.0/usb*/*)
+            [ -f /etc/axe-usb-test ] && [ "$(cat "/sys/class/block/$dev/partition")" = 1 ] || return 0
+            dir=/media/boot
+            grep -q "^/dev/$dev " /proc/mounts && return 0
+            mountpoint -q "$dir" && return 0
+            mkdir -p "$dir"
+            mount -t vfat -o ro,nosuid,nodev,noexec,umask=077 "/dev/$dev" "$dir"
+            ln -s "$dev" "$run/boot"
+            touch "$run/$dev"
+            return 0 ;;
         */ehci-platform.1/usb*/*|*/ohci-platform.1/usb*/*) ;;
         *) return 0 ;;
     esac
-    grep -q '^/dev/sda1 /media/DISK_IMG vfat ' /proc/mounts || return 0
-    case "$dev" in sda*) return 0;; esac
     if grep -q "^/dev/$dev " /proc/mounts || mountpoint -q "$dir"; then
         return 0
     fi
@@ -47,6 +55,9 @@ detach() {
     dev=$1
     dir=/media/$dev
     [ -f "$run/$dev" ] || return 0
+    if [ "$(readlink "$run/boot" 2>/dev/null || :)" = "$dev" ]; then
+        dir=/media/boot
+    fi
     if [ -s "$run/$dev" ]; then
         client=$(cat "$run/$dev")
         exportfs -u "$client:$dir" || return 1
@@ -55,6 +66,7 @@ detach() {
     if mountpoint -q "$dir"; then
         umount "$dir" || return 1
     fi
+    if [ "$dir" = /media/boot ]; then rm "$run/boot"; fi
     rm "$run/$dev"
     rmdir "$dir"
     logger -t axe-media "$dev detached"

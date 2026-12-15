@@ -2,6 +2,11 @@
 set -eu
 export PATH=/bin
 umask 077
+if [ -f /etc/axe-usb-test ]; then
+    /bin/axe-media scan
+    grep ' /media/boot vfat ro,' /proc/mounts
+    exit 0
+fi
 usb=/media/DISK_IMG
 cd /
 dev=${AXE_DEV:-/dev}
