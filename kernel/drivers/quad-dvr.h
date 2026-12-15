@@ -1,0 +1,103 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+/* Stage 116: one reader per DVR. Never change the DVB core's shared fops.
+ * A descriptor opened during device registration may still use the old
+ * operations. Only flush after our own successful reader open. */
+static struct axe_dmx *axe_dvr_stream(struct file *file)
+{
+	struct dvb_device *node = file->private_data;
+	struct dmxdev *dev = node->priv;
+
+	return container_of(dev, struct axe_dmx, dev);
+}
+
+static int axe_dvr_open(struct inode *inode, struct file *file)
+{
+	struct axe_dmx *s = axe_dvr_stream(file);
+	int rc = s->core->open(inode, file);
+
+	if (!rc && (file->f_flags & O_ACCMODE) == O_RDONLY)
+		WRITE_ONCE(s->reader, true);
+	return rc;
+}
+
+static int axe_dvr_release(struct inode *inode, struct file *file)
+{
+	struct axe_dmx *s = axe_dvr_stream(file);
+
+	if ((file->f_flags & O_ACCMODE) == O_RDONLY)
+		WRITE_ONCE(s->reader, false);
+	return s->core->release(inode, file);
+}
+
+static ssize_t axe_dvr_read(struct file *file, char __user *dst, size_t count,
+			    loff_t *pos)
+{
+	struct axe_dmx *s = axe_dvr_stream(file);
+	ssize_t ret;
+
+	if (mutex_lock_interruptible(&s->reading))
+		return -ERESTARTSYS;
+	ret = s->core->read(file, dst, count, pos);
+	mutex_unlock(&s->reading);
+	return ret;
+}
+
+static void axe_dvr_install(struct axe_dmx *s)
+{
+	struct dvb_device *node = s->dev.dvr_dvbdev;
+
+	mutex_init(&s->reading);
+	s->core = node->fops;
+	s->ops = *s->core;
+	s->ops.open = axe_dvr_open;
+	s->ops.release = axe_dvr_release;
+	s->ops.read = axe_dvr_read;
+	smp_store_release(&node->fops, &s->ops);
+}
+
+/* delivery_lock already excludes the XP70 worker. Never wait here for a
+ * reader: it might itself be waiting for packets from the next tune. */
+static void axe_dvr_flush_locked(int adapter, u32 epoch, const char *phase)
+{
+	struct axe_dmx *s = &streams[adapter];
+	struct dmxdev *d = &s->dev;
+	struct dvb_ringbuffer *buf = &d->dvr_buffer;
+	const char *result = "read-busy";
+	unsigned long flags;
+	ssize_t bytes = 0;
+
+	if (!mutex_trylock(&s->reading))
+		goto report;
+	spin_lock_irqsave(&d->lock, flags);
+	result = "no-reader";
+	if (READ_ONCE(s->reader) && buf->data && !d->exit && !d->may_do_mmap) {
+		bytes = dvb_ringbuffer_avail(buf);
+		if (buf->error)
+			result = "error";
+		else if (bytes % 188)
+			result = "partial";
+		else if (bytes) {
+			dvb_ringbuffer_flush(buf);
+			result = "flushed";
+		} else
+			result = "empty";
+	}
+	spin_unlock_irqrestore(&d->lock, flags);
+	mutex_unlock(&s->reading);
+report:
+	pr_notice("AXE %s adapter=%d epoch=%u bytes=%zd result=%s\n",
+		  phase, adapter, epoch, bytes, result);
+}
+
+static void axe_dvr_cut(int adapter, u32 epoch)
+{
+	struct dmxdev *d = &streams[adapter].dev;
+
+	if (!mutex_trylock(&d->mutex)) {
+		pr_notice("AXE DVR adapter=%d epoch=%u bytes=0 result=control-busy\n",
+			  adapter, epoch);
+		return;
+	}
+	axe_dvr_flush_locked(adapter, epoch, "DVR");
+	mutex_unlock(&d->mutex);
+}
