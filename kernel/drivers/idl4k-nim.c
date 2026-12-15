@@ -446,6 +446,8 @@ out:
 	return ret;
 }
 
+enum { PID_SLOTS = 64, PID_UNUSED = 0xe000 };
+
 static struct axe_dmx {
 	struct file_operations ops;
 	const struct file_operations *core;
@@ -490,8 +492,8 @@ static int stream_add(int i)
 
 	d->capabilities = DMX_TS_FILTERING | DMX_SECTION_FILTERING |
 			  DMX_MEMORY_BASED_FILTERING;
-	s->demux.filternum = 64;
-	s->demux.feednum = 64;
+	s->demux.filternum = PID_SLOTS;
+	s->demux.feednum = PID_SLOTS;
 	s->demux.start_feed = start_feed;
 	s->demux.stop_feed = stop_feed;
 	ret = dvb_dmx_init(&s->demux);
@@ -741,7 +743,7 @@ static void __exit idl4k_nim_exit(void)
 module_init(idl4k_nim_init);
 module_exit(idl4k_nim_exit);
 MODULE_LICENSE("GPL");
-MODULE_VERSION("116-cpu6-" __stringify(AXE_SIZE));
+MODULE_VERSION("117-pid64-" __stringify(AXE_SIZE));
 #else
 static ssize_t start_dvb(struct file *file, const char __user *buf,
 			 size_t len, loff_t *pos)
@@ -1017,8 +1019,15 @@ static int tp_boot(struct tp_test *t, int irq)
 	return t->acks == 2 ? 0 : -EIO;
 }
 
-/* Cut 2 fixed slot layout from axe_xp70_start.c:run_dual. */
-enum { PID_SLOTS = 32, PID_UNUSED = 0xe000 };
+/* No fixed video slots in SAT>IP mode. PID, mapping and output slot
+ * share the same absolute index across all four vDevices.
+ */
+static unsigned int pid_index(unsigned int ch, unsigned int i)
+{
+	BUILD_BUG_ON(4 * PID_SLOTS != 256);
+	BUILD_BUG_ON(0x5020 + 4 * PID_SLOTS * 64 != 0x9020);
+	return ch * PID_SLOTS + i;
+}
 
 static void tp_slot(void __iomem *slot, int ch)
 {
@@ -1046,14 +1055,14 @@ static unsigned int polls, adds, removes, fixes;
 static struct live_pid {
 	u16 pid, refs;
 } filters[4][PID_SLOTS];
-static int feed_slot[4][64];
+static int feed_slot[4][PID_SLOTS];
 static unsigned int feed_count[4]; /* STFE channel, includes shared PIDs */
 
 static bool pid_dirty[4];
 static int set_pid(void __iomem *r, int ch, int i, u16 want)
 {
-	int index = 6 + ch * PID_SLOTS + i;
-	int offset = 128 * ch + 2 * (3 + i);
+	unsigned int index = pid_index(ch, i);
+	unsigned int offset = 2 * index;
 	void __iomem *pid = r + 0x4a20 + offset;
 	void __iomem *slot = r + 0x5020 + 64 * index;
 	bool enable = want != PID_UNUSED;
@@ -1342,9 +1351,9 @@ done:
 static int tp_bind(void __iomem *r, unsigned int ch, u32 out)
 {
 	void __iomem *buffer = r + 0x9020 + 32 * ch;
-	void __iomem *slot = r + 0x50a0 + 64 * ch;
-	void __iomem *pid = r + 0x4a20 + 128 * ch;
-	void __iomem *map = r + 0x4d20 + 128 * ch;
+	unsigned int first = pid_index(ch, 0);
+	void __iomem *pid = r + 0x4a20 + 2 * first;
+	void __iomem *map = r + 0x4d20 + 2 * first;
 	void __iomem *vdev = r + 0x4620 + 64 * ch;
 	int i;
 
@@ -1353,22 +1362,16 @@ static int tp_bind(void __iomem *r, unsigned int ch, u32 out)
 	writel(out, buffer);
 	writel(TP_OUTPUT, buffer + 4);
 	writel(AXE_THRESHOLD, buffer + 0x18);
-	tp_slot(slot, ch);
-
-	for (i = 0; i < 64; i++) {
-		writew(0xe000, pid + 2 * i);
-		writew(0xffff, map + 2 * i);
-	}
-	BUILD_BUG_ON(6 + 4 * PID_SLOTS > 256 || 3 + PID_SLOTS > 64);
 	for (i = 0; i < PID_SLOTS; i++) {
-		unsigned int index = 6 + ch * PID_SLOTS + i;
-		void __iomem *extra = r + 0x5020 + 64 * index;
+		unsigned int index = pid_index(ch, i);
+		void __iomem *slot = r + 0x5020 + 64 * index;
 
-		tp_slot(extra, ch);
-		writew(index, map + 2 * (3 + i));
-		if (readw(map + 2 * (3 + i)) != index ||
-		    readw(extra + 0x12) != ch || readb(extra + 3) ||
-		    readw(pid + 2 * (3 + i)) != PID_UNUSED)
+		writew(PID_UNUSED, pid + 2 * i);
+		tp_slot(slot, ch);
+		writew(index, map + 2 * i);
+		if (readw(map + 2 * i) != index ||
+		    readw(slot + 0x12) != ch || readb(slot + 3) ||
+		    readw(pid + 2 * i) != PID_UNUSED)
 			return -EIO;
 	}
 	writew(0xffff, vdev + 0x10);
@@ -1378,12 +1381,12 @@ static int tp_bind(void __iomem *r, unsigned int ch, u32 out)
 	writew(0xffff, vdev + 0x28);
 	writew(0xffff, vdev + 0x34);
 	writel(0x41000, vdev + 0x20);
-	writew(ch * 64, vdev + 0x12);
-	writew(64, vdev + 0x14);
+	writew(first, vdev + 0x12);
+	writew(PID_SLOTS, vdev + 0x14);
 	writew(1, vdev + 0x16);
 	writew(ch, vdev + 0x10);
-	if (readw(vdev + 0x10) != ch || readw(pid + 4) != PID_UNUSED ||
-	    readw(map + 4) != 0xffff || readw(slot + 0x12) != ch ||
+	if (readw(vdev + 0x10) != ch || readw(vdev + 0x12) != first ||
+	    readw(vdev + 0x14) != PID_SLOTS ||
 	    readl(buffer) != out || readl(buffer + 4) != TP_OUTPUT)
 		return -EIO;
 	return 0;
