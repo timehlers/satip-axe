@@ -1,0 +1,74 @@
+#!/bin/sh
+set -eu
+hostname axe-test
+: > /etc/resolv.conf
+if [ "${1:-}" != usb-ready ]; then
+    /bin/axe-stick || echo 'AXE USB unavailable, trying NAND'
+fi
+if [ -e /media/DISK_IMG/axe.safe ] || [ "${2:-}" = recovery ]; then
+    echo 'AXE recovery: skipping NAND and custom settings'
+    exit 0
+fi
+echo 'AXE config: NAND probe begin'
+if ! /sbin/axe-data probe-all; then
+    echo 'AXE fallback: NAND unavailable'
+    exit 0
+fi
+echo 'AXE config: NAND probe OK, JFFS2 mount begin'
+if ! /sbin/axe-data mount-default; then
+    echo 'AXE fallback: JFFS2 mount failed'
+    exit 0
+fi
+echo 'AXE config: JFFS2 mounted, reading settings'
+cd /etc/sysconfig || exit 0
+usb=/media/DISK_IMG
+active=/etc/axe-active.config
+load_config() {
+    [ -f "$1" ] && [ ! -L "$1" ] && [ "$(stat -c %s "$1")" -le 131072 ] || return 1
+    cp "$1" "$active" || return 1
+    chmod 600 "$active" || return 1
+    tr -d '\000' < "$active" > /tmp/axe-text || return 1
+    cmp -s "$active" /tmp/axe-text || return 1
+    if [ "$2" = USB ]; then
+        # Reject ambiguous assignments before any service reads the snapshot.
+        awk '{sub(/\r$/, "")}
+             /^[ \t]*(#|$)/ {next}
+             {sub(/^[ \t]+/, ""); if (!/^[a-zA-Z_][a-zA-Z_0-9]*=/) exit 1
+              sub(/=.*/, ""); if (seen[$0]++) exit 1}' "$active" || return 1
+    fi
+    set -- "$active"
+    if [ -f "$usb/axe.net" ]; then
+        set -- "$active" "$usb/axe.net"
+    fi
+    awk -v mode=config -f /bin/axe-config.awk "$@" > /tmp/axe-settings
+}
+umask 077
+source=NAND
+if [ -f "$usb/axe.config" ]; then
+    if load_config "$usb/axe.config" USB; then
+        source=USB
+    else
+        echo 'AXE USB config rejected, trying NAND'
+    fi
+fi
+if [ "$source" = NAND ] && ! load_config config NAND; then
+    rm -f "$active" /tmp/axe-text
+    echo 'AXE fallback: invalid config, trying DHCP'
+    exit 0
+fi
+rm -f /tmp/axe-text
+read -r name gateway early late < /tmp/axe-settings
+hostname "$name"
+
+if awk -v mode=dns -f /bin/axe-config.awk resolv.conf > /tmp/axe-dns; then
+    cp /tmp/axe-dns /etc/resolv.conf
+else
+    echo 'AXE no static DNS'
+fi
+if [ -f localtime ] && [ ! -L localtime ]; then
+    cp localtime /etc/localtime || echo 'AXE localtime unavailable'
+fi
+version=$(sed -n 's/^[[:space:]]*CFGVER="\([0-9]*\)".*/\1/p' "$active")
+echo "AXE CFGVER $version source=$source: $name gateway=$gateway early=$early late=$late"
+echo "$source $version" > /tmp/axe-config-source
+touch /tmp/axe-profile-ready

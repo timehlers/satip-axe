@@ -1,0 +1,59 @@
+#!/bin/sh
+# devtmpfs owns the real nodes. Only manage relative links to ttyUSB devices.
+alias_for() {
+    [ -f /tmp/axe-profile-ready ] || return 0
+    awk -F '"' -v id="$1" '
+        /^[ \t]*TTYUSB[1-4]_(DEV|NAME)="[^"]+"[ \t]*(#.*)?$/ {
+            k=$1; sub(/^[ \t]+/, "", k)
+            v[k]=$2
+        }
+        END {
+            for (i=1;i<=4;i++) {
+                k="TTYUSB" i
+                name=v[k "_NAME="]
+                if (v[k "_DEV="]==id && name ~ /^ttyUSB[A-Za-z_-][A-Za-z0-9_.-]*$/)
+                    print name
+            }
+        }' /etc/axe-active.config
+}
+attach() {
+    dev=$1
+    [ -c "/dev/$dev" ] || return 0
+    path=$(readlink -f "/sys/class/tty/$dev") || return 0
+    iface=${path%:*}
+    suffix=${path##*:}
+    id=${iface##*/}:${suffix%%/*}
+    case "$id" in *[!0-9.:-]*|:*) return 0;; esac
+    # CFGVER 15 numbers EHCI before OHCI per port. Keep the actual
+    # sysfs link, but resolve configured names by physical controller.
+    case "$path" in
+        */ehci-platform.0/usb*/*) bus=1 ;;
+        */ohci-platform.0/usb*/*) bus=2 ;;
+        */ehci-platform.1/usb*/*) bus=3 ;;
+        */ohci-platform.1/usb*/*) bus=4 ;;
+        *) bus=${id%%-*} ;;
+    esac
+    legacy=$bus-${id#*-}
+    for name in "ttyUSB$id" $(alias_for "$legacy"); do
+        [ ! -e "/dev/$name" ] && [ ! -L "/dev/$name" ] || continue
+        ln -s "$dev" "/dev/$name"
+    done
+    logger -t axe-tty "$dev attached $id config=$legacy"
+}
+if [ "$1" = scan ]; then
+    for node in /sys/class/tty/ttyUSB[0-9]*; do
+        attach "${node##*/}"
+    done
+    exit 0
+fi
+[ "$SUBSYSTEM" = tty ] || exit 0
+case "$DEVNAME" in ttyUSB[0-9]*) ;; *) exit 0;; esac
+case "${DEVNAME#ttyUSB}" in *[!0-9]*) exit 0;; esac
+case "$ACTION" in
+    add) attach "$DEVNAME" ;;
+    remove)
+        for link in /dev/ttyUSB*; do
+            [ -L "$link" ] && [ "$(readlink "$link")" = "$DEVNAME" ] && rm "$link"
+        done
+        logger -t axe-tty "$DEVNAME removed" ;;
+esac

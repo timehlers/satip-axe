@@ -1,0 +1,51 @@
+#!/bin/sh
+set -eu
+p=/sys/module/axe_flex_ro/parameters
+usb=/media/DISK_IMG
+mounted() {
+    grep -q "^mtd:nand-data /mnt/data jffs2 $1," /proc/mounts
+}
+case "${1:-status}" in
+    probe-all)
+        insmod /axe_flex_ro.ko all_rw=1 && exit 0
+        echo 'AXE FLEX RW failed, trying read-only' >&2
+        exec /bin/axe-nand probe ;;
+    mount-default)
+        /bin/axe-nand mount
+        if [ "$(cat "$p/all_rw")" = Y ]; then
+            /sbin/axe-data rw || {
+                echo 'AXE RW remount failed' >&2
+                mounted ro || exit 1
+            }
+        fi
+        exit 0 ;;
+    probe)
+        # Consume the maintenance request before exposing writable MTD.
+        if [ ! -e "$usb/axe.safe" ] && [ -f "$usb/axe.data-rw" ] &&
+           grep -q ' /media/DISK_IMG vfat rw,' /proc/mounts &&
+           [ "$(cat "$usb/axe.data-rw")" = once ] &&
+           rm "$usb/axe.data-rw" && sync && [ ! -e "$usb/axe.data-rw" ]; then
+            insmod /axe_flex_ro.ko data_rw=1 && exit 0
+            echo 'AXE data maintenance unavailable, trying read-only' >&2
+        fi
+        exec /bin/axe-nand probe ;;
+    rw)
+        mounted ro && [ "$(cat "$p/data_rw")" = Y ] &&
+            grep -q ' errors=0$' "$p/data_stats" || {
+                echo 'Need read-only mount and healthy maintenance boot' >&2
+                exit 1
+            }
+        mount -o remount,rw,nosuid,nodev,noexec /mnt/data
+        mounted rw ;;
+    ro)
+        mounted rw || exit 1
+        sync
+        mount -o remount,ro,nosuid,nodev,noexec /mnt/data
+        mounted ro ;;
+    status) ;;
+    *) echo 'usage: axe-data status|rw|ro' >&2; exit 2 ;;
+esac
+awk '$2=="/mnt/data" {print $1,$2,$3,$4}' /proc/mounts
+echo "data_rw=$(cat "$p/data_rw")"
+[ ! -r "$p/all_rw" ] || echo "all_rw=$(cat "$p/all_rw")"
+cat "$p/data_stats"

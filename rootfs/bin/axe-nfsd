@@ -1,0 +1,11 @@
+#!/bin/sh
+set -eu
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin
+[ -f /tmp/axe-profile-ready ] && [ ! -e /media/DISK_IMG/axe.safe ] || exit 0
+client=$(awk -f /bin/axe-nfsd.awk /etc/axe-active.config) || exit 0
+mount -t nfsd nfsd /proc/fs/nfsd
+/sbin/start-statd
+rpc.mountd -N 2 -N 4
+rpc.nfsd -N 4 -U 2
+echo "$client" > /var/run/axe-nfs-client
+echo "AXE NFSv3: read-only USB exports for $client"

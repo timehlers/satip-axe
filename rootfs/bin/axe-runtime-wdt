@@ -1,0 +1,33 @@
+#!/bin/sh
+set -eu
+p=/sys/module/axe_wdt_reset/parameters
+status=/tmp/axe-runtime-wdt
+echo off > "$status"
+[ ! -e /media/DISK_IMG/axe.nowatchdog ] || exit 0
+[ -f /tmp/axe-config-source ] || exit 0
+awk '
+    /^[ \t]*WATCHDOG_RUNTIME[ \t]*=/ {
+        n++
+        yes = ($0 ~ /^[ \t]*WATCHDOG_RUNTIME="yes"[ \t]*(#.*)?\r?$/)
+    }
+    END { exit !(n == 1 && yes) }
+' /etc/axe-active.config || exit 0
+echo failed > "$status"
+insmod /axe_wdt_reset.ko runtime=1
+if [ "$(cat "$p/runtime")" != Y ] || ! echo 1 > "$p/armed"; then
+    rmmod axe_wdt_reset
+    exit 1
+fi
+echo "active pid=$$ interval=15 timeout=86" > "$status"
+echo "AXE runtime WDT active pid=$$"
+# A stalled or dead feeder must not silently cancel hardware supervision.
+while sleep 15; do
+    if [ ! -e "$p/armed" ] || [ "$(cat "$p/armed")" = N ]; then
+        echo stopped > "$status"
+        exit 0
+    fi
+    echo ping > "$p/armed" || break
+done
+echo failed > "$status"
+echo 'AXE runtime WDT refresh failed, reset possible' >&2
+exit 1

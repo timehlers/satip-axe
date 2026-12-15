@@ -1,0 +1,65 @@
+#!/bin/sh
+set -eu
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin
+umask 077
+cd /
+usb=/media/DISK_IMG
+cfg=/etc/sysconfig
+auth=/root/.ssh/authorized_keys
+nand=no
+if grep -Eq '^mtd:nand-data /mnt/data jffs2 r[ow],' /proc/mounts &&
+   [ ! -e "$usb/axe.safe" ] && [ ! -L /mnt/data/satip-axe ] &&
+   [ ! -L /mnt/data/satip-axe/sysconfig ]; then
+    nand=yes
+fi
+if [ "$nand" = yes ] && [ -f /tmp/axe-profile-ready ] &&
+   grep -Eq '^[[:space:]]*DROPBEAR="no"[[:space:]]*(#.*)?$' /etc/axe-active.config; then
+    echo 'AXE SSH: disabled by config'
+    exit 0
+fi
+export HOME=/root
+trusted() {
+    [ "$nand" = yes ] && [ -f "$1" ] && [ -s "$1" ] && [ ! -L "$1" ] &&
+    [ "$(stat -c %u "$1")" = 0 ] && [ "$((0$(stat -c %a "$1") & 022))" = 0 ]
+}
+if trusted "$cfg/authorized_keys" && cp "$cfg/authorized_keys" "$auth"; then
+    echo 'AXE SSH: NAND authorized_keys'
+elif grep -q ' /media/DISK_IMG vfat ' /proc/mounts && [ -s "$usb/axe.pub" ]; then
+    cp "$usb/axe.pub" "$auth"
+    echo 'AXE SSH: USB authorized_keys'
+else
+    echo 'AXE SSH off: no authorized_keys'
+    exit 1
+fi
+chmod 600 "$auth"
+mkdir -p /etc/dropbear
+set --
+for type in ed25519 ecdsa rsa; do
+    file=dropbear_${type}_host_key
+    dst=/etc/dropbear/$file
+    if trusted "$cfg/$file" && [ "$(stat -c %a "$cfg/$file")" = 600 ] &&
+       cp "$cfg/$file" "$dst" && chmod 600 "$dst" && dropbearkey -y -f "$dst"; then
+        echo "AXE SSH: NAND $file"
+        set -- "$@" -r "$dst"
+    fi
+done
+if [ "$#" = 0 ]; then
+    grep -q ' /media/DISK_IMG vfat rw,' /proc/mounts || exit 1
+    key=$usb/axe-hostkey
+    dst=/etc/dropbear/dropbear_ed25519_host_key
+    if [ ! -e "$key" ]; then
+        dropbearkey -t ed25519 -f "$dst" >/dev/null
+        cp "$dst" "$key.new"
+        sync
+        mv "$key.new" "$key"
+        sync
+    else
+        cp "$key" "$dst"
+    fi
+    chmod 600 "$dst"
+    dropbearkey -y -f "$dst"
+    echo 'AXE SSH: USB host key'
+    set -- -r "$dst"
+fi
+echo 'AXE Dropbear eth0:22'
+exec /bin/dropbear -F -s -l eth0 -p 0.0.0.0:22 "$@" -P /var/run/dropbear.pid

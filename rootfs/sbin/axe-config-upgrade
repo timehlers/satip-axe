@@ -1,0 +1,89 @@
+#!/bin/sh
+set -eu
+umask 077
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin LC_ALL=C
+fail() { echo "axe-config-upgrade: $*" >&2; exit 1; }
+case ${1:-} in
+    apply|rollback) action=$1 ;;
+    *) fail "usage: axe-config-upgrade apply|rollback" ;;
+esac
+grep -q '^mtd:nand-data /mnt/data jffs2 ro,' /proc/mounts || fail "need RO NAND"
+dir=/mnt/data/satip-axe/sysconfig
+[ ! -L /mnt/data/satip-axe ] && [ ! -L "$dir" ] || fail "linked directory"
+cd "$dir"
+backup=config.pre20
+for f in config "$backup"; do
+    [ ! -L "$f" ] || fail "linked $f"
+done
+[ -f config ] || fail "missing config"
+mkdir /tmp/axe-upgrade.lock || fail "already running"
+rw=no
+tmp=
+preview=
+cleanup() {
+    rc=$?
+    trap - EXIT HUP INT TERM
+    if [ "$rw" = yes ]; then
+        [ -z "$tmp" ] || rm -f "$tmp" || rc=1
+        axe-data ro || { echo "Check /mnt/data mount!" >&2; rc=1; }
+    fi
+    [ -z "$preview" ] || rm -rf "$preview"
+    rm -rf /tmp/axe-upgrade.lock
+    exit "$rc"
+}
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
+work=/tmp/axe-upgrade.lock
+cp config "$work/current"
+if [ "$action" = apply ]; then
+    grep -qx 'NAND 15' /tmp/axe-config-source &&
+        cmp -s config /etc/axe-active.config || fail "need unchanged NAND 15 boot"
+    src=$work/current
+else
+    [ -f "$backup" ] || fail "missing $backup"
+    src=$backup
+fi
+grep -q '^CFGVER="15"$' "$src" || fail "expected CFGVER 15"
+cp "$src" "$work/v15"
+parser=/bin/axe-config.awk
+axe-config-migrate "$work/v15" "$parser" > "$work/report" ||
+    { cat "$work/report"; fail "preview rejected"; }
+preview=$(sed -n 's|^Preview: \(/tmp/axe-migrate\.[A-Za-z0-9]*\)/config$|\1|p' "$work/report")
+[ -n "$preview" ] || fail "missing preview"
+awk -v mode=config -f "$parser" "$preview/config" > "$work/settings"
+if [ "$action" = apply ]; then
+    cmp -s "$work/settings" /tmp/axe-settings || fail "active settings differ"
+    target=$preview/config
+else
+    # Only reverse an exact migration, never discard subsequent edits.
+    cmp -s "$preview/config" "$work/current" || fail "not the original migration"
+    target=$work/v15
+fi
+check_backup() {
+    [ -f "$backup" ] && cmp -s "$backup" "$work/v15" || fail "conflicting backup"
+}
+if [ -e "$backup" ]; then check_backup; fi
+install_file() {
+    tmp=$(mktemp .axe-config.XXXXXX)
+    cp -p config "$tmp"
+    cat "$1" > "$tmp"
+    fsync "$tmp"
+    cmp "$1" "$tmp"
+    cmp "$work/current" config
+    mv -f "$tmp" "$2"
+    tmp=
+    sync
+    cmp "$1" "$2"
+}
+rw=yes
+axe-data rw
+if [ "$action" = apply ] && [ ! -e "$backup" ]; then
+    install_file "$work/v15" "$backup"
+fi
+check_backup
+install_file "$target" config
+axe-data ro
+rw=no
+grep -q ' errors=0$' /sys/module/axe_flex_ro/parameters/data_stats || fail "check NAND errors"
+cmp "$target" config
+echo "PASS $action; backup=$dir/$backup; reboot to activate"

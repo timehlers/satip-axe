@@ -1,0 +1,48 @@
+#!/bin/sh
+set -eu
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin
+state=/var/run/axe-time
+
+case "$1" in
+start)
+    [ "$2" != - ] || exit 0
+    mkdir -m 700 "$state"
+    echo waiting-link > "$state/status"
+    (
+        while [ "$(cat /sys/class/net/eth0/carrier 2>/dev/null)" != 1 ]; do
+            sleep 1
+        done
+        echo waiting-ntp > "$state/status"
+        logger -t axe-time "eth0 link up, starting ntpd" || :
+        exec /usr/sbin/ntpd -n -S /bin/axe-time -p "$2"
+    ) </dev/null &
+    ;;
+step|stratum|periodic|unsync)
+    # BusyBox reports step after setting the clock, before stratum settles.
+    case "$1:${stratum:-}" in
+        step:*|stratum:[1-9]|stratum:1[0-5]|periodic:[1-9]|periodic:1[0-5])
+            read -r up rest < /proc/uptime
+            echo "$1 uptime=${up%.*}s" > "$state/event.$$"
+            mv "$state/event.$$" "$state/status"
+            if mkdir "$state/ready" 2>/dev/null; then
+                logger -t axe-time "first clock update: $1 uptime=${up%.*}s"
+            fi
+            ;;
+        unsync:*) echo unsynced > "$state/status" ;;
+    esac
+    ;;
+cron)
+    if [ -d "$state" ]; then
+        n=0
+        while [ ! -d "$state/ready" ] && [ "$n" -lt 30 ]; do
+            sleep 1
+            n=$((n+1))
+        done
+        if [ ! -d "$state/ready" ]; then
+            logger -t axe-time "no clock update after 30s, releasing cron" || :
+        fi
+    fi
+    exec /bin/axe-cron
+    ;;
+*) exit 2 ;;
+esac

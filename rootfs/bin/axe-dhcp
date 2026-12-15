@@ -1,0 +1,60 @@
+#!/bin/sh
+set -efu
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin
+[ "$interface" = eth0 ] || exit 1
+case "$1" in bound|renew|deconfig) ;; *) exit 0 ;; esac
+d=/var/run/axe-dhcp
+mkdir -p "$d"
+res=/etc/resolv.conf
+[ -f "$d/static" ] || cp "$res" "$d/static"
+oldip=- oldmask=- oldbr=- oldgw=-
+if [ -f "$d/last" ]; then
+    read -r oldip oldmask oldbr oldgw < "$d/last"
+fi
+
+update_dns() {
+    if [ -n "${dns:-}" ]; then
+        awk '$1 != "nameserver"' "$d/static" > "$d/dns"
+        for ns in $dns; do echo "nameserver $ns"; done >> "$d/dns"
+    else
+        cp "$d/static" "$d/dns"
+    fi
+    if ! cmp -s "$d/dns" "$res"; then
+        cp "$d/dns" "$res.new"
+        mv -f "$res.new" "$res"
+    fi
+}
+
+if [ "$1" = deconfig ]; then
+    ifconfig eth0 0.0.0.0 up
+    dns=
+    update_dns
+    rm -f "$d/last"
+    echo 'waiting for lease' > "$d/status"
+    exit 0
+fi
+
+mask=${subnet:-255.255.255.0}
+br=${broadcast:-+}
+gw=${router:-}
+gw=${gw%% *}
+gw=${gw:--}
+changed=no
+if [ "$1" = bound ] || [ "$ip $mask $br" != "$oldip $oldmask $oldbr" ]; then
+    ifconfig eth0 "$ip" netmask "$mask" broadcast "$br" up
+    ip route replace 224.0.0.0/4 dev eth0
+    changed=yes
+fi
+if [ "$gw" != - ]; then
+    if [ "$changed" = yes ] || [ "$gw" != "$oldgw" ]; then
+        ip route replace default via "$gw" dev eth0
+    fi
+elif [ "$oldgw" != - ]; then
+    ip route del default via "$oldgw" dev eth0 2>/dev/null || :
+fi
+update_dns
+echo "$ip $mask $br $gw" > "$d/last"
+read -r up rest < /proc/uptime
+echo "$1 ip=$ip gateway=$gw server=${serverid:--} lease=${lease:--}s uptime=${up%.*}s" > "$d/status.new"
+mv -f "$d/status.new" "$d/status"
+echo "AXE DHCP $(cat "$d/status")"

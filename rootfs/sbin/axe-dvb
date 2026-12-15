@@ -1,0 +1,87 @@
+#!/bin/sh
+set -eu
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin
+exec 7>/var/run/axe-dvb.lock
+flock -n 7 || exit 1
+
+load() {
+    # CONFIG_MEDIA_ATTACH resolves stv0900_attach dynamically.
+    modprobe stv0900 debug=0 known_dvbs2=1 axe_trace=0
+    modprobe idl4k_nim
+    ready
+}
+
+ready() {
+    for i in 0 1 2 3; do
+        for dev in frontend0 demux0 dvr0; do
+            [ -c "/dev/dvb/adapter$i/$dev" ] || return 1
+        done
+    done
+    [ -r /proc/axe_live ] && [ -r /proc/axe_tune ] || return 1
+    echo "AXE DVB ready"
+}
+
+unload() {
+    if pidof minisatip >/dev/null; then
+        echo "Stop minisatip first: axe-satip stop" >&2
+        exit 1
+    fi
+    if [ -r /proc/axe_live ]; then
+        read -r live rc feeds rest < /proc/axe_live
+        [ "$rc" = 0 ] && [ "$feeds" = 0 ] || {
+            echo "AXE transport error or active feeds: rc=$rc feeds=$feeds" >&2
+            exit 1
+        }
+        if [ "$live" = 1 ]; then echo 0 > /proc/axe_live; fi
+    fi
+    if [ -d /sys/module/idl4k_nim ]; then rmmod idl4k_nim; fi
+    if [ -d /sys/module/stv0900 ]; then rmmod stv0900; fi
+    [ ! -e /proc/axe_live ] && [ ! -e /proc/axe_tune ] || exit 1
+    echo "AXE DVB unloaded"
+}
+
+fail() { echo "AXE DVB: $*" >&2; exit 1; }
+
+try_nim() {
+    stock=/lib/modules/$(uname -r)/kernel/drivers/media/dvb-frontends/idl4k-nim.ko
+    [ -r "$stock" ] || fail "image NIM unavailable"
+    [ -f "$1" ] && [ ! -L "$1" ] || fail "expected regular module file"
+    work=$(mktemp -d /tmp/axe-nim.XXXXXX)
+    candidate=$work/idl4k-nim.ko
+    trap 'rm -f "$candidate"; rmdir "$work"' EXIT
+    cp -- "$1" "$candidate"
+    sum=$(sha256sum "$candidate")
+    [ "${sum%% *}" = "$2" ] || fail "SHA256 mismatch"
+    [ "$(modinfo -F name "$candidate")" = idl4k_nim ] || fail "wrong module"
+    magic=$(modinfo -F vermagic "$stock")
+    [ -n "$magic" ] && [ "$(modinfo -F vermagic "$candidate")" = "$magic" ] ||
+        fail "wrong vermagic"
+    if pidof minisatip >/dev/null; then fail "stop minisatip first"; fi
+    [ -d /sys/module/stv0900 ] && [ -r /proc/axe_live ] || fail "load DVB first"
+    read -r live rc feeds rest < /proc/axe_live
+    [ "$live:$rc:$feeds" = 0:0:0 ] || fail "transport not idle"
+    rmmod idl4k_nim
+    if insmod "$candidate" && ready; then
+        echo "AXE DVB RAM NIM ${sum%% *}"
+        return 0
+    fi
+    echo "AXE DVB RAM NIM failed; restoring image NIM" >&2
+    if [ -d /sys/module/idl4k_nim ]; then
+        rmmod idl4k_nim || fail "cannot remove RAM NIM; recovery stopped"
+    fi
+    insmod "$stock" && ready || fail "image NIM recovery failed"
+    fail "image NIM restored; RAM test failed"
+}
+
+case ${1:-status} in
+    try-nim)
+        [ "$#" = 3 ] || fail "usage: axe-dvb try-nim FILE SHA256"
+        try_nim "$2" "$3" ;;
+    load) load ;;
+    unload) unload ;;
+    reload) unload; load ;;
+    status)
+        grep -E '^(idl4k_nim|stv0900) ' /proc/modules || :
+        if [ -r /proc/axe_live ]; then cat /proc/axe_live; fi ;;
+    *) fail "usage: axe-dvb [load|unload|reload|status|try-nim FILE SHA256]" ;;
+esac

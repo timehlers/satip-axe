@@ -1,0 +1,6 @@
+#!/bin/sh
+# Linux request_module() passes -q -- NAME. Keep explicit modprobe available.
+case "${3-}" in
+    ipv6|net-pf-10|sit|netdev-sit0|rtnl-link-sit) exit 1 ;;
+esac
+exec /sbin/modprobe "$@"

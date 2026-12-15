@@ -1,0 +1,44 @@
+#!/bin/sh
+# Read snapshots only. Do not open DVB devices or scan NAND.
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin
+value() {
+    if [ -r "$1" ] && read -r line < "$1"; then
+        printf '%s' "$line"
+    else
+        printf 'unknown'
+    fi
+}
+
+echo "AXE stage=$(value /etc/axe-stage) kernel=$(uname -r) config=$(value /tmp/axe-config-source)"
+awk '{print "uptime=" int($1) "s"}' /proc/uptime
+if [ -x /bin/axe-time ]; then
+    clock=disabled
+    if [ -d /var/run/axe-time ]; then
+        clock=$(value /var/run/axe-time/status)
+    fi
+    echo "clock: $(date) ntp=$clock"
+fi
+echo "boot WDT: $(value /tmp/axe-boot-wdt)"
+echo "runtime WDT (startup): $(value /tmp/axe-runtime-wdt)"
+p=/sys/module/axe_wdt_reset/parameters
+if [ -d "$p" ]; then
+    echo "WDT hardware: armed=$(value "$p/armed") runtime=$(value "$p/runtime") pings=$(value "$p/pings")"
+else
+    echo 'WDT module: unloaded'
+fi
+n=0
+for f in /dev/dvb/adapter*/frontend0; do
+    [ -c "$f" ] && n=$((n+1))
+done
+echo "DVB frontends=$n"
+if [ -x /sbin/axe-satip ]; then
+    /sbin/axe-satip status
+fi
+if [ -f /var/run/axe-dhcp/status ]; then
+    echo "DHCP: $(value /var/run/axe-dhcp/status)"
+fi
+echo "eth0: $(value /sys/class/net/eth0/operstate) speed=$(value /sys/class/net/eth0/speed 2>/dev/null) Mbit/s"
+awk '$1 == "eth0:" {print "eth0: RX errors=" $4 " drops=" $5 " TX errors=" $12 " drops=" $13}' /proc/net/dev
+awk '$2 == "/mnt/data" || $2 == "/media/DISK_IMG" || $3 ~ /^nfs4?$/ {
+    split($4,opt,","); print $2, $3, opt[1]
+}' /proc/mounts

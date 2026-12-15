@@ -1,0 +1,80 @@
+#!/bin/sh
+# Stage 81: only unpack archives created in this invocation, never an input file.
+set -eu
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin
+umask 077
+fail() { echo "axe-config-backup: $*" >&2; exit 1; }
+case "${1:-}" in
+    test|backup) base=/mnt/data/satip-axe; tree=sysconfig ;;
+    data-test|data-backup) base=/mnt; tree=data ;;
+    *) fail "usage: axe-config-backup test|backup|data-test|data-backup" ;;
+esac
+[ "$#" = 1 ] || fail "unexpected argument"
+grep -q '^mtd:nand-data /mnt/data jffs2 ro,' /proc/mounts || fail "read-only NAND required"
+grep -q '^rootfs / rootfs rw,' /proc/mounts || fail "RAM root required"
+[ ! -L /root ] && [ -d /root ] || fail "unexpected /root"
+if awk '$2 ~ /^\/root(\/|$)|^\/mnt\/data\// {found=1} END {exit !found}' /proc/mounts; then
+    fail "unexpected nested mount"
+fi
+[ ! -L "$base" ] && [ ! -L "$base/$tree" ] && [ -d "$base/$tree" ] ||
+    fail "missing or linked $tree"
+work=$(mktemp -d /root/axe-backup.XXXXXX)
+trap 'rm -rf "$work"' EXIT
+trap 'exit 1' HUP INT TERM
+mkdir "$work/check"
+
+# Check the tree before archiving, then compare both directions without
+# following links or printing private file contents. Include hidden entries.
+walk() {
+    local entry
+    [ ! -L "$1" ] || fail "symlink: $1"
+    if [ "$2" != - ]; then
+        [ ! -L "$2" ] || fail "unexpected link: $2"
+        [ "$(stat -c '%u:%g:%a' "$1")" = "$(stat -c '%u:%g:%a' "$2")" ] ||
+            fail "owner or permissions differ: $1"
+    fi
+    if [ -f "$1" ]; then
+        [ "$(stat -c %h "$1")" = 1 ] || fail "hard link: $1"
+        bytes=$((bytes + $(stat -c %s "$1")))
+        if [ "$2" != - ]; then
+            [ -f "$2" ] && cmp -s "$1" "$2" || fail "content differs: $1"
+        fi
+        files=$((files + 1))
+        return
+    fi
+    [ -d "$1" ] || fail "unsupported file: $1"
+    dirs=$((dirs + 1))
+    [ "$2" = - ] || [ -d "$2" ] || fail "missing directory: $2"
+    for entry in "$1"/* "$1"/.[!.]* "$1"/..?*; do
+        [ -e "$entry" ] || [ -L "$entry" ] || continue
+        if [ "$2" = - ]; then
+            walk "$entry" -
+        else
+            walk "$entry" "$2/${entry##*/}"
+        fi
+    done
+}
+files=0 dirs=0 bytes=0
+walk "$base/$tree" -
+[ "$files" -gt 0 ] || fail "empty $tree"
+# Leave headroom for archive headers, extracted pages and running services.
+avail=$(awk '/^MemAvailable:/ {print $2}' /proc/meminfo)
+need=$((bytes / 512 + (files + dirs) * 8 + 32768))
+[ "$avail" -gt "$need" ] || fail "insufficient RAM"
+archive=$work/$tree.tar
+(cd "$base" && tar -cf "$archive" "$tree")
+# The parent stays 0700. Do not mask the restored modes inside it.
+(cd "$work/check" && umask 000 && tar -xf "$archive")
+files=0
+walk "$base/$tree" "$work/check/$tree"
+count=$files
+files=0
+walk "$work/check/$tree" "$base/$tree"
+[ "$count" = "$files" ] || fail "file count differs"
+rm -rf "$work/check"
+echo "PASS files=$files content, uid, gid, mode (RAM only)"
+if [ "$1" = backup ] || [ "$1" = data-backup ]; then
+    sha256sum "$archive"
+    echo "Private archive includes credentials. Transfer securely and remove after verification."
+    trap - EXIT
+fi

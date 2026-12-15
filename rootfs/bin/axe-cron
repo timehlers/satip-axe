@@ -1,0 +1,17 @@
+#!/bin/sh
+set -eu
+[ -f /tmp/axe-profile-ready ] || exit 0
+grep -Eq '^[[:space:]]*CROND="yes"[[:space:]]*(#.*)?$' /etc/axe-active.config || exit 0
+umask 077
+tab=/var/spool/cron/crontabs/root
+legacy=/etc/sysconfig/crontabs/root
+marker=/media/DISK_IMG/axe.cron
+if [ -f "$marker" ] && [ "$(cat "$marker")" = live ]; then
+    [ -f "$legacy" ] && [ ! -L "$legacy" ] || exit 1
+    cat "$legacy" > "$tab"
+    echo 'AXE cron: legacy root jobs enabled in RAM'
+else
+    touch "$tab"
+    echo 'AXE cron: RAM only, no legacy jobs'
+fi
+exec /usr/sbin/crond -S -c /var/spool/cron/crontabs

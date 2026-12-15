@@ -1,0 +1,297 @@
+dir /bin 0755 0 0
+dir /dev 0755 0 0
+dir /proc 0755 0 0
+dir /sys 0755 0 0
+dir /tmp 01777 0 0
+nod /dev/console 0600 0 0 c 5 1
+nod /dev/urandom 0454 0 0 c 1 9
+nod /dev/null 0666 0 0 c 1 3
+nod /dev/tty 0666 0 0 c 5 0
+nod /dev/ttyAX0 0600 0 0 c 240 0
+file /init rootfs/init 0755 0 0
+file /bin/busybox out/userspace/bin/busybox 0755 0 0
+file /bin/iperf3 out/userspace/bin/iperf3 0755 0 0
+file /bin/axe-offload out/userspace/bin/axe-offload 0755 0 0
+slink /bin/sh busybox 0777 0 0
+
+dir /mnt 0755 0 0
+dir /mnt/dev 0755 0 0
+file /bin/axe-platform out/userspace/bin/axe-platform 0755 0 0
+file /axe_probe.ko out/modules/axe_probe.ko 0400 0 0
+dir /mnt/usb 0755 0 0
+file /bin/axe-usb out/userspace/bin/axe-usb 0755 0 0
+dir /root 0700 0 0
+dir /root/.ssh 0700 0 0
+dir /etc 0755 0 0
+dir /var 0755 0 0
+dir /var/run 0755 0 0
+dir /dev/pts 0755 0 0
+nod /dev/ptmx 0666 0 0 c 5 2
+nod /dev/random 0444 0 0 c 1 8
+nod /dev/zero 0666 0 0 c 1 5
+dir /media 0755 0 0
+dir /media/DISK_IMG 0700 0 0
+file /etc/passwd rootfs/etc/passwd 0644 0 0
+file /etc/group rootfs/etc/group 0644 0 0
+file /etc/shells rootfs/etc/shells 0644 0 0
+file /bin/dropbearmulti out/userspace/bin/dropbearmulti 0755 0 0
+slink /bin/dropbear dropbearmulti 0777 0 0
+slink /bin/dropbearkey dropbearmulti 0777 0 0
+slink /bin/scp dropbearmulti 0777 0 0
+file /bin/axe-ssh rootfs/bin/axe-ssh 0755 0 0
+dir /mnt/data 0700 0 0
+file /axe_flex_ro.ko out/modules/axe_flex_ro.ko 0400 0 0
+file /bin/axe-nand out/userspace/bin/axe-nand 0755 0 0
+file /bin/axe-power out/userspace/bin/axe-power 0755 0 0
+dir /sbin 0755 0 0
+dir /usr 0755 0 0
+dir /usr/bin 0755 0 0
+dir /usr/sbin 0755 0 0
+slink /etc/sysconfig /mnt/data/satip-axe/sysconfig 0777 0 0
+slink /etc/mtab /proc/mounts 0777 0 0
+file /bin/halt rootfs/bin/halt 0755 0 0
+file /bin/reboot rootfs/bin/reboot 0755 0 0
+slink /sbin/halt /bin/halt 0777 0 0
+slink /sbin/reboot /bin/reboot 0777 0 0
+slink /bin/gunzip /bin/busybox 0777 0 0
+slink /bin/gzip /bin/busybox 0777 0 0
+slink /bin/tar /bin/busybox 0777 0 0
+slink /usr/bin/clear /bin/busybox 0777 0 0
+slink /usr/bin/reset /bin/busybox 0777 0 0
+slink /usr/bin/basename /bin/busybox 0777 0 0
+slink /bin/cat /bin/busybox 0777 0 0
+slink /bin/chgrp /bin/busybox 0777 0 0
+slink /bin/chmod /bin/busybox 0777 0 0
+slink /bin/chown /bin/busybox 0777 0 0
+slink /usr/sbin/chroot /bin/busybox 0777 0 0
+slink /bin/cp /bin/busybox 0777 0 0
+slink /usr/bin/cut /bin/busybox 0777 0 0
+slink /bin/date /bin/busybox 0777 0 0
+slink /bin/dd /bin/busybox 0777 0 0
+slink /bin/df /bin/busybox 0777 0 0
+slink /usr/bin/dirname /bin/busybox 0777 0 0
+slink /usr/bin/du /bin/busybox 0777 0 0
+slink /bin/echo /bin/busybox 0777 0 0
+slink /usr/bin/env /bin/busybox 0777 0 0
+slink /usr/bin/expr /bin/busybox 0777 0 0
+slink /bin/false /bin/busybox 0777 0 0
+slink /usr/bin/head /bin/busybox 0777 0 0
+slink /usr/bin/id /bin/busybox 0777 0 0
+slink /bin/ln /bin/busybox 0777 0 0
+slink /bin/ls /bin/busybox 0777 0 0
+slink /usr/bin/md5sum /bin/busybox 0777 0 0
+slink /usr/bin/sha256sum /bin/busybox 0777 0 0
+slink /bin/mkdir /bin/busybox 0777 0 0
+slink /usr/bin/mkfifo /bin/busybox 0777 0 0
+slink /bin/mknod /bin/busybox 0777 0 0
+slink /bin/mktemp /bin/busybox 0777 0 0
+slink /bin/mv /bin/busybox 0777 0 0
+slink /bin/nice /bin/busybox 0777 0 0
+slink /usr/bin/printf /bin/busybox 0777 0 0
+slink /bin/pwd /bin/busybox 0777 0 0
+slink /usr/bin/readlink /bin/busybox 0777 0 0
+slink /usr/bin/realpath /bin/busybox 0777 0 0
+slink /bin/rm /bin/busybox 0777 0 0
+slink /bin/rmdir /bin/busybox 0777 0 0
+slink /bin/sleep /bin/busybox 0777 0 0
+slink /usr/bin/sort /bin/busybox 0777 0 0
+slink /bin/stat /bin/busybox 0777 0 0
+slink /bin/stty /bin/busybox 0777 0 0
+slink /bin/sync /bin/busybox 0777 0 0
+slink /usr/bin/tail /bin/busybox 0777 0 0
+slink /usr/bin/tee /bin/busybox 0777 0 0
+slink /usr/bin/test /bin/busybox 0777 0 0
+slink /usr/bin/timeout /bin/busybox 0777 0 0
+slink /bin/touch /bin/busybox 0777 0 0
+slink /usr/bin/tr /bin/busybox 0777 0 0
+slink /bin/true /bin/busybox 0777 0 0
+slink /bin/uname /bin/busybox 0777 0 0
+slink /usr/bin/uniq /bin/busybox 0777 0 0
+slink /usr/bin/wc /bin/busybox 0777 0 0
+slink /usr/bin/whoami /bin/busybox 0777 0 0
+slink /usr/bin/which /bin/busybox 0777 0 0
+slink /usr/bin/awk /bin/busybox 0777 0 0
+slink /usr/bin/cmp /bin/busybox 0777 0 0
+slink /usr/bin/diff /bin/busybox 0777 0 0
+slink /bin/sed /bin/busybox 0777 0 0
+slink /bin/vi /bin/busybox 0777 0 0
+slink /usr/bin/find /bin/busybox 0777 0 0
+slink /bin/grep /bin/busybox 0777 0 0
+slink /usr/bin/xargs /bin/busybox 0777 0 0
+slink /usr/bin/less /bin/busybox 0777 0 0
+slink /sbin/insmod /bin/busybox 0777 0 0
+slink /sbin/lsmod /bin/busybox 0777 0 0
+slink /sbin/modinfo /bin/busybox 0777 0 0
+slink /sbin/rmmod /bin/busybox 0777 0 0
+slink /sbin/arp /bin/busybox 0777 0 0
+slink /bin/hostname /bin/busybox 0777 0 0
+slink /sbin/ifconfig /bin/busybox 0777 0 0
+slink /sbin/ip /bin/busybox 0777 0 0
+slink /usr/bin/nc /bin/busybox 0777 0 0
+slink /bin/netstat /bin/busybox 0777 0 0
+slink /usr/bin/nslookup /bin/busybox 0777 0 0
+slink /bin/ping /bin/busybox 0777 0 0
+slink /sbin/route /bin/busybox 0777 0 0
+slink /usr/bin/tftp /bin/busybox 0777 0 0
+slink /usr/bin/wget /bin/busybox 0777 0 0
+slink /usr/bin/free /bin/busybox 0777 0 0
+slink /bin/kill /bin/busybox 0777 0 0
+slink /usr/bin/killall /bin/busybox 0777 0 0
+slink /bin/pidof /bin/busybox 0777 0 0
+slink /bin/ps /bin/busybox 0777 0 0
+slink /sbin/sysctl /bin/busybox 0777 0 0
+slink /usr/bin/top /bin/busybox 0777 0 0
+slink /usr/bin/uptime /bin/busybox 0777 0 0
+slink /bin/watch /bin/busybox 0777 0 0
+slink /bin/ash /bin/busybox 0777 0 0
+slink /bin/cttyhack /bin/busybox 0777 0 0
+slink /bin/dmesg /bin/busybox 0777 0 0
+slink /usr/bin/flock /bin/busybox 0777 0 0
+slink /usr/bin/hexdump /bin/busybox 0777 0 0
+slink /usr/bin/lsusb /bin/busybox 0777 0 0
+slink /sbin/mdev /bin/busybox 0777 0 0
+slink /bin/mount /bin/busybox 0777 0 0
+slink /bin/mountpoint /bin/busybox 0777 0 0
+slink /usr/bin/setsid /bin/busybox 0777 0 0
+slink /bin/umount /bin/busybox 0777 0 0
+file /bin/axe-stick rootfs/bin/axe-stick 0755 0 0
+file /bin/axe-config rootfs/bin/axe-config 0755 0 0
+file /bin/axe-config.awk rootfs/bin/axe-config.awk 0644 0 0
+file /etc/profile rootfs/etc/profile 0644 0 0
+file /bin/axe-hook rootfs/bin/axe-hook 0755 0 0
+slink /usr/sbin/ntpd /bin/busybox 0777 0 0
+slink /sbin/vconfig /bin/busybox 0777 0 0
+slink /sbin/klogd /bin/busybox 0777 0 0
+slink /usr/bin/logger /bin/busybox 0777 0 0
+slink /sbin/logread /bin/busybox 0777 0 0
+slink /sbin/syslogd /bin/busybox 0777 0 0
+slink /sbin/udhcpc /bin/busybox 0777 0 0
+file /bin/axe-network rootfs/bin/axe-network 0755 0 0
+file /bin/axe-dhcp rootfs/bin/axe-dhcp 0755 0 0
+slink /sbin/uevent /bin/busybox 0777 0 0
+slink /usr/sbin/crond /bin/busybox 0777 0 0
+slink /usr/bin/crontab /bin/busybox 0777 0 0
+dir /var/spool 0755 0 0
+dir /var/spool/cron 0700 0 0
+dir /var/spool/cron/crontabs 0700 0 0
+file /bin/axe-tty rootfs/bin/axe-tty 0755 0 0
+file /bin/axe-cron rootfs/bin/axe-cron 0755 0 0
+dir /mnt/mnt 0755 0 0
+slink /run /var/run 0777 0 0
+dir /var/run/rpcbind 0700 65534 65534
+dir /var/lib 0755 0 0
+dir /var/lib/nfs 0700 65533 65533
+dir /var/lib/nfs/sm 0700 65533 65533
+dir /var/lib/nfs/sm.bak 0700 65533 65533
+file /etc/hosts rootfs/etc/hosts 0644 0 0
+file /etc/netconfig rootfs/etc/netconfig 0644 0 0
+file /etc/rpc rootfs/etc/rpc 0644 0 0
+file /etc/services rootfs/etc/services 0644 0 0
+file /sbin/rpcbind out/userspace/sbin/rpcbind 0755 0 0
+file /sbin/rpcinfo out/userspace/sbin/rpcinfo 0755 0 0
+file /sbin/mount.nfs out/userspace/sbin/mount.nfs 0755 0 0
+file /sbin/rpc.statd out/userspace/sbin/rpc.statd 0755 0 0
+file /usr/sbin/sm-notify out/userspace/usr/sbin/sm-notify 0755 0 0
+file /sbin/start-statd rootfs/sbin/start-statd 0755 0 0
+slink /sbin/mount.nfs4 mount.nfs 0777 0 0
+slink /sbin/umount.nfs mount.nfs 0777 0 0
+slink /sbin/blkid /bin/busybox 0777 0 0
+file /etc/exports rootfs/etc/exports 0644 0 0
+file /bin/axe-nfsd.awk rootfs/bin/axe-nfsd.awk 0644 0 0
+file /sbin/rpc.mountd out/userspace/sbin/rpc.mountd 0755 0 0
+file /sbin/rpc.nfsd out/userspace/sbin/rpc.nfsd 0755 0 0
+file /sbin/exportfs out/userspace/sbin/exportfs 0755 0 0
+file /bin/axe-media rootfs/bin/axe-media 0755 0 0
+file /bin/axe-hotplug rootfs/bin/axe-hotplug 0755 0 0
+file /bin/axe-nfsd rootfs/bin/axe-nfsd 0755 0 0
+file /etc/axe-root-profile rootfs/etc/axe-root-profile 0644 0 0
+file /etc/config.default.15 rootfs/etc/config.default.15 0644 0 0
+slink /bin/base64 /bin/busybox 0777 0 0
+slink /bin/cpio /bin/busybox 0777 0 0
+slink /bin/egrep /bin/busybox 0777 0 0
+slink /bin/fgrep /bin/busybox 0777 0 0
+slink /bin/fsync /bin/busybox 0777 0 0
+slink /bin/getopt /bin/busybox 0777 0 0
+slink /bin/iostat /bin/busybox 0777 0 0
+slink /bin/ipcalc /bin/busybox 0777 0 0
+slink /bin/more /bin/busybox 0777 0 0
+slink /bin/mpstat /bin/busybox 0777 0 0
+slink /bin/printenv /bin/busybox 0777 0 0
+slink /bin/usleep /bin/busybox 0777 0 0
+slink /bin/zcat /bin/busybox 0777 0 0
+slink /sbin/findfs /bin/busybox 0777 0 0
+slink /usr/bin/bunzip2 /bin/busybox 0777 0 0
+slink /usr/bin/bzcat /bin/busybox 0777 0 0
+slink /usr/bin/bzip2 /bin/busybox 0777 0 0
+slink /usr/bin/cksum /bin/busybox 0777 0 0
+slink /usr/bin/comm /bin/busybox 0777 0 0
+slink /usr/bin/dos2unix /bin/busybox 0777 0 0
+slink /usr/bin/fuser /bin/busybox 0777 0 0
+slink /usr/bin/groups /bin/busybox 0777 0 0
+slink /usr/bin/hd /bin/busybox 0777 0 0
+slink /usr/bin/lsof /bin/busybox 0777 0 0
+slink /usr/bin/microcom /bin/busybox 0777 0 0
+slink /usr/bin/nohup /bin/busybox 0777 0 0
+slink /usr/bin/od /bin/busybox 0777 0 0
+slink /usr/bin/pgrep /bin/busybox 0777 0 0
+slink /usr/bin/pkill /bin/busybox 0777 0 0
+slink /usr/bin/pmap /bin/busybox 0777 0 0
+slink /usr/bin/pstree /bin/busybox 0777 0 0
+slink /usr/bin/pwdx /bin/busybox 0777 0 0
+slink /usr/bin/renice /bin/busybox 0777 0 0
+slink /usr/bin/seq /bin/busybox 0777 0 0
+slink /usr/bin/sha1sum /bin/busybox 0777 0 0
+slink /usr/bin/sha512sum /bin/busybox 0777 0 0
+slink /usr/bin/strings /bin/busybox 0777 0 0
+slink /usr/bin/time /bin/busybox 0777 0 0
+slink /usr/bin/traceroute /bin/busybox 0777 0 0
+slink /usr/bin/tty /bin/busybox 0777 0 0
+slink /usr/bin/ttysize /bin/busybox 0777 0 0
+slink /usr/bin/unxz /bin/busybox 0777 0 0
+slink /usr/bin/unzip /bin/busybox 0777 0 0
+slink /usr/bin/xz /bin/busybox 0777 0 0
+slink /usr/bin/xzcat /bin/busybox 0777 0 0
+slink /usr/sbin/arping /bin/busybox 0777 0 0
+dir /usr/libexec 0755 0 0
+file /usr/libexec/sftp-server out/userspace/usr/libexec/sftp-server 0755 0 0
+file /sbin/ethtool out/userspace/sbin/ethtool 0755 0 0
+slink /usr/bin/dbclient /bin/dropbearmulti 0777 0 0
+slink /usr/bin/ssh /bin/dropbearmulti 0777 0 0
+slink /usr/bin/dropbearconvert /bin/dropbearmulti 0777 0 0
+file /usr/bin/nano out/userspace/usr/bin/nano 0755 0 0
+file /usr/bin/addr2line out/userspace/usr/bin/addr2line 0755 0 0
+dir /usr/share 0755 0 0
+file /etc/config.default rootfs/etc/config.default 0644 0 0
+file /bin/axe-config-backup rootfs/bin/axe-config-backup 0755 0 0
+file /bin/axe-config-migrate rootfs/bin/axe-config-migrate 0755 0 0
+slink /sbin/devmem /bin/busybox 0777 0 0
+file /bin/axe-modules rootfs/bin/axe-modules 0755 0 0
+slink /sbin/modprobe /bin/busybox 0777 0 0
+slink /sbin/depmod /bin/busybox 0777 0 0
+file /sbin/axe-autoload rootfs/sbin/axe-autoload 0755 0 0
+file /bin/axe-boot-wdt rootfs/bin/axe-boot-wdt 0644 0 0
+file /axe_wdt_reset.ko out/modules/axe_wdt_reset.ko 0600 0 0
+file /bin/axe-runtime-wdt rootfs/bin/axe-runtime-wdt 0755 0 0
+file /sbin/axe-status rootfs/sbin/axe-status 0755 0 0
+file /etc/axe-stage rootfs/etc/axe-stage 0444 0 0
+file /bin/axe-time rootfs/bin/axe-time 0755 0 0
+file /bin/axe-data-check out/userspace/bin/axe-data-check 0755 0 0
+file /sbin/axe-data rootfs/sbin/axe-data 0755 0 0
+file /sbin/axe-config-upgrade rootfs/sbin/axe-config-upgrade 0755 0 0
+file /bin/axe-early-wdt rootfs/bin/axe-early-wdt 0644 0 0
+file /usr/sbin/minisatip.gz out/userspace/usr/sbin/minisatip.gz 0644 0 0
+file /bin/axe-unicable rootfs/bin/axe-unicable 0644 0 0
+file /sbin/axe-satip rootfs/sbin/axe-satip 0755 0 0
+file /sbin/axe-dvb rootfs/sbin/axe-dvb 0755 0 0
+slink /bin/ping6 /bin/busybox 0777 0 0
+file /bin/axe-module-import rootfs/bin/axe-module-import 0755 0 0
+file /sbin/oscamd out/userspace/sbin/oscamd 0755 0 0
+file /bin/senddsq out/userspace/bin/senddsq 0755 0 0
+file /sbin/chronyd out/userspace/sbin/chronyd 0755 0 0
+file /sbin/chronyc out/userspace/sbin/chronyc 0755 0 0
+file /usr/sbin/nandwrite2 out/userspace/usr/sbin/nandwrite2 0755 0 0
+file /usr/sbin/nanddump out/userspace/usr/sbin/nanddump 0755 0 0
+file /usr/sbin/flash_erase out/userspace/usr/sbin/flash_erase 0755 0 0
+dir /lib 0755 0 0
+dir /lib/firmware 0755 0 0
+dir /lib/modules 0755 0 0

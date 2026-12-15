@@ -1,0 +1,41 @@
+#!/bin/sh
+set -efu
+# Never source the legacy config.
+cfg=/etc/axe-active.config
+[ -f /tmp/axe-config-source ] && [ -f "$cfg" ] || exit 0
+modules=$(awk '
+    /^[ \t]*KMODULES[ \t]*=/ {
+        sub(/^[ \t]*/, "")
+        if (++seen > 1 || !/^KMODULES="[a-zA-Z0-9_.\/ \t-]*"[ \t]*(#.*)?\r?$/) exit 1
+        split($0, parts, "\"")
+        print parts[2]
+    }
+' "$cfg") || { echo "AXE invalid KMODULES, skipping"; exit 1; }
+
+rc=0
+/bin/axe-module-import boot || rc=1
+updates=/lib/modules/$(uname -r)/updates
+for path in $modules; do
+    case "$path" in
+        drivers/usb/serial/cp210x.ko|drivers/usb/serial/ftdi_sio.ko|drivers/usb/serial/pl2303.ko|drivers/usb/serial/ch341.ko)
+            continue ;;
+        drivers/i2c/i2c-dev.ko|drivers/usb/mon/usbmon.ko|drivers/scsi/sg.ko|\
+        drivers/watchdog/softdog.ko|net/ipv6/ipv6.ko|net/ipv6/sit.ko|\
+        fs/smb/client/cifs.ko|fs/cifs/cifs.ko|fs/fuse/fuse.ko|fs/hfsplus/hfsplus.ko|\
+        fs/nls/nls_cp850.ko|fs/nls/nls_cp852.ko|fs/nls/nls_cp857.ko|\
+        drivers/usb/serial/io_edgeport.ko|drivers/usb/serial/io_ti.ko|drivers/usb/serial/oti6858.ko|drivers/usb/serial/spcp8x5.ko|drivers/usb/serial/ti_usb_3410_5052.ko)
+            name=${path##*/}
+            [ ! -d "/sys/module/${name%.ko}" ] || continue
+            modprobe "${name%.ko}" || rc=1 ;;
+        updates/*.ko)
+            name=${path#updates/}
+            case ${name%.ko} in ''|-*|*[!A-Za-z0-9_-]*) rc=1; continue ;; esac
+            name=$(echo "${name%.ko}" | tr '-' '_')
+            if [ ! -f "$updates/$name.ko" ]; then
+                echo "AXE missing update: $path"; rc=1; continue
+            fi
+            modprobe "$name" || rc=1 ;;
+        *) echo "AXE unsupported KMODULES entry: $path"; rc=1 ;;
+    esac
+done
+exit "$rc"

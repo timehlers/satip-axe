@@ -1,0 +1,84 @@
+#!/bin/sh
+# Preview only. Never source the input or install the result.
+set -eu
+umask 077
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin LC_ALL=C
+fail() { echo "axe-config-migrate: $*" >&2; exit 1; }
+case $# in
+    0)
+        grep -q '^tmpfs /tmp tmpfs rw,' /proc/mounts || fail "RAM /tmp required"
+        grep -q '^mtd:nand-data /mnt/data jffs2 ro,' /proc/mounts || fail "read-only NAND required"
+        base=/mnt/data/satip-axe
+        [ ! -L "$base" ] && [ ! -L "$base/sysconfig" ] || fail "linked config directory"
+        src=$base/sysconfig/config
+        parser=/bin/axe-config.awk ;;
+    2) src=$1; parser=$2 ;; # Host fixtures: explicit config and Stage 79 parser.
+    *) fail "usage: axe-config-migrate [CONFIG PARSER]" ;;
+esac
+[ -f "$src" ] && [ ! -L "$src" ] && [ -s "$src" ] || fail "invalid input"
+[ "$(stat -c %s "$src")" -le 131072 ] || fail "config too large"
+work=$(mktemp -d /tmp/axe-migrate.XXXXXX)
+trap 'rm -rf "$work"' EXIT
+trap 'exit 1' HUP INT TERM
+cp "$src" "$work/input"
+tr -d '\000' < "$work/input" > "$work/text"
+cmp -s "$work/input" "$work/text" || fail "binary config"
+convert() {
+    awk -v report="$2" '
+    function reject(reason) {
+        print "Rejected line " NR ": " reason > report
+        bad=1
+        exit 1
+    }
+    {
+        line=$0
+        sub(/^[ \t]+/, "", line)
+        if (line ~ /^($|#)/ || line=="\r") { print; next }
+        if (line !~ /^[A-Za-z_][A-Za-z0-9_]*=/) reject("expected assignment")
+        key=line
+        sub(/=.*/, "", key)
+        if (++seen[key]>1) reject("duplicate " key)
+        if (key=="CFGVER") {
+            if (line !~ /^CFGVER="(15|20)"[ \t]*(#.*)?\r?$/) reject("unsupported CFGVER")
+            old=(line ~ /^CFGVER="15"/)
+            sub(/CFGVER="15"/,"CFGVER=\"20\"")
+        } else if (line ~ /\\\r?$/) reject("continuation")
+        else if (key=="KMODULES")
+            print "KMODULES kept: supported USB serial, filesystem and NLS modules only" > report
+        else if (key=="DEMUXTS_OLD")
+            print "Legacy (kept, inactive): " key > report
+        else if (key ~ /^(TELNETD|INETD|OSCAMD|MINISATIP|MINISATIP_OPTS|STV6210_BAMP)$/)
+            print "Not applied by Stage 89 (kept): " key > report
+        else if (key !~ /^(HOSTNAME|IPV4|IPV4_NETMASK|IPV4_BROADCAST|IPV4_GATEWAY|ETH_MTU|ETH_TXQUEUELEN|NTPD_OPTS|SYSLOGD_OPTS|DROPBEAR|CROND|CUSTOMD|EARLY_CUSTOMD|NFSD|NFSD_HOTPLUG_EXPORT|TTYUSB[0-9]+_(DEV|NAME))$/)
+            print "Other setting kept: " key > report
+        print
+    }
+    END {
+        if (bad) exit 1
+        if (!seen["CFGVER"]) reject("missing CFGVER")
+        if (old && (!seen["ETH_MTU"] || !seen["ETH_TXQUEUELEN"])) {
+            print "# AXE 20: explicit network defaults"
+            if (!seen["ETH_MTU"]) {print "ETH_MTU=\"1500\""; print "Added ETH_MTU=1500" > report}
+            if (!seen["ETH_TXQUEUELEN"]) {print "ETH_TXQUEUELEN=\"2000\""; print "Added ETH_TXQUEUELEN=2000" > report}
+        }
+    }' < "$1"
+}
+convert "$work/input" "$work/report" > "$work/config" || {
+    cat "$work/report" >&2
+    fail "no preview retained"
+}
+convert "$work/config" /dev/null > "$work/repeat"
+cmp -s "$work/config" "$work/repeat" || fail "second pass differs"
+# Stage 81 accepts only 15. Compare both projections without USB overrides.
+for file in input config; do
+    sed 's/^\([[:space:]]*CFGVER="\)20"/\115"/' "$work/$file" > "$work/projection"
+    awk -v mode=config -f "$parser" "$work/projection" > "$work/$file.settings" ||
+        fail "Stage 81 parser rejected $file (test IP or DHCP required)"
+done
+cmp -s "$work/input.settings" "$work/config.settings" || fail "effective settings changed"
+cmp -s "$src" "$work/input" || fail "source changed"
+[ ! -s "$work/report" ] || cat "$work/report"
+rm -f "$work/input" "$work/text" "$work/report" "$work/repeat" "$work/projection" "$work/"*.settings
+echo "PASS CFGVER=20 preview: settings unchanged, second pass identical"
+echo "Preview: $work/config"
+trap - EXIT

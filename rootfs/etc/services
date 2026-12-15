@@ -1,0 +1,5 @@
+rpcbind 111/tcp sunrpc portmapper
+rpcbind 111/udp sunrpc portmapper
+nfs 2049/tcp
+nfs 2049/udp
+ntp 123/udp

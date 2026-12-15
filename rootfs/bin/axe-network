@@ -1,0 +1,64 @@
+#!/bin/sh
+set -eu
+defaults() {
+    ip=dhcp mask=- gw=-
+    mtu=1500 queue=2000 br=- vid=- ntp=- remote=-
+}
+defaults
+if [ -f /tmp/axe-profile-ready ]; then
+    {
+        read -r ignored
+        read -r ip mask gw mtu queue vid vip vm ntp remote br
+    } < /tmp/axe-settings
+fi
+ifconfig eth0 mtu "$mtu" txqueuelen "$queue" up || {
+    echo 'AXE eth0 parameters rejected, using defaults'
+    defaults
+    ifconfig eth0 mtu 1500 up
+}
+if [ "$ip" = dhcp ]; then
+    # Keep one client alive across a delayed link or a DHCP outage.
+    mkdir -p /var/run/axe-dhcp
+    udhcpc -f -i eth0 -s /bin/axe-dhcp -t 5 -T 2 -A 10 -p /var/run/udhcpc.pid </dev/null &
+    client=$!
+    n=0
+    while [ ! -s /var/run/axe-dhcp/last ] && [ "$n" -lt 10 ]; do
+        kill -0 "$client" || exit 1
+        sleep 1
+        n=$((n+1))
+    done
+    [ -s /var/run/axe-dhcp/last ] || echo 'AXE DHCP pending, client keeps retrying'
+fi
+if [ "$ip" != dhcp ]; then
+    ifconfig eth0 "$ip" netmask "$mask" broadcast "$br" up
+    if [ "$gw" != - ]; then
+        route add default gw "$gw" dev eth0 || echo 'AXE default route failed'
+    fi
+fi
+ip route replace 224.0.0.0/4 dev eth0 || echo 'AXE multicast route failed'
+echo "AXE eth0 $ip MTU=$mtu queue=$queue"
+if [ "$vid" != - ]; then
+    dev=eth0.$vid
+    if ip link add link eth0 name "$dev" type vlan id "$vid"; then
+        if ifconfig "$dev" "$vip" netmask "$vm" broadcast + up; then
+            echo "AXE VLAN $dev $vip mask=$vm"
+        else
+            ip link delete "$dev" || :
+            echo 'AXE VLAN address failed'
+        fi
+    else
+        echo 'AXE VLAN create failed'
+    fi
+fi
+set -- -C64
+if [ "$remote" != - ]; then
+    set -- "$@" -L -R "$remote"
+fi
+syslogd "$@" && klogd || echo 'AXE logging failed'
+logger -t axe "AXE eth0=$ip vlan=$vid" || :
+if [ -x /bin/axe-time ]; then
+    /bin/axe-time start "$ntp"
+elif [ "$ntp" != - ]; then
+    ( sleep 5; ntpd -p "$ntp" || echo 'AXE ntpd start failed' ) </dev/null &
+fi
+echo "AXE syslog=$remote ntp=$ntp"

@@ -1,0 +1,11 @@
+#!/bin/sh
+# mount.nfs invokes this helper with an empty environment.
+set -eu
+export PATH=/sbin:/usr/sbin:/bin:/usr/bin
+if ! rpcinfo -p 127.0.0.1 >/dev/null 2>&1; then
+    rpcbind
+fi
+if ! rpcinfo -u 127.0.0.1 100024 1 >/dev/null 2>&1; then
+    rpc.statd
+fi
+rpcinfo -u 127.0.0.1 100024 1 >/dev/null

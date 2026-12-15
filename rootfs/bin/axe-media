@@ -1,0 +1,90 @@
+#!/bin/sh
+set -eu
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin
+cd /
+exec 8>/var/run/axe-media.lock
+flock 8
+run=/var/run/axe-media
+mkdir -p "$run"
+attach() {
+    dev=$1
+    dir=/media/$dev
+    [ ! -e "$run/$dev" ] || return 0
+    [ -b "/dev/$dev" ] && [ -f "/sys/class/block/$dev/partition" ] || return 0
+    path=$(readlink -f "/sys/class/block/$dev") || return 1
+    # USB0 is reserved for recovery. Never mount or export the boot medium.
+    case "$path" in
+        */ehci-platform.1/usb*/*|*/ohci-platform.1/usb*/*) ;;
+        *) return 0 ;;
+    esac
+    grep -q '^/dev/sda1 /media/DISK_IMG vfat ' /proc/mounts || return 0
+    case "$dev" in sda*) return 0;; esac
+    if grep -q "^/dev/$dev " /proc/mounts || mountpoint -q "$dir"; then
+        return 0
+    fi
+    fs=$(blkid "/dev/$dev" | sed -n 's/.* TYPE="\([a-z0-9]*\)"$/\1/p')
+    mode=$2
+    opts="$mode,nosuid,nodev,noexec"
+    case "$fs" in
+        ext2|ext3|ext4) fs=ext4
+            if [ "$mode" = ro ]; then opts="$opts,noload"; fi ;;
+        vfat|exfat) opts="$opts,umask=022" ;;
+        ntfs) fs=ntfs3; opts="$opts,umask=022" ;;
+        *) logger -t axe-media "$dev unsupported filesystem"; return 1 ;;
+    esac
+    mkdir -p "$dir"
+    mount -t "$fs" -o "$opts" "/dev/$dev" "$dir"
+    touch "$run/$dev"
+    logger -t axe-media "$dev $fs $mode mounted at $dir"
+    if [ "$fs" != exfat ] && [ -s /var/run/axe-nfs-client ]; then
+        client=$(cat /var/run/axe-nfs-client)
+        exportfs -i -o ro,sync,root_squash,no_subtree_check,mountpoint "$client:$dir" ||
+            { logger -t axe-media "export failed: $dir"; return 1; }
+        echo "$client" > "$run/$dev"
+    fi
+}
+detach() {
+    dev=$1
+    dir=/media/$dev
+    [ -f "$run/$dev" ] || return 0
+    if [ -s "$run/$dev" ]; then
+        client=$(cat "$run/$dev")
+        exportfs -u "$client:$dir" || return 1
+        : > "$run/$dev"
+    fi
+    if mountpoint -q "$dir"; then
+        umount "$dir" || return 1
+    fi
+    rm "$run/$dev"
+    rmdir "$dir"
+    logger -t axe-media "$dev detached"
+}
+case "${1:-}" in
+    scan)
+        [ ! -e /media/DISK_IMG/axe.safe ] || exit 0
+        for node in /sys/class/block/sd[a-z][0-9]*; do
+            [ -e "$node" ] || continue
+            attach "${node##*/}" ro
+        done ;;
+    stop)
+        touch /var/run/axe-media-stopping
+        for state in "$run"/sd*; do
+            [ -f "$state" ] || continue
+            detach "${state##*/}"
+        done ;;
+    list) grep ' /media/' /proc/mounts ;;
+    *)
+        echo "${2:-}" | grep -Eq '^sd[a-z][1-9][0-9]*$' || exit 2
+        case "$1" in
+            add|rw)
+                [ ! -e /media/DISK_IMG/axe.safe ] && [ ! -e /var/run/axe-media-stopping ] || exit 0
+                if [ "$1" = rw ]; then
+                    detach "$2"
+                    attach "$2" rw
+                else
+                    attach "$2" ro
+                fi ;;
+            remove|eject) detach "$2" ;;
+            *) exit 2 ;;
+        esac ;;
+esac

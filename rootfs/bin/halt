@@ -1,0 +1,18 @@
+#!/bin/sh
+set -eu
+cd /
+if [ -d /var/run/axe-satip/started ]; then
+    touch /var/run/axe-satip/shutdown
+    /sbin/axe-satip stop
+    exec 9>/var/run/axe-satip/mount.lock
+    flock -n 9 || { echo 'NFS setup in progress, retry shutdown' >&2; exit 1; }
+fi
+if grep -q ' /mnt/mnt nfs[4]* ' /proc/mounts; then
+    umount /mnt/mnt
+fi
+if grep -q ' nfs[4]* ' /proc/mounts; then
+    echo 'AXE stop cancelled: unmount remaining NFS shares first' >&2
+    exit 1
+fi
+/bin/axe-media stop
+exec /bin/axe-power "${0##*/}" "$@"

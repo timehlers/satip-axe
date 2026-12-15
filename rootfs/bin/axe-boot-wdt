@@ -1,0 +1,74 @@
+# Sourced by /init after USB and configuration discovery.
+wd_usb=/media/DISK_IMG
+wd_pending=$wd_usb/axe.wdt.pending
+wd_ctl=/sys/module/axe_wdt_reset/parameters/armed
+wd_active=no
+wd_recovery=no
+wd_once=no
+
+wd_requested() {
+    [ ! -e "$wd_usb/axe.nowatchdog" ] || return 1
+    case ${wd_bootarg:-auto} in
+        0) return 1 ;;
+        1) return 0 ;;
+    esac
+    [ -f "$wd_usb/axe.wdt" ] && return 0
+    [ -f /tmp/axe-config-source ] && awk '
+        /^[ \t]*WATCHDOG_BOOT[ \t]*=/ {
+            n++
+            yes = ($0 ~ /^[ \t]*WATCHDOG_BOOT="yes"[ \t]*(#.*)?\r?$/)
+        }
+        END { exit !(n == 1 && yes) }
+    ' /etc/axe-active.config
+}
+
+wd_begin() {
+    wd_recovery=yes
+    insmod /axe_wdt_reset.ko boot_check=1 || return 1
+    wd_marker=$(cat /sys/module/axe_wdt_reset/parameters/marker) || wd_marker=-1
+    if [ "$wd_marker" != 0 ] || [ -e "$wd_usb/axe.safe" ] || [ -e "$wd_pending" ]; then
+        echo "AXE boot WDT recovery: marker=$wd_marker, skipping DVB, optional modules and hooks"
+        echo "recovery marker=$wd_marker" > /tmp/axe-boot-wdt
+        rmmod axe_wdt_reset
+        return
+    fi
+    wd_requested || {
+        wd_recovery=no
+        echo 'AXE boot WDT off'
+        echo off > /tmp/axe-boot-wdt
+        rmmod axe_wdt_reset
+        return
+    }
+    if [ -f "$wd_usb/axe.wdt" ]; then
+        if ! mv "$wd_usb/axe.wdt" "$wd_pending" || ! sync || [ ! -f "$wd_pending" ]; then
+            rmmod axe_wdt_reset
+            return 1
+        fi
+        wd_once=yes
+    fi
+    echo 1 > "$wd_ctl" || { rmmod axe_wdt_reset; return 1; }
+    wd_active=yes
+    wd_recovery=no
+    echo 'AXE boot WDT armed'
+}
+
+wd_progress() {
+    [ "$wd_active" = yes ] || return 0
+    echo ping > "$wd_ctl" && echo "AXE boot WDT progress: $1" || wd_stop failed
+}
+
+wd_stop() {
+    [ "$wd_active" = yes ] || return 0
+    if ! echo 0 > "$wd_ctl" || [ "$(cat "$wd_ctl")" != N ]; then
+        echo 'AXE boot WDT stop failed, reset possible'
+        return 1
+    fi
+    wd_active=no
+    rmmod axe_wdt_reset || return 1
+    if [ "$1" = ok ] && [ "$wd_once" = yes ]; then
+        rm "$wd_pending" || return 1
+        sync
+    fi
+    echo "stopped $1" > /tmp/axe-boot-wdt
+    echo "AXE boot WDT stopped: $1"
+}

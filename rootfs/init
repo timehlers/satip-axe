@@ -1,0 +1,89 @@
+#!/bin/sh
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin
+export PS1='axe117 # '
+echo 'AXE STAGE 117: /init running'
+/bin/busybox mount -t proc proc /proc
+/bin/busybox mount -t sysfs sysfs /sys
+
+set_sysctl() {
+    echo "$2" > "$1" || echo "sysctl write failed: $1"
+}
+
+set_sysctl /proc/sys/net/ipv4/tcp_no_metrics_save 1
+set_sysctl /proc/sys/net/core/rmem_max 33554432
+set_sysctl /proc/sys/net/core/wmem_max 33554432
+set_sysctl /proc/sys/net/core/rmem_default 2048000
+set_sysctl /proc/sys/net/core/wmem_default 2048000
+set_sysctl /proc/sys/net/core/netdev_max_backlog 6000
+set_sysctl /proc/sys/net/ipv4/tcp_window_scaling 1
+set_sysctl /proc/sys/net/ipv4/tcp_sack 1
+set_sysctl /proc/sys/net/ipv4/tcp_rmem '2621440 3276800 39321600'
+set_sysctl /proc/sys/net/ipv4/tcp_wmem '2621440 3276800 39321600'
+set_sysctl /proc/sys/net/ipv4/udp_rmem_min 2621440
+set_sysctl /proc/sys/net/ipv4/udp_wmem_min 2621440
+set_sysctl /proc/sys/net/ipv4/udp_mem '2621440 3276800 39321600'
+set_sysctl /proc/sys/vm/swappiness 1
+set_sysctl /proc/sys/vm/min_free_kbytes 12288
+
+/bin/busybox uname -a
+/bin/axe-platform && echo 'AXE PLATFORM PASS' || echo 'AXE PLATFORM FAIL'
+export AXE_DEV=/mnt/dev
+if /bin/busybox mount -t devtmpfs -o nosuid devtmpfs /dev; then
+    if [ -c /dev/ttyAX0 ] && [ -c /dev/ptmx ] && [ -c /dev/null ] &&
+       [ -c /dev/urandom ] && /bin/busybox mkdir -p /dev/pts; then
+        AXE_DEV=/dev
+        echo 'AXE devtmpfs /dev ready'
+    else
+        echo 'AXE devtmpfs incomplete, restoring static /dev'
+        /bin/busybox umount /dev
+    fi
+else
+    echo 'AXE devtmpfs mount failed, using static /dev'
+fi
+/bin/busybox mount -t devpts devpts /dev/pts || echo 'AXE devpts failed'
+/bin/busybox ifconfig lo 127.0.0.1 up
+mkdir -p /dev/mqueue
+mount -t mqueue -o nosuid,nodev,noexec mqueue /dev/mqueue || echo 'AXE mqueue mount failed'
+axe_nand_only=yes
+axe_bootarg_enabled=yes
+. /bin/axe-early-wdt
+if [ "$wd_recovery" = no ]; then
+    if /sbin/axe-dvb load; then
+        wd_progress DVB
+    else
+        echo 'AXE DVB start failed'
+        boot_result=failed
+    fi
+    /bin/axe-modules || echo 'AXE optional module setup incomplete'
+    wd_progress modules
+    /bin/axe-hook early || echo 'AXE early hook failed, continuing'
+    wd_progress early
+fi
+/bin/axe-network || { echo 'AXE network setup failed'; boot_result=failed; }
+wd_stop "$boot_result" || echo 'AXE boot WDT cleanup failed'
+/bin/axe-offload gso off
+if [ "$AXE_DEV" = /dev ]; then
+    /bin/axe-nfsd || echo 'AXE NFSD failed, no automatic exports'
+    /sbin/uevent /bin/axe-hotplug &
+    sleep 1
+    /bin/axe-tty scan
+    /bin/axe-media scan || echo 'AXE USB data scan failed'
+fi
+( /bin/axe-time cron || echo 'AXE cron setup failed' ) &
+[ "$wd_recovery" = yes ] || /bin/axe-hook late || echo 'AXE late hook failed, continuing'
+( /bin/axe-ssh || echo "AXE SSH failed rc=$?" ) &
+if [ "$wd_recovery" = no ] && [ "$boot_result" = ok ] && [ "$wd_active" = no ]; then
+    /bin/axe-runtime-wdt &
+else
+    echo skipped > /tmp/axe-runtime-wdt
+fi
+if [ "$wd_recovery" = no ] && [ "$boot_result" = ok ] && [ "$wd_active" = no ]; then
+    if grep -qx 'OSCAMD="yes"' /etc/axe-active.config && [ -f /etc/sysconfig/oscam/oscam.conf ]; then
+        /sbin/oscamd -c /etc/sysconfig/oscam -b
+    fi
+    /sbin/axe-satip boot </dev/null &
+fi
+while :; do
+    /bin/busybox setsid /bin/sh -c 'export TERM=vt100; exec /bin/sh -il </dev/ttyAX0 >/dev/ttyAX0 2>&1'
+    /bin/busybox sleep 1
+done

@@ -1,0 +1,216 @@
+#!/bin/sh
+set -efu
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin
+state=/var/run/axe-satip
+cfg=/etc/axe-active.config
+mkdir -p "$state"
+setting() {
+    awk -v key="$1" '
+        {sub(/\r$/, ""); sub(/^[ \t]+/, "")}
+        $0 ~ ("^" key "[ \t]*=") {
+            if (++n>1 || $0 !~ /^[A-Z_]+="[^"]*"[ \t]*(#.*)?$/) exit 1
+            split($0,a,"\""); print a[2]
+        }
+    ' "$cfg"
+}
+running() {
+    pid=$(sed -n 's/^launch pid=\([0-9]*\) .*/\1/p' "$state/mini" 2>/dev/null) || return 1
+    [ -n "$pid" ] && [ "$pid" -gt 1 ] || return 1
+    case $(readlink "/proc/$pid/exe") in
+        "$state/minisatip"|"$state/override/minisatip") return 0 ;;
+    esac
+    return 1
+}
+live_stop() {
+    [ -e "$state/live" ] || return 0
+    echo off > /proc/axe_sec || return 1
+    echo 0 > /proc/axe_live || return 1
+    rm -f "$state/live"
+}
+case ${1:-} in
+stop|restart|start|autostart|live)
+    exec 8>"$state/control.lock"
+    flock -n 8 || { echo "Service control busy" >&2; exit 1; }
+    if [ "$1" = autostart ]; then
+        [ ! -e "$state/manual" ] || exit 0
+    fi
+    if [ "$1" != stop ]; then
+        [ -d "$state/started" ] && [ ! -e "$state/shutdown" ] || exit 1
+        "$0" check
+    fi
+    [ "$1" = autostart ] || touch "$state/manual"
+    if running; then
+        case "$1" in start|autostart) echo "Already running pid=$pid"; exit 0 ;; esac
+        kill "$pid"
+        for i in 1 2 3 4 5; do
+            running || break
+            sleep 1
+        done
+        if running; then echo "Stop timed out" >&2; exit 1; fi
+    fi
+    live_stop
+    echo stopped > "$state/mini"
+    [ "$1" != stop ] || exit 0
+    [ "$(setting MINISATIP)" = yes ] || { echo disabled > "$state/mini"; exit 0; }
+    if [ "$1" = live ]; then
+        MINISATIP_OPTS=$(setting MINISATIP_OPTS)
+        . /bin/axe-unicable
+        read_quad_unicable
+        grep -q '^enabled=0 ' /proc/axe_sec || exit 1
+        grep -q '^0 0 0 ' /proc/axe_live || exit 1
+        touch "$state/live"
+        trap 'live_stop' EXIT
+        echo "$quad_slots" > /proc/axe_sec
+        echo 1 > /proc/axe_live
+    fi
+    # Do not keep the SSH channel or the control lock open in the daemon.
+    setsid "$0" run 8>&- </dev/null >"$state/mini.log" 2>&1 &
+    for i in 1 2 3 4 5; do
+        sleep 1
+        if running; then trap - EXIT; cat "$state/mini"; exit 0; fi
+    done
+    echo failed > "$state/mini"
+    tail -n 10 "$state/mini.log" >&2
+    exit 1 ;;
+status)
+    if [ -r /proc/axe_sec ]; then
+        cat /proc/axe_sec
+        cat /proc/axe_live
+    fi
+    for service in nfs mini; do
+        printf '%s: ' "$service"
+        if [ "$service" = mini ] && grep -qs '^launch ' "$state/mini" && ! running; then
+            echo exited
+        else
+            cat "$state/$service" 2>/dev/null || echo inactive
+        fi
+    done
+    exit 0 ;;
+boot)
+    [ -f /tmp/axe-profile-ready ] && [ -f "$cfg" ] || exit 1
+    mkdir "$state/started" || exit 1
+    echo waiting > "$state/nfs"
+    echo waiting > "$state/mini"
+    "$0" nfs-watch </dev/null &
+    n=0
+    while [ ! -e "$state/checked" ] && [ "$n" -lt 12 ]; do
+        sleep 1
+        n=$((n+1))
+    done
+    ln -s normal "$state/decision" 2>/dev/null || :
+    if [ "$(readlink "$state/decision")" = maintenance ]; then
+        echo maintenance > "$state/mini"
+        exit 0
+    fi
+    if [ -d /var/run/axe-time ]; then
+        while [ ! -d /var/run/axe-time/ready ] && [ "$n" -lt 30 ]; do
+            sleep 1
+            n=$((n+1))
+        done
+    fi
+    while ! ip -4 addr show dev eth0 | grep -q 'inet '; do
+        [ ! -e "$state/manual" ] && [ ! -e "$state/shutdown" ] || exit 0
+        sleep 2
+    done
+    exec "$0" autostart ;;
+nfs-watch)
+    "$0" nfs >"$state/nfs.log" 2>&1 || :
+    [ "$(cat "$state/nfs")" != disabled ] || exit 0
+    while [ ! -e "$state/shutdown" ] && [ "$(cat "$state/nfs")" != mounted ]; do
+        sleep 300
+        [ ! -e "$state/shutdown" ] && [ "$(cat "$state/nfs")" != mounted ] || exit 0
+        "$0" retry >"$state/retry.log" 2>&1 || :
+    done ;;
+nfs|retry)
+    attempts="1 2 3 4"
+    [ "$1" != retry ] || attempts=1
+    share=$(setting NFS_SHARE)
+    case "$share" in
+        ''|-*|*[!A-Za-z0-9._:/-]*) echo disabled > "$state/nfs"; touch "$state/checked"; exit 0 ;;
+        *:/*) ;;
+        *) exit 1 ;;
+    esac
+    dst=/mnt/mnt
+    mounted() {
+        awk -v src="$share" '$2=="/mnt/mnt" {
+            opts="," $4 ","
+            ok=($1==src && $3=="nfs" && opts ~ /,vers=3,/ && opts ~ /,proto=tcp,/ && opts ~ /,local_lock=none,/ && opts !~ /,nolock,/)
+        } END {exit !ok}' /proc/mounts
+    }
+    for attempt in $attempts; do
+        exec 9>"$state/mount.lock"
+        flock -n 9 || exit 1
+        [ ! -e "$state/shutdown" ] || exit 0
+        if ! grep -q ' /mnt/mnt ' /proc/mounts; then
+            timeout -s KILL 7 mount.nfs "$share" "$dst" -o vers=3,proto=tcp,lock,nosuid,nodev,noexec,retry=0 9>&- || :
+        fi
+        if mounted; then
+            exec 9>&-
+            echo mounted > "$state/nfs"
+            mac=$(tr : - < /sys/class/net/eth0/address)
+            marker="$dst/axe_debug/boot-maintenance-$mac.once"
+            if [ ! -L "$state/decision" ] && [ -f "$marker" ] &&
+               ln -s maintenance "$state/decision" 2>/dev/null; then
+                rm "$marker" || echo 'Cannot consume marker' >&2
+            fi
+            touch "$state/checked"
+            exit 0
+        fi
+        exec 9>&-
+        sleep 2
+    done
+    echo unavailable > "$state/nfs"
+    touch "$state/checked" ;;
+run|check)
+    enabled=$(setting MINISATIP)
+    case "$enabled" in
+        yes) ;;
+        no|'') echo disabled > "$state/mini"; exit 0 ;;
+        *) exit 1 ;;
+    esac
+    MINISATIP_OPTS=$(setting MINISATIP_OPTS)
+    . /bin/axe-unicable
+    read_quad_unicable || { echo 'Invalid quad configuration'; exit 1; }
+    set -- "$1" -f -g -G -1 0 -e 0-3 -S 1-3:0
+    [ -z "$quad_playlist" ] || set -- "$@" -p "$quad_playlist"
+    [ -z "$quad_threshold" ] || set -- "$@" -H "$quad_threshold"
+    [ -z "$quad_buffer" ] || set -- "$@" -b "$quad_buffer"
+    [ -z "$quad_multiplier" ] || set -- "$@" -M "$quad_multiplier"
+    set -- "$@" -u "$quad_unicable" -q "$quad_timing"
+    action=$1
+    shift
+    echo "Quad: $*"
+    [ "$action" != check ] || exit 0
+    for i in 0 1 2 3; do
+        for node in frontend0 demux0 dvr0; do
+            [ -c "/dev/dvb/adapter$i/$node" ] || exit 1
+        done
+    done
+    address=$(ip -4 addr show dev eth0 | awk '$1=="inet" {split($2,a,"/"); print a[1]; exit}')
+    [ -n "$address" ] || exit 1
+    mkdir -p "$state/cache" "$state/www"
+    binary=$state/minisatip
+    # JFFS2 is noexec. Only use an explicitly pinned RAM copy.
+    pin=$(setting MINISATIP_SHA)
+    if [ -n "$pin" ]; then
+        src=/mnt/data/satip-axe/minisatip
+        if [ -f "$src" ] && [ ! -L "$src" ] && [ "$(stat -c %s "$src")" -le 8388608 ] &&
+           cp "$src" "$state/candidate" && sum=$(sha256sum "$state/candidate") &&
+           [ "${sum%% *}" = "$pin" ] && chmod 700 "$state/candidate"; then
+            binary=$state/override/minisatip
+            mkdir -p "$state/override"
+            mv -f "$state/candidate" "$binary"
+        else
+            echo 'Override rejected, using image' >&2
+        fi
+    fi
+    if [ "$binary" = "$state/minisatip" ]; then
+        zcat /usr/sbin/minisatip.gz > "$state/minisatip.new"
+        chmod 700 "$state/minisatip.new"
+        mv -f "$state/minisatip.new" "$binary"
+    fi
+    [ ! -e "$state/shutdown" ] || exit 1
+    echo "launch pid=$$ address=$address binary=$binary" > "$state/mini"
+    exec "$binary" "$@" -z "$state/cache" -R "$state/www" -V "$address" -U "$address" ;;
+*) exit 2 ;;
+esac

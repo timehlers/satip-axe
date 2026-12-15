@@ -1,0 +1,66 @@
+#!/bin/sh
+set -eu
+release=$(uname -r)
+live=/lib/modules/$release
+src=/mnt/data/satip-axe/modules/$release
+fail() { echo "AXE module import: $*" >&2; exit 1; }
+
+case ${1:-boot} in
+    boot)
+        [ -f /tmp/axe-config-source ] || exit 0
+        [ ! -e /media/DISK_IMG/axe.safe ] || exit 0
+        [ -d "$src" ] || exit 0
+        for d in /mnt/data/satip-axe /mnt/data/satip-axe/modules "$src"; do
+            [ ! -L "$d" ] || fail "symlink $d"
+        done ;;
+    usb) src=/media/DISK_IMG/modules/$release
+        [ -d "$src" ] || fail "missing $src" ;;
+    *) fail "usage: axe-module-import [boot|usb]" ;;
+esac
+set -- "$src"/*.ko
+[ -e "$1" ] || [ -L "$1" ] || exit 0
+[ ! -d "$live/updates" ] || fail "already imported, reboot first"
+
+# Build a full replacement index away from the live tree. BusyBox depmod
+# does not implement kmod's updates/ precedence for duplicate modules.
+work=$(mktemp -d /lib/modules/.axe.XXXXXX)
+trap 'rm -rf "$work"' EXIT
+tree=$work/lib/modules/$release
+mkdir -p "$tree/updates"
+cp -R "$live/kernel" "$live/modules.builtin" "$tree/"
+magic=$(modinfo -F vermagic "$live/kernel/fs/fuse/fuse.ko")
+[ -n "$magic" ] || fail "missing reference vermagic"
+awk -F/ '{n=$NF; sub(/[.]ko$/, "", n); gsub(/-/, "_", n); print n}' "$tree/modules.builtin" > "$work/builtin"
+for file do
+    base=${file##*/}
+    case $base in *[!A-Za-z0-9_-]*.ko|.ko|-*) fail "invalid filename" ;; esac
+    name=$(printf '%s' "${base%.ko}" | tr '-' '_')
+    [ -f "$file" ] && [ ! -L "$file" ] || fail "not a regular file: $base"
+    [ ! -d "/sys/module/$name" ] || fail "$name already active"
+    if grep -Fxq "$name" "$work/builtin"; then fail "$name built in"; fi
+    dst=$tree/updates/$name.ko
+    [ ! -e "$dst" ] || fail "duplicate $name"
+    cp "$file" "$dst"
+    [ "$(modinfo -F name "$dst")" = "$name" ] || fail "name mismatch: $base"
+    [ "$(modinfo -F vermagic "$dst")" = "$magic" ] || fail "wrong vermagic: $base"
+    old=$(awk -F: -v n="$name" '{s=$1; sub(/^.*\//,"",s); gsub(/-/,"_",s); if(s==n ".ko") print $1}' "$live/modules.dep")
+    if [ -n "$old" ]; then
+        rm "$tree/$old"
+        echo "AXE override $old -> updates/$name.ko"
+    fi
+done
+depmod -b "$work" -a "$release"
+awk -F: '{s=$1; sub(/^.*\//,"",s); sub(/[.]ko$/, "", s); gsub(/-/,"_",s); print s}' "$tree/modules.dep" > "$work/available"
+for file in "$tree"/updates/*.ko; do
+    grep -Fq "updates/${file##*/}:" "$tree/modules.dep" || fail "missing index entry"
+    deps=$(modinfo -F depends "$file")
+    for dep in $(echo "$deps" | tr ',-' ' _'); do
+        grep -Fxq "$dep" "$work/available" || fail "missing dependency: $dep"
+    done
+done
+mv "$live" "$work/original"
+if ! mv "$tree" "$live"; then
+    mv "$work/original" "$live" || trap - EXIT
+    fail "cannot activate"
+fi
+echo "AXE imported $# modules from $src"

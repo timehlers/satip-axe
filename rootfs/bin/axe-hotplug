@@ -1,0 +1,8 @@
+#!/bin/sh
+case "$SUBSYSTEM:$DEVTYPE" in
+    block:partition)
+        case "$ACTION" in
+            add|remove) exec /bin/axe-media "$ACTION" "$DEVNAME" ;;
+        esac ;;
+    tty:*) exec /bin/axe-tty ;;
+esac
