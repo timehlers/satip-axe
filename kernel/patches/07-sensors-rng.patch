@@ -1,0 +1,245 @@
+--- a/drivers/char/hw_random/Kconfig
++++ b/drivers/char/hw_random/Kconfig
+@@ -349,7 +349,7 @@
+ 
+ config HW_RANDOM_ST
+ 	tristate "ST Microelectronics HW Random Number Generator support"
+-	depends on ARCH_STI || COMPILE_TEST
++	depends on ARCH_STI || CPU_SUBTYPE_STX7108 || COMPILE_TEST
+ 	help
+ 	  This driver provides kernel-side support for the Random Number
+ 	  Generator hardware found on STi series of SoCs.
+--- a/drivers/char/hw_random/st-rng.c
++++ b/drivers/char/hw_random/st-rng.c
+@@ -69,6 +69,29 @@
+ 	return i;	/* No of bytes read */
+ }
+ 
++/* The STx7108 vendor driver checks bits 0/1 and reads one 16-bit
++ * sample. Do not assume the newer STi FIFO-full bit is implemented.
++ */
++static int stx7108_rng_read(struct hwrng *rng, void *data, size_t max, bool wait)
++{
++	struct st_rng_data *ddata = (struct st_rng_data *)rng->priv;
++	u32 status;
++	u16 sample;
++
++	if (!max)
++		return 0;
++	udelay(ST_RNG_FILL_FIFO_TIMEOUT);
++	status = readl(ddata->base + ST_RNG_STATUS_REG);
++	if (status & (ST_RNG_STATUS_BAD_SEQUENCE | ST_RNG_STATUS_BAD_ALTERNANCE)) {
++		pr_warn_ratelimited("AXE RNG rejected status=%08x\n", status);
++		return -EIO;
++	}
++	sample = readl(ddata->base + ST_RNG_DATA_REG);
++	max = min(max, sizeof(sample));
++	memcpy(data, &sample, max);
++	return max;
++}
++
+ static int st_rng_probe(struct platform_device *pdev)
+ {
+ 	struct st_rng_data *ddata;
+@@ -84,12 +107,19 @@
+ 	if (IS_ERR(base))
+ 		return PTR_ERR(base);
+ 
+-	clk = devm_clk_get_enabled(&pdev->dev, NULL);
+-	if (IS_ERR(clk))
+-		return PTR_ERR(clk);
++	if (IS_ENABLED(CONFIG_CPU_SUBTYPE_STX7108) && !pdev->dev.of_node) {
++		/* Already clocked by the board, no discrete gate in STM BSP. */
++		dev_info(&pdev->dev, "AXE RNG initial status=%08x\n",
++			 readl(base + ST_RNG_STATUS_REG));
++		ddata->ops.read = stx7108_rng_read;
++	} else {
++		clk = devm_clk_get_enabled(&pdev->dev, NULL);
++		if (IS_ERR(clk))
++			return PTR_ERR(clk);
++		ddata->ops.read = st_rng_read;
++	}
+ 
+ 	ddata->ops.priv	= (unsigned long)ddata;
+-	ddata->ops.read	= st_rng_read;
+ 	ddata->ops.name	= pdev->name;
+ 	ddata->base	= base;
+ 
+--- a/drivers/hwmon/Kconfig
++++ b/drivers/hwmon/Kconfig
+@@ -2056,6 +2056,12 @@
+ 	  This driver can also be built as a module. If so, the module
+ 	  will be called sch5636.
+ 
++config SENSORS_STX7108
++	tristate "STx7108 on-chip temperature sensor"
++	depends on CPU_SUBTYPE_STX7108
++	help
++	  Expose the STx7108 internal temperature through hwmon.
++
+ config SENSORS_STTS751
+ 	tristate "ST Microelectronics STTS751"
+ 	depends on I2C
+--- a/drivers/hwmon/Makefile
++++ b/drivers/hwmon/Makefile
+@@ -209,6 +209,7 @@
+ obj-$(CONFIG_SENSORS_SPARX5)	+= sparx5-temp.o
+ obj-$(CONFIG_SENSORS_SPD5118)	+= spd5118.o
+ obj-$(CONFIG_SENSORS_STTS751)	+= stts751.o
++obj-$(CONFIG_SENSORS_STX7108)	+= stx7108-temp.o
+ obj-$(CONFIG_SENSORS_SURFACE_FAN)+= surface_fan.o
+ obj-$(CONFIG_SENSORS_SURFACE_TEMP)+= surface_temp.o
+ obj-$(CONFIG_SENSORS_SY7636A)	+= sy7636a-hwmon.o
+--- a/drivers/hwmon/stx7108-temp.c
++++ b/drivers/hwmon/stx7108-temp.c
+@@ -0,0 +1,150 @@
++// SPDX-License-Identifier: GPL-2.0-only
++#include <linux/bitfield.h>
++#include <linux/delay.h>
++#include <linux/hwmon.h>
++#include <linux/io.h>
++#include <linux/module.h>
++#include <linux/platform_device.h>
++
++#define TEMP_POWER	BIT(9)
++#define TEMP_TRIM	GENMASK(8, 4)
++#define TEMP_OVERFLOW	BIT(8)
++#define TEMP_DATA	GENMASK(16, 10)
++
++struct stx_temp {
++	void __iomem *sta;
++	void __iomem *cfg;
++	u32 saved;
++};
++
++static umode_t stx_visible(const void *data, enum hwmon_sensor_types type,
++			   u32 attr, int channel)
++{
++	return type == hwmon_temp && attr == hwmon_temp_input ? 0444 : 0;
++}
++
++static int stx_read(struct device *dev, enum hwmon_sensor_types type,
++		    u32 attr, int channel, long *val)
++{
++	struct stx_temp *t = dev_get_drvdata(dev);
++	u32 before, sample, after;
++
++	if (type != hwmon_temp || attr != hwmon_temp_input)
++		return -EOPNOTSUPP;
++	before = readl(t->sta);
++	sample = readl(t->sta);
++	after = readl(t->sta);
++	if ((before | sample | after) & TEMP_OVERFLOW)
++		return -EIO;
++	*val = (FIELD_GET(TEMP_DATA, sample) + 20) * 1000;
++	return 0;
++}
++
++static const struct hwmon_ops stx_ops = {
++	.is_visible = stx_visible,
++	.read = stx_read,
++};
++
++static const struct hwmon_channel_info * const stx_info[] = {
++	HWMON_CHANNEL_INFO(temp, HWMON_T_INPUT),
++	NULL
++};
++
++static const struct hwmon_chip_info stx_chip = {
++	.ops = &stx_ops,
++	.info = stx_info,
++};
++
++static void stx_restore(void *data)
++{
++	struct stx_temp *t = data;
++	u32 mask = TEMP_POWER | TEMP_TRIM;
++
++	writel((readl(t->cfg) & ~mask) | (t->saved & mask), t->cfg);
++}
++
++static void stx_trace(struct stx_temp *t, const char *phase, unsigned long start)
++{
++	u32 sta = readl(t->sta);
++
++	pr_notice("AXE TEMP %s +%ums cfg=%08x sta=%08x raw=%lu overflow=%d\n",
++		  phase, jiffies_to_msecs(jiffies - start), readl(t->cfg), sta,
++		  FIELD_GET(TEMP_DATA, sta), !!(sta & TEMP_OVERFLOW));
++}
++
++static int stx_start(struct stx_temp *t, u32 cfg, bool split)
++{
++	unsigned long start = jiffies;
++	const char *phase = split ? "STM" : "combined";
++
++	if (split) {
++		writel(t->saved | TEMP_POWER, t->cfg);
++		stx_trace(t, "power", start);
++		if (!(readl(t->cfg) & TEMP_POWER))
++			return -EIO;
++	}
++	writel(cfg, t->cfg);
++	stx_trace(t, phase, start);
++	if ((readl(t->cfg) ^ cfg) & (TEMP_POWER | TEMP_TRIM))
++		return -EIO;
++	msleep(20);
++	stx_trace(t, phase, start);
++	msleep(180);
++	stx_trace(t, phase, start);
++	return 0;
++}
++
++static int stx_probe(struct platform_device *pdev)
++{
++	struct device *dev = &pdev->dev, *hwmon;
++	struct stx_temp *t;
++	u32 cfg;
++	int ret;
++
++	t = devm_kzalloc(dev, sizeof(*t), GFP_KERNEL);
++	if (!t)
++		return -ENOMEM;
++	t->sta = devm_platform_ioremap_resource(pdev, 0);
++	if (IS_ERR(t->sta))
++		return PTR_ERR(t->sta);
++	t->cfg = devm_platform_ioremap_resource(pdev, 1);
++	if (IS_ERR(t->cfg))
++		return PTR_ERR(t->cfg);
++	t->saved = readl(t->cfg);
++	if (t->saved == ~0U || readl(t->sta) == ~0U)
++		return -ENODEV;
++	ret = devm_add_action_or_reset(dev, stx_restore, t);
++	if (ret)
++		return ret;
++	cfg = t->saved | TEMP_POWER;
++	if (!(cfg & TEMP_TRIM))
++		cfg |= FIELD_PREP(TEMP_TRIM, 16);
++	stx_trace(t, "initial", jiffies);
++	/* Only cycle the sensor if firmware left it off and untrimmed. */
++	if (!(t->saved & (TEMP_POWER | TEMP_TRIM))) {
++		ret = stx_start(t, cfg, false);
++		if (ret)
++			return dev_err_probe(dev, ret, "AXE TEMP combined failed\n");
++		stx_restore(t);
++		msleep(100);
++		stx_trace(t, "restored", jiffies);
++		if (readl(t->cfg) & (TEMP_POWER | TEMP_TRIM))
++			return dev_err_probe(dev, -EIO, "AXE TEMP restore failed\n");
++	}
++	ret = stx_start(t, cfg, true);
++	if (ret)
++		return dev_err_probe(dev, ret, "AXE TEMP STM failed\n");
++	dev_info(dev, "AXE TEMP trim=%lu (%s)\n", FIELD_GET(TEMP_TRIM, cfg),
++		 t->saved & TEMP_TRIM ? "existing" : "STM default");
++	hwmon = devm_hwmon_device_register_with_info(dev, "stx7108", t,
++						    &stx_chip, NULL);
++	return PTR_ERR_OR_ZERO(hwmon);
++}
++
++static struct platform_driver stx_driver = {
++	.driver.name = "stx7108-temp",
++	.probe = stx_probe,
++};
++module_platform_driver(stx_driver);
++MODULE_ALIAS("platform:stx7108-temp");
++MODULE_LICENSE("GPL");
