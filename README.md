@@ -20,7 +20,7 @@ export PATH=/path/to/sh-sh4--musl--stable-2025.08-1/bin:$PATH
 make kernel-config
 ```
 
-This downloads Linux 6.12.121, verifies the archive, applies the patches in
+This downloads Linux 6.12.122, verifies the archive, applies the patches in
 `kernel/series` and creates `out/build/.config`. To use a local archive,
 set `LINUX_ARCHIVE` to its absolute path. Start with a fresh `out/`
 directory after changing patches or after an interrupted extraction.

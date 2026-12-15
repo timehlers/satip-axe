@@ -1,7 +1,7 @@
 ARCH := sh
 CROSS_COMPILE ?= sh4-linux-
 export ARCH CROSS_COMPILE
-src := out/linux-6.12.121-axe
+src := out/linux-6.12.122-axe
 build := $(CURDIR)/out/build
 payload := $(src)/drivers/media/dvb-frontends/tp2_payload.h
 firmware := firmware/idl4k-1.25.0.157.bin
