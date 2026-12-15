@@ -1,1 +1,1 @@
-obj-m := axe_flex_ro.o axe_wdt_reset.o
+obj-m := axe_flex_ro.o axe_wdt_reset.o axe_probe.o
