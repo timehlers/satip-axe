@@ -2,11 +2,15 @@
 """Verify the IDL4K 1.25.0.157 XP70 sections without touching hardware."""
 
 import argparse
+import gzip
 import hashlib
 import struct
 from pathlib import Path
 
 
+IMAGE = Path(__file__).resolve().parents[1] / "firmware/idl4k-1.25.0.157.bin"
+IMAGE_SHA256 = "cabfe6ef1519849eca5e83d0c8e33f06960f4d633ef6e38837eb554e1106d137"
+MODULE_NAME = b"root/modules_idl4k_7108_ST40HOST_LINUX_32BITS/stapi_core_stripped.ko\0"
 MODULE_SHA256 = "6023415f02230f3d6aec03350c028d92d04cb7117ca64b4e1e191c4fb07e9e80"
 RODATA = 0x5ED98
 TP2_TABLE = 0x13A00
@@ -19,12 +23,31 @@ SECTIONS = (
 )
 
 
+def extract_module(image):
+    if hashlib.sha256(image).hexdigest() != IMAGE_SHA256:
+        raise ValueError("expected original IDL4K 1.25.0.157 uImage (SHA256 mismatch)")
+    # The pinned uImage holds a gzip kernel with an uncompressed newc initramfs.
+    kernel = gzip.decompress(image[64:])
+    start = kernel.index(MODULE_NAME) - 110
+    header = kernel[start:start + 110]
+    if header[:6] != b"070701" or int(header[94:102], 16) != len(MODULE_NAME):
+        raise ValueError("invalid STAPI newc entry")
+    size = int(header[54:62], 16)
+    offset = start + ((110 + len(MODULE_NAME) + 3) & ~3)
+    return kernel[offset:offset + size]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--header", action="store_true", help="emit a private C header")
-    parser.add_argument("module", type=Path)
+    parser.add_argument("--header", action="store_true", help="emit the XP70 C header")
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument("--image", type=Path, default=IMAGE)
+    source.add_argument("module", type=Path, nargs="?", help="verify an extracted module instead")
     args = parser.parse_args()
-    data = args.module.read_bytes()
+    try:
+        data = args.module.read_bytes() if args.module else extract_module(args.image.read_bytes())
+    except (OSError, ValueError) as error:
+        parser.error(str(error))
     if hashlib.sha256(data).hexdigest() != MODULE_SHA256:
         parser.error("module hash mismatch; offsets apply only to 1.25.0.157")
 
