@@ -1,16 +1,21 @@
-rev=e77a30cc8e43ad8d67a4680663f079801cf19199
-repo=$dl/minisatip
-if [ ! -d "$repo" ]; then
-    git clone --no-checkout https://github.com/catalinii/minisatip.git "$repo"
-fi
-git -C "$repo" cat-file -e "$rev^{commit}" || git -C "$repo" fetch origin "$rev"
-git clone --local --no-checkout "$repo" src
-git -C src checkout --detach "$rev"
-git -C src apply "$root/patches/minisatip-v2-axe-sh4.patch"
-cmake -S src -B build -DCMAKE_SYSTEM_NAME=Linux -DCMAKE_SYSTEM_PROCESSOR=sh4 \
+checkout libdvbcsa https://code.videolan.org/videolan/libdvbcsa.git 8400cb726f8cd60d525c973cd5a196af1d9f7268
+prefix=$work/prefix
+cd libdvbcsa
+autoreconf -fi
+./configure --host=sh4-linux --prefix="$prefix" --disable-shared --disable-mmx --disable-sse2
+make -j"$jobs" install
+cd "$work"
+checkout srt https://github.com/Haivision/srt.git 899348d8318eb9a3c5a5b6ec43c4a1114288773a
+cmake -S srt -B transport -DCMAKE_SYSTEM_NAME=Linux -DCMAKE_SYSTEM_PROCESSOR=sh4 \
     -DCMAKE_C_COMPILER=sh4-linux-gcc -DCMAKE_CXX_COMPILER=sh4-linux-g++ \
-    -DCMAKE_BUILD_TYPE=Release -DSTATIC=ON -DLINUXDVB=ON -DAXE=OFF -DSRT=OFF \
-    -DDVBCA=OFF -DDVBCSA=OFF -DNETCVCLIENT=OFF -DCXX23=OFF -DBUILD_TESTING=OFF
+    -DCMAKE_BUILD_TYPE=MinSizeRel -DCMAKE_INSTALL_PREFIX="$prefix" -DCMAKE_INSTALL_LIBDIR=lib \
+    -DENABLE_APPS=OFF -DENABLE_SHARED=OFF -DENABLE_ENCRYPTION=OFF
+cmake --build transport -j "$jobs" --target install
+checkout minisatip https://github.com/catalinii/minisatip.git c810d6f21b7e4d26d73037af610532d0d29b42d0
+cmake -S minisatip -B build -DCMAKE_SYSTEM_NAME=Linux -DCMAKE_SYSTEM_PROCESSOR=sh4 \
+    -DCMAKE_C_COMPILER=sh4-linux-gcc -DCMAKE_CXX_COMPILER=sh4-linux-g++ \
+    -DCMAKE_BUILD_TYPE=MinSizeRel -DCMAKE_PREFIX_PATH="$prefix" -DCMAKE_CXX_FLAGS="-I$prefix/include" -DSTATIC=ON -DLINUXDVB=ON -DSRT=ON \
+    -DDVBCA=OFF -DDVBCSA=ON -DNETCVCLIENT=OFF -DCXX23=OFF -DBUILD_TESTING=OFF
 cmake --build build -j "$jobs" --target minisatip
-sh4-linux-strip -o minisatip build/minisatip
-gzip -nc9 minisatip > "$dest/usr/sbin/minisatip.gz"
+sh4-linux-strip -o minisatip.bin build/minisatip
+gzip -nc9 minisatip.bin > "$dest/usr/sbin/minisatip.gz"
