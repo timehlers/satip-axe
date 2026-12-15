@@ -1,0 +1,12 @@
+c41a0272424f41bb01bf828e7ffef1b2d59d1788064fd6b5f1d971717e9320b8 https://deb.debian.org/debian/pool/main/b/binutils/binutils_2.44.orig.tar.xz
+3311dff32e746499f4df0d5df04d7eb396382d7e108bb9250e7b519b837043a4 https://busybox.net/downloads/busybox-1.37.0.tar.bz2
+931b8ed5e8f5493951af656bf0e52164e7cc49a073f8942fabb580472680ad36 https://matt.ucc.asn.au/dropbear/releases/dropbear-2026.95.tar.bz2
+9477c365114d910120aaec5336a1d16196c833d8486f7c6da67bedef57880ade https://www.kernel.org/pub/software/network/ethtool/ethtool-6.15.tar.xz
+dc63f89ec581ea99f8b558d8eb35109de06383010db5a1906c208a562ba0c270 https://downloads.es.net/pub/iperf/iperf-3.19.1.tar.gz
+de4e7e064c9ba451d5234dd46e897d7c71c96a9ebf9a0c445bc04f4742d83632 https://deb.debian.org/debian/pool/main/libc/libcap2/libcap2_2.75.orig.tar.xz
+f9eeeb368d733e11f18ddb750a41bdf9089ba5f9476404da848c2cd295624f0d https://deb.debian.org/debian/pool/main/libt/libtirpc/libtirpc_1.3.6+ds.orig.tar.gz
+5ad29222bbd55624d87ea677928b3106a743114d6c6f9b41f36c97be2a8e628d https://deb.debian.org/debian/pool/main/n/nano/nano_8.4.orig.tar.xz
+b37baafa436e7133bb12a185cb8f60e1599b1947e9f0181c76f3190acf28b6eb https://deb.debian.org/debian/pool/main/n/ncurses/ncurses_6.5+20250216.orig.tar.gz
+11e7c5847a8423a72931c865bd9296e7fd56ff270a795a849183900961711725 https://deb.debian.org/debian/pool/main/n/nfs-utils/nfs-utils_2.8.3.orig.tar.xz
+9ae44872090cf2f06b3cf9ff147e7f16f309671340763ed2f99248398ae29d5b https://cdn.openbsd.org/pub/OpenBSD/OpenSSH/portable/openssh-10.6p2.tar.gz
+f6edf8cdf562aedd5d53b8bf93962d61623292bfc4d47eedd3f427d84d06f37e https://deb.debian.org/debian/pool/main/r/rpcbind/rpcbind_1.2.7.orig.tar.bz2

@@ -1,0 +1,16 @@
+--- a/modutils/modutils.c
++++ b/modutils/modutils.c
+@@ -223,6 +223,13 @@
+ 			int flags = is_suffixed_with(filename, ".ko") ? 0 : MODULE_INIT_COMPRESSED_FILE;
+ 			for (;;) {
+ 				rc = finit_module(fd, options, flags);
++				/* A plain module may have already run its init function. */
++				if (rc && errno != ENOSYS && is_suffixed_with(filename, ".ko")) {
++					int err = errno;
++					close(fd);
++					errno = err;
++					return err;
++				}
+ 				if (rc == 0 || flags == 0)
+ 					break;
+ 				/* Loading non-.ko named uncompressed module? Not likely, but let's try it */

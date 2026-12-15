@@ -1,0 +1,27 @@
+--- a/miscutils/devmem.c
++++ b/miscutils/devmem.c
+@@ -15,12 +15,9 @@
+ //kbuild:lib-$(CONFIG_DEVMEM) += devmem.o
+ 
+ //usage:#define devmem_trivial_usage
+-//usage:	"ADDRESS [WIDTH [VALUE]]"
++//usage:	"ADDRESS 32"
+ //usage:#define devmem_full_usage "\n\n"
+-//usage:       "Read/write from physical address\n"
+-//usage:     "\n	ADDRESS	Address to act upon"
+-//usage:     "\n	WIDTH	Width (8/16/...)"
+-//usage:     "\n	VALUE	Data to be written"
++//usage:       "Read STx7108 temperature registers only (0xfde2001c or 0xfde2005c)"
+ 
+ #include "libbb.h"
+ 
+@@ -42,7 +39,8 @@
+ // Let's try this and see how users react.
+ 
+ 	/* ADDRESS */
+-	if (!argv[1])
++	if (argc != 3 || strcmp(argv[2], "32") ||
++	    (strcmp(argv[1], "0xfde2001c") && strcmp(argv[1], "0xfde2005c")))
+ 		bb_show_usage();
+ 	errno = 0;
+ 	target = bb_strtoull(argv[1], NULL, 0); /* allows hex, oct etc */
