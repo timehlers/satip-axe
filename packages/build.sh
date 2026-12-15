@@ -21,4 +21,13 @@ unpack() {
     echo "$hash  $file" | sha256sum -c -
     tar -xf "$file"
 }
+checkout() {
+    repo=$dl/$1
+    if [ ! -d "$repo" ]; then
+        git clone --no-checkout "$2" "$repo"
+    fi
+    git -C "$repo" cat-file -e "$3^{commit}" || git -C "$repo" fetch origin "$3"
+    git clone --no-checkout "$repo" "$1"
+    git -C "$1" checkout --detach "$3"
+}
 . "$root/packages/$1.sh"
