@@ -86,6 +86,8 @@ for term in sorted((userspace / "usr/share/terminfo").glob("*/*")):
 lines = Path("configs/rootfs.list").read_text().splitlines()
 for i, line in enumerate(lines):
     fields = line.split()
+    if not fields or fields[0].startswith("#"):
+        continue
     if fields[0] == "dir":
         dirs.discard(Path(fields[1]))
     elif fields[0] == "file":
