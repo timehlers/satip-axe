@@ -84,6 +84,10 @@ for term in sorted((userspace / "usr/share/terminfo").glob("*/*")):
         include("/" + term.relative_to(userspace).as_posix(), term)
 
 lines = Path("configs/rootfs.list").read_text().splitlines()
+if sys.argv[1:] == ["usb"]:
+    lines.append("file /etc/axe-usb-test " + str(Path("rootfs/etc/axe-stage").resolve()) + " 0444 0 0")
+elif sys.argv[1:] != ["release"]:
+    sys.exit("expected usb or release")
 for i, line in enumerate(lines):
     fields = line.split()
     if not fields or fields[0].startswith("#"):

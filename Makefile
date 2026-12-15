@@ -30,7 +30,7 @@ kernel: kernel-config $(payload)
 
 packages := base tools admin editor minisatip sat nfs
 programs := $(patsubst tools/target/%.c,out/userspace/bin/%,$(wildcard tools/target/*.c))
-.PHONY: userspace release
+.PHONY: userspace release usb
 userspace: $(packages:%=out/pkg/%.done) $(programs)
 
 out/pkg/%.done: packages/%.sh packages/build.sh packages/sources
@@ -45,9 +45,19 @@ out/userspace/bin/%: tools/target/%.c | prepare
 	mkdir -p $(@D)
 	$(CROSS_COMPILE)gcc -Os -static -s -D__user= -I$(src)/include/uapi/mtd $< -o $@
 
-release: kernel userspace
-	python3 tools/rootfs.py
+ifeq ($(words $(filter usb release,$(MAKECMDGOALS))),2)
+$(error Build usb and release separately)
+endif
+
+usb: dest := out/usb
+release: dest := out
+usb release: kernel userspace
+	mkdir -p $(dest)
+	python3 tools/rootfs.py $@
 	$(MAKE) -C $(src) O=$(build) CONFIG_INITRAMFS_SOURCE=$(CURDIR)/out/rootfs.list vmlinux
 	$(CROSS_COMPILE)objcopy -O binary -R .note -R .note.gnu.build-id -R .comment -R .stab -R .stabstr -S $(build)/vmlinux out/Image
-	python3 -B tools/pack.py out/Image out/stage117.fw
-	sha256sum out/stage117.fw > out/stage117.fw.sha256
+	python3 -B tools/pack.py out/Image $(dest)/stage117.fw
+	@if [ "$@" = usb ]; then \
+		python3 -B tools/pack_usb_boot.py $(dest)/stage117.fw && \
+		(cd $(dest) && sha256sum stage117.fw idl4k.scr > SHA256SUMS); \
+	else sha256sum out/stage117.fw > out/stage117.fw.sha256; fi
