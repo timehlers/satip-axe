@@ -53,6 +53,23 @@ watchdog modules are under `out/modules/`. Do not commit `out/`.
 Check redistribution rights for the vendor image and derived firmware
 before publishing a release.
 
+## USB RAM test (no serial console required)
+
+Run `make usb`. Use a separate FAT32 stick, first partition, with only the
+contents of `out/usb/` at its root. Verify with `sha256sum -c SHA256SUMS`
+from the stick. Do not mix in the normal release image of the same name.
+On IDL4K units configured to run updatefw before booting NAND, cold boot
+with the stick in USB0. The script loads the test kernel into RAM, without
+saving the U-Boot environment or programming NAND.
+
+The USB test image uses the existing NAND settings and SSH keys read-only.
+The boot stick mounts read-only at /media/boot, not /media/DISK_IMG.
+USB configuration overrides are intentionally ignored. Data partitions on
+USB1 mount read-only under /media/sdXN, including after hotplug.
+Check `axe-status`, `axe-data status` and `axe-satip status` over SSH.
+If the test fails, power off, remove the stick and cold boot the existing
+NAND image. The watchdog does not cover the bootloader.
+
 ## Runtime notes
 
 - The STx7108 idle workaround is built into the kernel. Linux 6.12.122
@@ -60,8 +77,8 @@ before publishing a release.
   path. Verify Ethernet throughput and errors on hardware.
 - minisatip 2.0.227 uses Linux DVB, SRT (without encryption) and libdvbcsa.
   Recheck quad reception and retunes before using it for recordings.
-  The launcher still targets quad Unicable. As on Stage 116, live transport
-  is explicitly enabled with `axe-satip live` after configuring MINISATIP.
+  The launcher still targets quad Unicable. With MINISATIP="yes", autostart and
+  restart enable the live transport path as well as the daemon.
 - OSCam is opt-in. Supply your own `/etc/sysconfig/oscam/oscam.conf`,
   set `OSCAMD="yes"` and include the matching DVBAPI endpoint in
   MINISATIP_OPTS (e.g. `-o 127.0.0.1:9000`). No default password is installed.
