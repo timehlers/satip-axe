@@ -1,0 +1,487 @@
+--- a/arch/sh/Kconfig
++++ b/arch/sh/Kconfig
+@@ -183,6 +183,10 @@
+ 	select SH_INTC
+ 	select SYS_SUPPORTS_SH_TMU
+ 
++config CPU_SUBTYPE_ST40
++	bool
++	select CPU_SH4
++
+ config CPU_SH4A
+ 	bool
+ 	select CPU_SH4
+@@ -349,6 +353,14 @@
+ 
+ # SH-4 Processor Support
+ 
++config CPU_SUBTYPE_STX7108
++	bool "STi7108 IDL4K (RAM boot experiment)"
++	select CPU_SUBTYPE_ST40
++	select GENERIC_CALIBRATE_DELAY
++	help
++	  IDL4K laboratory target. Calibrate delays against TMU ticks
++	  until the CPU clock tree is available.
++
+ config CPU_SUBTYPE_SH7750
+ 	bool "Support SH7750 processor"
+ 	select CPU_SH4
+@@ -671,6 +683,7 @@
+ 
+ config ZERO_PAGE_OFFSET
+ 	hex
++	default "0x01000000" if CPU_SUBTYPE_STX7108
+ 	default "0x00010000" if PAGE_SIZE_64KB || SH_RTS7751R2D || \
+ 				SH_7751_SOLUTION_ENGINE
+ 	default "0x00004000" if PAGE_SIZE_16KB || SH_SH03
+--- a/arch/sh/include/asm/irq.h
++++ b/arch/sh/include/asm/irq.h
+@@ -46,6 +46,9 @@
+ #define irq_finish(irq)		do { } while (0)
+ #endif
+ 
++#ifdef CONFIG_CPU_SUBTYPE_STX7108
++#define NR_IRQS 256
++#endif
+ #include <asm-generic/irq.h>
+ 
+ #endif /* __ASM_SH_IRQ_H */
+--- a/arch/sh/include/asm/processor.h
++++ b/arch/sh/include/asm/processor.h
+@@ -38,6 +38,9 @@
+ 	/* SH4AL-DSP types */
+ 	CPU_SH7343, CPU_SH7722, CPU_SH7366, CPU_SH7372,
+ 
++	/* ST40 */
++	CPU_STX7108,
++
+ 	/* Unknown subtype */
+ 	CPU_SH_NONE
+ };
+--- a/arch/sh/kernel/cpu/proc.c
++++ b/arch/sh/kernel/cpu/proc.c
+@@ -28,6 +28,7 @@
+ 	[CPU_SH7366]	= "SH7366",	[CPU_SH7724]	= "SH7724",
+ 	[CPU_SH7372]	= "SH7372",	[CPU_SH7734]	= "SH7734",
+ 	[CPU_J2]	= "J2",
++	[CPU_STX7108]	= "STi7108",
+ 	[CPU_SH_NONE]	= "Unknown"
+ };
+ 
+--- a/arch/sh/kernel/cpu/sh4/probe.c
++++ b/arch/sh/kernel/cpu/sh4/probe.c
+@@ -84,6 +84,20 @@
+ 	 * adjust cpu_data setup accordingly.
+ 	 */
+ 	switch (pvr) {
++#ifdef CONFIG_CPU_SUBTYPE_STX7108
++	case 0x9093: {
++		unsigned long ramcr;
++
++		if ((__raw_readl(CCN_PRR) & 0xffffff00) != 0xa300)
++			break;
++		ramcr = __raw_readl(RAMCR);
++		boot_cpu_data.type = CPU_STX7108;
++		boot_cpu_data.flags &= ~CPU_HAS_PTEA;
++		boot_cpu_data.icache.ways = (ramcr & (1 << 7)) ? 2 : 4;
++		boot_cpu_data.dcache.ways = (ramcr & (1 << 6)) ? 2 : 4;
++		break;
++	}
++#endif
+ 	case 0x205:
+ 		boot_cpu_data.type = CPU_SH7750;
+ 		boot_cpu_data.flags |= CPU_HAS_P2_FLUSH_BUG |
+--- a/arch/sh/kernel/head_32.S
++++ b/arch/sh/kernel/head_32.S
+@@ -86,7 +86,9 @@
+ 	ldc	r0, r7_bank	! ... and initial thread_info
+ #endif
+ 
+-#ifdef CONFIG_PMB
++#ifdef CONFIG_CPU_SUBTYPE_STX7108
++#include "idl4k-entry.S"
++#elif defined(CONFIG_PMB)
+ /*
+  * Reconfigure the initial PMB mappings setup by the hardware.
+  *
+@@ -321,10 +323,28 @@
+ 	 mov	r12, r4
+ #endif
+ 
++#ifdef CONFIG_CPU_SUBTYPE_STX7108
++	mov.l	.Laxe_probe, r0
++	jsr	@r0
++	 mov	r15, r4
++	tst	r0, r0
++	bt	.Laxe_stop
++	mov.l	.Laxe_success, r3
++	bsr	.Laxe_puts
++	 nop
++	/* idl4k_probe already ran cpu_init exactly once. */
++	bra	.Laxe_start
++	 nop
++	.balign 4
++.Laxe_probe:	.long idl4k_probe
++.Laxe_success:	.long .Laxe_done
++.Laxe_start:
++#else
+ 	!			Additional CPU initialization
+ 	mov.l	6f, r0
+ 	jsr	@r0
+ 	 nop
++#endif
+ 
+ 	SYNCO()			! Wait for pending instructions..
+ 	
+--- a/arch/sh/kernel/idl4k-entry.S
++++ b/arch/sh/kernel/idl4k-entry.S
+@@ -0,0 +1,113 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++/* Stage 10: enter through U-Boot's uncached mappings. */
++	mov.l	.Laxe_pvr, r1
++	mov.l	@r1, r0
++	mov.l	.Laxe_expected_pvr, r2
++	cmp/eq	r2, r0
++	bf	.Laxe_stop
++	mov.l	@(20,r1), r0
++	mov.l	.Laxe_expected_prr, r2
++	cmp/eq	r2, r0
++	bf	.Laxe_stop
++
++	mova	.Laxe_banner, r0
++	bsr	.Laxe_puts
++	 mov	r0, r3
++	bra	.Laxe_bss
++	 nop
++.Laxe_puts:
++	mov.l	.Laxe_uart, r1
++	mov	#2, r2		/* TX empty, even before FIFO setup */
++.Laxe_next:
++	mov.b	@r3+, r4
++	tst	r4, r4
++	bt	.Laxe_return
++	mov.l	.Laxe_limit, r5
++.Laxe_wait:
++	mov.l	@(20,r1), r0
++	tst	r2, r0
++	bf	.Laxe_send
++	dt	r5
++	bf	.Laxe_wait
++	bra	.Laxe_return	/* silent UART is not a CPU mismatch */
++	 nop
++.Laxe_stop:
++	bra	.Laxe_stop
++	 nop
++.Laxe_send:
++	mov.l	r4, @(4,r1)
++	bra	.Laxe_next
++	 nop
++.Laxe_return:
++	rts
++	 nop
++
++	.balign 4
++.Laxe_pvr:		.long 0xff000030
++.Laxe_expected_pvr:	.long 0x04909300
++.Laxe_expected_prr:	.long 0x0000a320
++.Laxe_uart:		.long 0xfd733000
++.Laxe_limit:		.long 1000000
++.Laxe_banner:		.asciz "\r\nAXE Linux 6.12 STi7108 ASM 91\r\n"
++	.balign 4
++.Laxe_done:		.asciz "AXE CPU OK - start_kernel\r\n"
++	.balign 4
++/* Return the real PC of this leaf, not its link address. */
++ENTRY(idl4k_alias_pc)
++	mova	.Laxe_here, r0
++	rts
++	 nop
++	.balign 4
++.Laxe_here:
++	nop
++
++/* Called at 0x91...; PR points back into slot 0. No stack or C calls.
++ * Mirror vendor cache_init for the checked 2 x 512 x 32 byte D-cache.
++ */
++ENTRY(idl4k_cache_switch)
++	mov.l	.Loc_array, r1
++	mov	#4, r2
++	shll8	r2
++	mov	#0, r0
++.Laxe_flush:
++	mov.l	r0, @r1
++	add	#32, r1
++	dt	r2
++	bf	.Laxe_flush
++	.word	0x00ab		/* ST40 SYNCO */
++	mov.l	.Lccr, r1
++	mov.l	.Linvalidate, r2
++	mov.l	r2, @r1
++	.rept	8
++	nop
++	.endr
++	.word	0x00ab
++
++	/* Invalidate, install VPN, then commit PPN + valid + cacheable. */
++	mov.l	.Lslot_addr, r1
++	mov.l	.Lslot_data, r2
++	mov.l	.Lvpn, r3
++	mov.l	.Lcached, r4
++	mov.l	r0, @r1
++	mov.l	r3, @r1
++	mov.l	r4, @r2
++	mov.l	@r1, r5
++	mov.l	@r2, r6
++	.word	0x00ab
++	mov.l	.Lvalid_vpn, r3
++	cmp/eq	r3, r5
++	bf	.Laxe_stop
++	cmp/eq	r4, r6
++	bf	.Laxe_stop
++	rts
++	 nop
++	.balign 4
++.Loc_array:	.long 0xf4000000
++.Lccr:		.long 0xff00001c
++.Linvalidate:	.long 0x8000090d
++.Lslot_addr:	.long PMB_ADDR
++.Lslot_data:	.long PMB_DATA
++.Lvpn:		.long 0x80000000
++.Lvalid_vpn:	.long 0x80000100
++.Lcached:	.long 0x70000000 | PMB_SZ_128M | PMB_V | PMB_C
++.Laxe_bss:
+--- a/arch/sh/kernel/idl4k.h
++++ b/arch/sh/kernel/idl4k.h
+@@ -0,0 +1,9 @@
++/* SPDX-License-Identifier: GPL-2.0 */
++#ifndef SH_IDL4K_H
++#define SH_IDL4K_H
++
++void idl4k_setup_probe(void);
++void idl4k_mmu_probe(void);
++void idl4k_tick_probe(void);
++
++#endif
+--- a/arch/sh/kernel/setup.c
++++ b/arch/sh/kernel/setup.c
+@@ -38,6 +38,9 @@
+ #include <asm/sections.h>
+ #include <asm/irq.h>
+ #include <asm/setup.h>
++#ifdef CONFIG_CPU_SUBTYPE_STX7108
++#include "idl4k.h"
++#endif
+ #include <asm/clock.h>
+ #include <asm/smp.h>
+ #include <asm/mmu_context.h>
+@@ -269,7 +272,13 @@
+ 
+ void __init setup_arch(char **cmdline_p)
+ {
++#ifdef CONFIG_CPU_SUBTYPE_STX7108
++	idl4k_setup_probe();
++#endif
+ 	enable_mmu();
++#ifdef CONFIG_CPU_SUBTYPE_STX7108
++	idl4k_mmu_probe();
++#endif
+ 
+ 	ROOT_DEV = old_decode_dev(ORIG_ROOT_DEV);
+ 
+@@ -301,6 +310,33 @@
+ 
+ #ifdef CONFIG_CMDLINE_OVERWRITE
+ 	strscpy(command_line, CONFIG_CMDLINE, sizeof(command_line));
++#ifdef CONFIG_CPU_SUBTYPE_STX7108
++	/* Keep the fixed AXE command line; never publish the IDL4K serial/UUID. */
++	{
++		char args[COMMAND_LINE_SIZE], *cursor = args, *arg;
++		const char *mode = NULL;
++		ssize_t len = strscpy(args, COMMAND_LINE, sizeof(args));
++
++		if (len < 0)
++			mode = "0";
++		while (len >= 0 && (arg = strsep(&cursor, " \t\r\n"))) {
++			if (!strcmp(arg, "--"))
++				break;
++			if (strncmp(arg, "axe.bootwdt=", 12))
++				continue;
++			if (mode || (strcmp(arg + 12, "0") && strcmp(arg + 12, "1"))) {
++				mode = "0";
++				break;
++			}
++			mode = arg + 12;
++		}
++		if (mode)
++			strlcat(command_line, *mode == '1' ? " axe.bootwdt=1" :
++				" axe.bootwdt=0", sizeof(command_line));
++		pr_notice("AXE bootargs: bytes=%zd bootwdt=%s\n", len,
++			  mode ?: "auto");
++	}
++#endif
+ #else
+ 	strscpy(command_line, COMMAND_LINE, sizeof(command_line));
+ #ifdef CONFIG_CMDLINE_EXTEND
+@@ -313,6 +349,11 @@
+ 	memcpy(boot_command_line, command_line, COMMAND_LINE_SIZE);
+ 	*cmdline_p = command_line;
+ 
++#ifdef CONFIG_CPU_SUBTYPE_STX7108
++	pr_notice("AXE kernel physical start=%08lx\n", (unsigned long)code_resource.start);
++	if (code_resource.start != 0x71000000)
++		panic("AXE physical address mismatch");
++#endif
+ 	parse_early_param();
+ 
+ 	plat_early_device_setup();
+--- a/arch/sh/kernel/time.c
++++ b/arch/sh/kernel/time.c
+@@ -19,6 +19,9 @@
+ #include <asm/clock.h>
+ #include <asm/rtc.h>
+ #include <asm/platform_early.h>
++#ifdef CONFIG_CPU_SUBTYPE_STX7108
++#include "idl4k.h"
++#endif
+ 
+ static void __init sh_late_time_init(void)
+ {
+@@ -31,8 +34,13 @@
+ 	 * clocksource and the jiffies clocksource is used transparently
+ 	 * instead. No error handling is necessary here.
+ 	 */
++	if (IS_ENABLED(CONFIG_CPU_SUBTYPE_STX7108))
++		pr_notice("AXE probing earlytimer\n");
+ 	sh_early_platform_driver_register_all("earlytimer");
+ 	sh_early_platform_driver_probe("earlytimer", 2, 0);
++#ifdef CONFIG_CPU_SUBTYPE_STX7108
++	idl4k_tick_probe();
++#endif
+ }
+ 
+ void __init time_init(void)
+--- a/init/main.c
++++ b/init/main.c
+@@ -932,7 +932,13 @@
+ 	vfs_caches_init_early();
+ 	sort_main_extable();
+ 	trap_init();
++#ifdef CONFIG_CPU_SUBTYPE_STX7108
++	pr_notice("AXE traps ready, entering mm_core_init\n");
++#endif
+ 	mm_core_init();
++#ifdef CONFIG_CPU_SUBTYPE_STX7108
++	pr_notice("AXE mm_core_init OK\n");
++#endif
+ 	poking_init();
+ 	ftrace_init();
+ 
+@@ -945,6 +951,9 @@
+ 	 * time - but meanwhile we still have a functioning scheduler.
+ 	 */
+ 	sched_init();
++#ifdef CONFIG_CPU_SUBTYPE_STX7108
++	pr_notice("AXE sched_init OK\n");
++#endif
+ 
+ 	if (WARN(!irqs_disabled(),
+ 		 "Interrupts were enabled *very* early, fixing it\n"))
+@@ -966,6 +975,9 @@
+ 	workqueue_init_early();
+ 
+ 	rcu_init();
++#ifdef CONFIG_CPU_SUBTYPE_STX7108
++	pr_notice("AXE rcu_init OK\n");
++#endif
+ 
+ 	/* Trace events are available after this */
+ 	trace_init();
+@@ -977,6 +989,9 @@
+ 	/* init some links before init_ISA_irqs() */
+ 	early_irq_init();
+ 	init_IRQ();
++#ifdef CONFIG_CPU_SUBTYPE_STX7108
++	pr_notice("AXE init_IRQ OK\n");
++#endif
+ 	tick_init();
+ 	rcu_init_nohz();
+ 	init_timers();
+@@ -999,7 +1014,13 @@
+ 	WARN(!irqs_disabled(), "Interrupts were enabled early\n");
+ 
+ 	early_boot_irqs_disabled = false;
++#ifdef CONFIG_CPU_SUBTYPE_STX7108
++	pr_notice("AXE enabling IRQs\n");
++#endif
+ 	local_irq_enable();
++#ifdef CONFIG_CPU_SUBTYPE_STX7108
++	pr_notice("AXE IRQs enabled\n");
++#endif
+ 
+ 	kmem_cache_init_late();
+ 
+@@ -1038,6 +1059,9 @@
+ 		late_time_init();
+ 	sched_clock_init();
+ 	calibrate_delay();
++#ifdef CONFIG_CPU_SUBTYPE_STX7108
++	pr_notice("AXE calibrate_delay returned\n");
++#endif
+ 
+ 	arch_cpu_finalize_init();
+ 
+@@ -1073,6 +1097,9 @@
+ 	kcsan_init();
+ 
+ 	/* Do the rest non-__init'ed, we're now alive */
++#ifdef CONFIG_CPU_SUBTYPE_STX7108
++	pr_notice("AXE entering rest_init\n");
++#endif
+ 	rest_init();
+ 
+ 	/*
+@@ -1446,6 +1473,9 @@
+ 	ftrace_free_init_mem();
+ 	kgdb_free_init_mem();
+ 	exit_boot_config();
++#ifdef CONFIG_CPU_SUBTYPE_STX7108
++	pr_notice("AXE entering free_initmem\n");
++#endif
+ 	free_initmem();
+ 	mark_readonly();
+ 
+@@ -1548,12 +1578,18 @@
+ 	padata_init();
+ 	page_alloc_init_late();
+ 
++#ifdef CONFIG_CPU_SUBTYPE_STX7108
++	pr_notice("AXE entering do_basic_setup\n");
++#endif
+ 	do_basic_setup();
+ 
+ 	kunit_run_all_tests();
+ 
+ 	wait_for_initramfs();
+ 	console_on_rootfs();
++#ifdef CONFIG_CPU_SUBTYPE_STX7108
++	pr_notice("AXE console_on_rootfs returned\n");
++#endif
+ 
+ 	/*
+ 	 * check if there is an early userspace init.  If yes, let it do all
+--- a/arch/sh/lib/io.c
++++ b/arch/sh/lib/io.c
+@@ -69,8 +69,14 @@
+ 			"1:				\n\t"
+ 			"mov.l	@%0+, %1	\n\t"
+ 			"dt		%3		\n\t"
++#ifdef CONFIG_CPU_SUBTYPE_STX7108
++			/* ST40-300 GNBvd67168: no FIFO store in the delay slot. */
++			"mov.l	%1, @%4		\n\t"
++			"bf	1b		\n\t"
++#else
+ 			"bf.s		1b		\n\t"
+ 			" mov.l	%1, @%4		\n\t"
++#endif
+ 			: "=&r" (data), "=&r" (tmp1)
+ 			: "0" (data), "r" (len), "r"(addr)
+ 			: "t", "memory");

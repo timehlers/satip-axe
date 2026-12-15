@@ -1,0 +1,255 @@
+--- a/arch/sh/include/asm/page.h
++++ b/arch/sh/include/asm/page.h
+@@ -137,6 +137,9 @@
+ #if defined(CONFIG_29BIT)
+ #define UNCAC_ADDR(addr)	P2SEGADDR(addr)
+ #define CAC_ADDR(addr)		P1SEGADDR(addr)
++#elif defined(CONFIG_CPU_SUBTYPE_STX7108)
++#define UNCAC_ADDR(addr)	((addr) + cached_to_uncached)
++#define CAC_ADDR(addr)		((addr) - cached_to_uncached)
+ #else
+ #define UNCAC_ADDR(addr)	((addr) - PAGE_OFFSET + uncached_start)
+ #define CAC_ADDR(addr)		((addr) - uncached_start + PAGE_OFFSET)
+--- a/arch/sh/kernel/dma-coherent.c
++++ b/arch/sh/kernel/dma-coherent.c
+@@ -7,9 +7,99 @@
+ #include <asm/cacheflush.h>
+ #include <asm/addrspace.h>
+ 
++#ifdef CONFIG_CPU_SUBTYPE_STX7108
++#include <linux/io.h>
++#include <linux/iopoll.h>
++
++/* STi7108 HOST only. Register protocol from STM's stm-l2-cache.c.
++ * Enable once, before GMAC probe. Never invalidate a live copy-back L2.
++ */
++#define L2_BASE 0xfef04000UL
++#define L2CFG   0x04
++#define L2CCR   0x08
++#define L2SYNC  0x0c
++#define L2IA    0x10
++#define L2FA    0x14
++#define L2PA    0x18
++#define L2IS    0x30
++
++static bool l2_active;
++
++static inline void l2_barrier(void)
++{
++	/* ST40 SYNCO, even when building for generic SH4. */
++	asm volatile(".word 0x00ab" ::: "memory");
++}
++
++static void l2_sync(void)
++{
++	u32 val;
++
++	l2_barrier();
++	__raw_writel(1, L2_BASE + L2SYNC);
++	if (read_poll_timeout_atomic(__raw_readl, val, !(val & 1),
++				     0, 100000, false, L2_BASE + L2SYNC))
++		panic("AXE L2 sync timeout");
++}
++
++static int __init axe_l2_init(void)
++{
++	u32 cfg = __raw_readl(L2_BASE + L2CFG);
++	u32 ccr = __raw_readl(L2_BASE + L2CCR);
++	unsigned int sets = 1U << ((cfg >> 8) & 15);
++	unsigned int ways = 1U << ((cfg >> 4) & 15);
++	unsigned long flags;
++	unsigned int i;
++
++	pr_info("AXE L2 cfg=%08x ccr=%08x sets=%u ways=%u\n",
++		cfg, ccr, sets, ways);
++	if ((cfg & 15) != 5 || ways > 32 || sets < 64 || sets > 8192)
++		panic("AXE L2 unexpected geometry");
++
++	local_irq_save(flags);
++	if (!(ccr & 1)) {
++		for (i = 0; i < sets * 32; i += 32)
++			__raw_writel(i, L2_BASE + L2IS);
++		l2_sync();
++		__raw_writel((ccr & ~3U) | 1, L2_BASE + L2CCR);
++		l2_sync();
++	}
++	__raw_writel(ccr | 3, L2_BASE + L2CCR);
++	l2_sync();
++	ccr = __raw_readl(L2_BASE + L2CCR);
++	if ((ccr & 3) != 3)
++		panic("AXE L2 enable failed: %08x", ccr);
++	l2_active = true;
++	local_irq_restore(flags);
++	pr_info("AXE L2 copy_back %u KiB ccr=%08x\n", sets * ways / 32, ccr);
++	return 0;
++}
++early_initcall(axe_l2_init);
++
++static inline void axe_l2_dma(phys_addr_t start, size_t size,
++			      enum dma_data_direction dir)
++{
++	unsigned long line, end = start + size;
++	unsigned long reg;
++
++	if (!l2_active || !size)
++		return;
++	reg = dir == DMA_TO_DEVICE ? L2FA :
++	      dir == DMA_FROM_DEVICE ? L2IA : L2PA;
++	/* Complete L1 operations before issuing physical L2 commands. */
++	l2_barrier();
++	for (line = start & ~31UL; line < end; line += 32)
++		__raw_writel(line, L2_BASE + reg);
++	l2_sync();
++}
++#else
++#define axe_l2_dma(start, size, dir) do { } while (0)
++#endif
++
+ void arch_dma_prep_coherent(struct page *page, size_t size)
+ {
+ 	__flush_purge_region(page_address(page), size);
++	axe_l2_dma(page_to_phys(page), size, DMA_BIDIRECTIONAL);
+ }
+ 
+ void arch_sync_dma_for_device(phys_addr_t paddr, size_t size,
+@@ -30,4 +120,5 @@
+ 	default:
+ 		BUG();
+ 	}
++	axe_l2_dma(paddr, size, dir);
+ }
+--- a/arch/sh/mm/Kconfig
++++ b/arch/sh/mm/Kconfig
+@@ -87,7 +87,8 @@
+ 
+ config PMB
+ 	bool "Support 32-bit physical addressing through PMB"
+-	depends on MMU && CPU_SH4A && !CPU_SH4AL_DSP
++	depends on MMU && (CPU_SH4A || CPU_SUBTYPE_STX7108) && !CPU_SH4AL_DSP
++	default y if CPU_SUBTYPE_STX7108
+ 	select 32BIT
+ 	select UNCACHED_MAPPING
+ 	help
+--- a/arch/sh/mm/init.c
++++ b/arch/sh/mm/init.c
+@@ -304,8 +304,26 @@
+ 	memory_end = memory_start + (memory_limit ?: memblock_phys_mem_size());
+ 
+ 	uncached_init();
++#ifdef CONFIG_CPU_SUBTYPE_STX7108
++	pr_notice("AXE RAM %08lx..%08lx PFN %08lx..%08lx alias %08lx..%08lx\n",
++		  memory_start, memory_end, min_low_pfn, max_low_pfn,
++		  uncached_start, uncached_end);
++	if (memory_start != 0x80000000 || memory_end != 0x90000000 ||
++	    min_low_pfn != 0x70000 || max_low_pfn != 0x80000 ||
++	    uncached_start != 0x91000000 || uncached_end != 0x92000000 ||
++	    !memblock_is_region_memory(0x70000000, SZ_256M) ||
++	    !memblock_is_reserved(__pa(_text)) || !memblock_is_reserved(__pa(_end) - 1))
++		panic("AXE unexpected memblock layout");
++	pr_notice("AXE calling pmb_init\n");
++#endif
+ 	pmb_init();
++#ifdef CONFIG_CPU_SUBTYPE_STX7108
++	pr_notice("AXE PMB OK, entering do_init_bootmem\n");
++#endif
+ 	do_init_bootmem();
++#ifdef CONFIG_CPU_SUBTYPE_STX7108
++	pr_notice("AXE bootmem OK, setting up fixmap\n");
++#endif
+ 	ioremap_fixed_init();
+ 
+ 	/* We don't need to map the kernel through the TLB, as
+@@ -316,6 +334,11 @@
+ 	/* Set an initial value for the MMU.TTB so we don't have to
+ 	 * check for a null value. */
+ 	set_TTB(swapper_pg_dir);
++#ifdef CONFIG_CPU_SUBTYPE_STX7108
++	if (get_TTB() != swapper_pg_dir)
++		panic("AXE TTB readback mismatch");
++	pr_notice("AXE TTB=%08lx\n", (unsigned long)get_TTB());
++#endif
+ 
+ 	/*
+ 	 * Populate the relevant portions of swapper_pg_dir so that
+@@ -330,7 +353,13 @@
+ 
+ 	memset(max_zone_pfns, 0, sizeof(max_zone_pfns));
+ 	max_zone_pfns[ZONE_NORMAL] = max_low_pfn;
++#ifdef CONFIG_CPU_SUBTYPE_STX7108
++	pr_notice("AXE fixmap ready, entering free_area_init\n");
++#endif
+ 	free_area_init(max_zone_pfns);
++#ifdef CONFIG_CPU_SUBTYPE_STX7108
++	pr_notice("AXE paging_init OK\n");
++#endif
+ }
+ 
+ unsigned int mem_init_done = 0;
+@@ -345,6 +374,9 @@
+ 				    __va(pgdat_end_pfn(pgdat) << PAGE_SHIFT));
+ 
+ 	memblock_free_all();
++#ifdef CONFIG_CPU_SUBTYPE_STX7108
++	pr_notice("AXE memblock released, high_memory=%08lx\n", (unsigned long)high_memory);
++#endif
+ 
+ 	/* Set this up early, so we can take care of the zero page */
+ 	cpu_cache_init();
+--- a/arch/sh/mm/ioremap.c
++++ b/arch/sh/mm/ioremap.c
+@@ -78,6 +78,11 @@
+ 	void __iomem *mapped;
+ 	pgprot_t pgprot = __pgprot(prot);
+ 
++#ifdef CONFIG_CPU_SUBTYPE_STX7108
++	/* The on-core TMU already has a fixed P4 address. */
++	if (phys_addr == 0xffd80000 && size == 0x30)
++		return (void __iomem *)0xffd80000;
++#endif
+ 	mapped = __ioremap_trapped(phys_addr, size);
+ 	if (mapped)
+ 		return mapped;
+@@ -110,6 +115,10 @@
+  */
+ static inline int iomapping_nontranslatable(unsigned long offset)
+ {
++#ifdef CONFIG_CPU_SUBTYPE_STX7108
++	if (offset == 0xffd80000)
++		return 1;
++#endif
+ #ifdef CONFIG_29BIT
+ 	/*
+ 	 * In 29-bit mode this includes the fixed P1/P2 areas, as well as
+--- a/arch/sh/mm/pmb.c
++++ b/arch/sh/mm/pmb.c
+@@ -800,11 +800,19 @@
+ 	/* Log them */
+ 	pmb_notify();
+ 
++#ifndef CONFIG_CPU_SUBTYPE_STX7108
+ 	writel_uncached(0, PMB_IRMCR);
++#endif
+ 
+ 	/* Flush out the TLB */
+ 	local_flush_tlb_all();
+ 	ctrl_barrier();
++#ifdef CONFIG_CPU_SUBTYPE_STX7108
++	if (!pmb_mapping_exists(memory_start, __MEMORY_START, __MEMORY_SIZE) ||
++	    !pmb_mapping_exists(uncached_start, __MEMORY_START + CONFIG_ZERO_PAGE_OFFSET,
++				uncached_size))
++		panic("AXE incomplete PMB coverage");
++#endif
+ }
+ 
+ bool __in_29bit_mode(void)
+--- a/arch/sh/mm/uncached.c
++++ b/arch/sh/mm/uncached.c
+@@ -31,6 +31,8 @@
+ {
+ #if defined(CONFIG_29BIT) || !defined(CONFIG_MMU)
+ 	uncached_start = P2SEG;
++#elif defined(CONFIG_CPU_SUBTYPE_STX7108)
++	uncached_start = PAGE_OFFSET + CONFIG_ZERO_PAGE_OFFSET + cached_to_uncached;
+ #else
+ 	uncached_start = memory_end;
+ #endif
