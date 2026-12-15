@@ -1,2 +1,0 @@
-fatload usb 0 $load_addr satip-axe-@VERSION@.fw
-bootm $load_addr
