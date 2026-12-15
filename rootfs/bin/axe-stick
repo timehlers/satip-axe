@@ -1,28 +1,4 @@
 #!/bin/sh
 set -eu
-export PATH=/bin
-umask 077
-if [ -f /etc/axe-usb-test ]; then
-    /bin/axe-media scan
-    grep ' /media/boot vfat ro,' /proc/mounts
-    exit 0
-fi
-usb=/media/DISK_IMG
-cd /
-dev=${AXE_DEV:-/dev}
-if [ "$dev" = /mnt/dev ] && ! grep -q ' /mnt/dev devtmpfs ' /proc/mounts; then
-    mount -t devtmpfs devtmpfs /mnt/dev
-fi
-for n in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
-    [ -b "$dev/sda1" ] && break
-    sleep 1
-done
-if [ ! -b "$dev/sda1" ]; then
-    echo "AXE USB off: $dev/sda1 missing after 15s"
-    exit 1
-fi
-if ! grep -q ' /media/DISK_IMG vfat ' /proc/mounts; then
-    mount -t vfat -o rw,nosuid,nodev,noexec,umask=077 "$dev/sda1" "$usb"
-fi
-grep ' /media/DISK_IMG vfat rw,' /proc/mounts || exit 1
-echo 'AXE USB RW ready'
+/bin/axe-media scan
+exec /bin/axe-media list

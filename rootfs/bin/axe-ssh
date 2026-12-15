@@ -3,7 +3,7 @@ set -eu
 export PATH=/bin:/sbin:/usr/bin:/usr/sbin
 umask 077
 cd /
-usb=/media/DISK_IMG
+usb=/mnt/axe-control
 cfg=/etc/sysconfig
 auth=/root/.ssh/authorized_keys
 nand=no
@@ -24,7 +24,7 @@ trusted() {
 }
 if trusted "$cfg/authorized_keys" && cp "$cfg/authorized_keys" "$auth"; then
     echo 'AXE SSH: NAND authorized_keys'
-elif grep -q ' /media/DISK_IMG vfat ' /proc/mounts && [ -s "$usb/axe.pub" ]; then
+elif grep -q ' /mnt/axe-control vfat ' /proc/mounts && [ -s "$usb/axe.pub" ]; then
     cp "$usb/axe.pub" "$auth"
     echo 'AXE SSH: USB authorized_keys'
 else
@@ -44,7 +44,7 @@ for type in ed25519 ecdsa rsa; do
     fi
 done
 if [ "$#" = 0 ]; then
-    grep -q ' /media/DISK_IMG vfat rw,' /proc/mounts || exit 1
+    grep -q ' /mnt/axe-control vfat rw,' /proc/mounts || exit 1
     key=$usb/axe-hostkey
     dst=/etc/dropbear/dropbear_ed25519_host_key
     if [ ! -e "$key" ]; then

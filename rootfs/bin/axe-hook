@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 [ -f /tmp/axe-profile-ready ] || exit 0
-usb=/media/DISK_IMG
+usb=/mnt/axe-control
 [ ! -e "$usb/axe.safe" ] || exit 0
 [ -f "$usb/axe.hooks" ] || exit 0
 read -r name gw early late < /tmp/axe-settings

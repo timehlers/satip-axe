@@ -65,8 +65,8 @@ int main(int argc, char **argv)
         perror("AXE stop cancelled: /mnt/data");
         return 1;
     }
-    if (detach("/media/DISK_IMG")) {
-        perror("AXE stop cancelled: /media/DISK_IMG");
+    if (detach("/mnt/axe-control")) {
+        perror("AXE stop cancelled: /mnt/axe-control");
         return 1;
     }
     sync();

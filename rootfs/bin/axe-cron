@@ -5,7 +5,7 @@ grep -Eq '^[[:space:]]*CROND="yes"[[:space:]]*(#.*)?$' /etc/axe-active.config ||
 umask 077
 tab=/var/spool/cron/crontabs/root
 legacy=/etc/sysconfig/crontabs/root
-marker=/media/DISK_IMG/axe.cron
+marker=/mnt/axe-control/axe.cron
 if [ -f "$marker" ] && [ "$(cat "$marker")" = live ]; then
     [ -f "$legacy" ] && [ ! -L "$legacy" ] || exit 1
     cat "$legacy" > "$tab"

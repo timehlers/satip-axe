@@ -3,7 +3,7 @@ set -eu
 p=/sys/module/axe_wdt_reset/parameters
 status=/tmp/axe-runtime-wdt
 echo off > "$status"
-[ ! -e /media/DISK_IMG/axe.nowatchdog ] || exit 0
+[ ! -e /mnt/axe-control/axe.nowatchdog ] || exit 0
 [ -f /tmp/axe-config-source ] || exit 0
 awk '
     /^[ \t]*WATCHDOG_RUNTIME[ \t]*=/ {

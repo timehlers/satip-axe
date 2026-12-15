@@ -8,12 +8,12 @@ fail() { echo "AXE module import: $*" >&2; exit 1; }
 case ${1:-boot} in
     boot)
         [ -f /tmp/axe-config-source ] || exit 0
-        [ ! -e /media/DISK_IMG/axe.safe ] || exit 0
+        [ ! -e /mnt/axe-control/axe.safe ] || exit 0
         [ -d "$src" ] || exit 0
         for d in /mnt/data/satip-axe /mnt/data/satip-axe/modules "$src"; do
             [ ! -L "$d" ] || fail "symlink $d"
         done ;;
-    usb) src=/media/DISK_IMG/modules/$release
+    usb) src=/mnt/axe-control/modules/$release
         [ -d "$src" ] || fail "missing $src" ;;
     *) fail "usage: axe-module-import [boot|usb]" ;;
 esac

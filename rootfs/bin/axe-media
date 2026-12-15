@@ -8,75 +8,71 @@ run=/var/run/axe-media
 mkdir -p "$run"
 attach() {
     dev=$1
-    dir=/media/$dev
     [ ! -e "$run/$dev" ] || return 0
-    [ -b "/dev/$dev" ] && [ -f "/sys/class/block/$dev/partition" ] || return 0
+    [ -b "/dev/$dev" ] || return 0
     path=$(readlink -f "/sys/class/block/$dev") || return 1
-    # Identify the controller, not the order of SCSI discovery.
     case "$path" in
-        */ehci-platform.0/usb*/*|*/ohci-platform.0/usb*/*)
-            [ -f /etc/axe-usb-test ] && [ "$(cat "/sys/class/block/$dev/partition")" = 1 ] || return 0
-            dir=/media/boot
-            grep -q "^/dev/$dev " /proc/mounts && return 0
-            mountpoint -q "$dir" && return 0
-            mkdir -p "$dir"
-            mount -t vfat -o ro,nosuid,nodev,noexec,umask=077 "/dev/$dev" "$dir"
-            ln -s "$dev" "$run/boot"
-            touch "$run/$dev"
-            return 0 ;;
-        */ehci-platform.1/usb*/*|*/ohci-platform.1/usb*/*) ;;
+        */ehci-platform.0/usb*/*|*/ohci-platform.0/usb*/*) exportable=no ;;
+        */ehci-platform.1/usb*/*|*/ohci-platform.1/usb*/*) exportable=yes ;;
         *) return 0 ;;
     esac
-    if grep -q "^/dev/$dev " /proc/mounts || mountpoint -q "$dir"; then
-        return 0
+    grep -q "^/dev/$dev " /proc/mounts && return 0
+    # Also accept unpartitioned sticks, but never mount a partitioned parent.
+    if [ ! -f "/sys/class/block/$dev/partition" ]; then
+        for part in "/sys/class/block/$dev/$dev"[0-9]*; do
+            [ ! -e "$part" ] || return 0
+        done
     fi
-    fs=$(blkid "/dev/$dev" | sed -n 's/.* TYPE="\([a-z0-9]*\)"$/\1/p')
-    mode=$2
-    opts="$mode,nosuid,nodev,noexec"
+    info=$(blkid "/dev/$dev") || return 0
+    fs=$(printf '%s\n' "$info" | sed -n 's/.* TYPE="\([a-z0-9]*\)"$/\1/p')
+    opts=rw,nosuid,nodev,noexec
     case "$fs" in
-        ext2|ext3|ext4) fs=ext4
-            if [ "$mode" = ro ]; then opts="$opts,noload"; fi ;;
-        vfat|exfat) opts="$opts,umask=022" ;;
+        ext2|ext3|ext4) fs=ext4 ;;
+        vfat|msdos|exfat) opts="$opts,umask=0" ;;
         ntfs) fs=ntfs3; opts="$opts,umask=022" ;;
-        *) logger -t axe-media "$dev unsupported filesystem"; return 1 ;;
+        *) return 0 ;;
     esac
+    # Treat a disk label as data, never as shell input or a path.
+    label=$(printf '%s\n' "$info" | sed -n 's/^[^ ]* LABEL="\([^"]*\)".*/\1/p' | tr ' ' '_')
+    case "$label" in
+        ''|.|..|*[!A-Za-z0-9_.-]*|sd[a-z]|sd[a-z][0-9]*) label=$dev ;;
+    esac
+    dir=/media/$label
+    if mountpoint -q "$dir"; then dir=/media/$dev; fi
+    if mountpoint -q "$dir" || [ -L "$dir" ]; then return 1; fi
     mkdir -p "$dir"
     mount -t "$fs" -o "$opts" "/dev/$dev" "$dir"
-    touch "$run/$dev"
-    logger -t axe-media "$dev $fs $mode mounted at $dir"
-    if [ "$fs" != exfat ] && [ -s /var/run/axe-nfs-client ]; then
+    echo "$dir" > "$run/$dev"
+    logger -t axe-media "$dev $fs mounted at $dir"
+    if [ "$exportable" = yes ] && [ "$fs" != exfat ] && [ -s /var/run/axe-nfs-client ]; then
         client=$(cat /var/run/axe-nfs-client)
         exportfs -i -o ro,sync,root_squash,no_subtree_check,mountpoint "$client:$dir" ||
             { logger -t axe-media "export failed: $dir"; return 1; }
-        echo "$client" > "$run/$dev"
+        echo "$client" > "$run/export-$dev"
     fi
 }
 detach() {
     dev=$1
-    dir=/media/$dev
     [ -f "$run/$dev" ] || return 0
-    if [ "$(readlink "$run/boot" 2>/dev/null || :)" = "$dev" ]; then
-        dir=/media/boot
-    fi
-    if [ -s "$run/$dev" ]; then
-        client=$(cat "$run/$dev")
+    dir=$(cat "$run/$dev")
+    if [ -s "$run/export-$dev" ]; then
+        client=$(cat "$run/export-$dev")
         exportfs -u "$client:$dir" || return 1
-        : > "$run/$dev"
+        rm "$run/export-$dev"
     fi
     if mountpoint -q "$dir"; then
         umount "$dir" || return 1
     fi
-    if [ "$dir" = /media/boot ]; then rm "$run/boot"; fi
     rm "$run/$dev"
     rmdir "$dir"
     logger -t axe-media "$dev detached"
 }
 case "${1:-}" in
     scan)
-        [ ! -e /media/DISK_IMG/axe.safe ] || exit 0
-        for node in /sys/class/block/sd[a-z][0-9]*; do
+        [ ! -e /var/run/axe-media-stopping ] || exit 0
+        for node in /sys/class/block/sd[a-z] /sys/class/block/sd[a-z][0-9]*; do
             [ -e "$node" ] || continue
-            attach "${node##*/}" ro
+            attach "${node##*/}"
         done ;;
     stop)
         touch /var/run/axe-media-stopping
@@ -86,16 +82,12 @@ case "${1:-}" in
         done ;;
     list) grep ' /media/' /proc/mounts ;;
     *)
-        echo "${2:-}" | grep -Eq '^sd[a-z][1-9][0-9]*$' || exit 2
+        echo "${2:-}" | grep -Eq '^sd[a-z]([1-9][0-9]*)?$' || exit 2
         case "$1" in
             add|rw)
-                [ ! -e /media/DISK_IMG/axe.safe ] && [ ! -e /var/run/axe-media-stopping ] || exit 0
-                if [ "$1" = rw ]; then
-                    detach "$2"
-                    attach "$2" rw
-                else
-                    attach "$2" ro
-                fi ;;
+                [ ! -e /var/run/axe-media-stopping ] || exit 0
+                if [ "$1" = rw ]; then detach "$2"; fi
+                attach "$2" ;;
             remove|eject) detach "$2" ;;
             *) exit 2 ;;
         esac ;;

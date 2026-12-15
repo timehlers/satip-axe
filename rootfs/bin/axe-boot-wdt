@@ -1,5 +1,5 @@
 # Sourced by /init after USB and configuration discovery.
-wd_usb=/media/DISK_IMG
+wd_usb=/mnt/axe-control
 wd_pending=$wd_usb/axe.wdt.pending
 wd_ctl=/sys/module/axe_wdt_reset/parameters/armed
 wd_active=no

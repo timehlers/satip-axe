@@ -5,7 +5,7 @@ hostname axe-test
 if [ "${1:-}" != usb-ready ]; then
     /bin/axe-stick || echo 'AXE USB unavailable, trying NAND'
 fi
-if [ -e /media/DISK_IMG/axe.safe ] || [ "${2:-}" = recovery ]; then
+if [ -e /mnt/axe-control/axe.safe ] || [ "${2:-}" = recovery ]; then
     echo 'AXE recovery: skipping NAND and custom settings'
     exit 0
 fi
@@ -21,7 +21,7 @@ if ! /sbin/axe-data mount-default; then
 fi
 echo 'AXE config: JFFS2 mounted, reading settings'
 cd /etc/sysconfig || exit 0
-usb=/media/DISK_IMG
+usb=/mnt/axe-control
 active=/etc/axe-active.config
 load_config() {
     [ -f "$1" ] && [ ! -L "$1" ] && [ "$(stat -c %s "$1")" -le 131072 ] || return 1

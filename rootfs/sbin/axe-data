@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 p=/sys/module/axe_flex_ro/parameters
-usb=/media/DISK_IMG
+usb=/mnt/axe-control
 mounted() {
     grep -q "^mtd:nand-data /mnt/data jffs2 $1," /proc/mounts
 }
@@ -23,7 +23,7 @@ case "${1:-status}" in
     probe)
         # Consume the maintenance request before exposing writable MTD.
         if [ ! -e "$usb/axe.safe" ] && [ -f "$usb/axe.data-rw" ] &&
-           grep -q ' /media/DISK_IMG vfat rw,' /proc/mounts &&
+           grep -q ' /mnt/axe-control vfat rw,' /proc/mounts &&
            [ "$(cat "$usb/axe.data-rw")" = once ] &&
            rm "$usb/axe.data-rw" && sync && [ ! -e "$usb/axe.data-rw" ]; then
             insmod /axe_flex_ro.ko data_rw=1 && exit 0

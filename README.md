@@ -63,9 +63,12 @@ with the stick in USB0. The script loads the test kernel into RAM, without
 saving the U-Boot environment or programming NAND.
 
 The USB test image uses the existing NAND settings and SSH keys read-only.
-The boot stick mounts read-only at /media/boot, not /media/DISK_IMG.
-USB configuration overrides are intentionally ignored. Data partitions on
-USB1 mount read-only under /media/sdXN, including after hotplug.
+At boot and on hotplug both USB ports mount supported filesystems read/write
+under /media/LABEL (spaces become underscores). Missing, unsafe or duplicate
+labels fall back to the device name, e.g. /media/sda1. FAT uses umask=0.
+Local mounts retain nosuid,nodev,noexec. USB0 is not exported over NFS.
+Ordinary media never supply SSH keys, boot flags or configuration overrides.
+Use `axe-media eject sda1` (adjust device name) before removing a stick.
 Check `axe-status`, `axe-data status` and `axe-satip status` over SSH.
 If the test fails, power off, remove the stick and cold boot the existing
 NAND image. The watchdog does not cover the bootloader.

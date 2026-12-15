@@ -30,7 +30,7 @@ nod /dev/ptmx 0666 0 0 c 5 2
 nod /dev/random 0444 0 0 c 1 8
 nod /dev/zero 0666 0 0 c 1 5
 dir /media 0755 0 0
-dir /media/DISK_IMG 0700 0 0
+dir /mnt/axe-control 0700 0 0
 file /etc/passwd rootfs/etc/passwd 0644 0 0
 file /etc/group rootfs/etc/group 0644 0 0
 file /etc/shells rootfs/etc/shells 0644 0 0

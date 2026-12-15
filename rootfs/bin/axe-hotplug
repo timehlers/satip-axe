@@ -1,6 +1,6 @@
 #!/bin/sh
 case "$SUBSYSTEM:$DEVTYPE" in
-    block:partition)
+    block:partition|block:disk)
         case "$ACTION" in
             add|remove) exec /bin/axe-media "$ACTION" "$DEVNAME" ;;
         esac ;;

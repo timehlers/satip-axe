@@ -6,11 +6,11 @@ case "$-" in
 esac
 # Keep the original root profile out of automatic login-shell discovery.
 # Only this guarded path may source executable NAND profiles.
-if [ -f /tmp/axe-profile-ready ] && [ ! -e /media/DISK_IMG/axe.safe ] &&
+if [ -f /tmp/axe-profile-ready ] && [ ! -e /mnt/axe-control/axe.safe ] &&
    [ -f /etc/sysconfig/profile ] && [ ! -L /etc/sysconfig/profile ] &&
    [ "$(stat -c '%u:%a' /etc/sysconfig/profile)" = 0:755 ] &&
-   [ -f /media/DISK_IMG/axe.profile ] &&
-   [ "$(cat /media/DISK_IMG/axe.profile)" = live ]; then
+   [ -f /mnt/axe-control/axe.profile ] &&
+   [ "$(cat /mnt/axe-control/axe.profile)" = live ]; then
     . /etc/axe-root-profile
 elif [ -f /tmp/axe-profile-ready ]; then
     alias jeo=vi joe=vi diff='diff -u' cp='cp -ip' mv='mv -i'
