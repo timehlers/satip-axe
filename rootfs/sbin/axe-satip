@@ -52,17 +52,16 @@ stop|restart|start|autostart|live)
     echo stopped > "$state/mini"
     [ "$1" != stop ] || exit 0
     [ "$(setting MINISATIP)" = yes ] || { echo disabled > "$state/mini"; exit 0; }
-    if [ "$1" = live ]; then
-        MINISATIP_OPTS=$(setting MINISATIP_OPTS)
-        . /bin/axe-unicable
-        read_quad_unicable
-        grep -q '^enabled=0 ' /proc/axe_sec || exit 1
-        grep -q '^0 0 0 ' /proc/axe_live || exit 1
-        touch "$state/live"
-        trap 'live_stop' EXIT
-        echo "$quad_slots" > /proc/axe_sec
-        echo 1 > /proc/axe_live
-    fi
+    # A configured SAT>IP service needs both SEC and the live TS path.
+    MINISATIP_OPTS=$(setting MINISATIP_OPTS)
+    . /bin/axe-unicable
+    read_quad_unicable
+    grep -q '^enabled=0 ' /proc/axe_sec || exit 1
+    grep -q '^0 0 0 ' /proc/axe_live || exit 1
+    touch "$state/live"
+    trap 'live_stop' EXIT
+    echo "$quad_slots" > /proc/axe_sec
+    echo 1 > /proc/axe_live
     # Do not keep the SSH channel or the control lock open in the daemon.
     setsid "$0" run 8>&- </dev/null >"$state/mini.log" 2>&1 &
     for i in 1 2 3 4 5; do
