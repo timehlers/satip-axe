@@ -5,22 +5,32 @@ The previous firmware and its build instructions are preserved on
 `legacy-2.6`. See [published releases](https://github.com/timehlers/satip-axe/releases)
 for existing firmware.
 
-This branch currently builds the kernel and modules, **not a flashable
-firmware image**. The userspace, initramfs and release packaging migration
-is still in progress. Do not use the legacy flash scripts with this build.
+## Native build
 
-## Kernel build
+Stage 117 is a test image. It has not yet been boot-tested. Do not use
+the legacy flash scripts or assume module compatibility with Stage 116.
 
 Use a Linux host with GNU make, GCC, binutils, flex, bison, bc, Perl,
 Python 3, patch, tar, xz, sha256sum, curl and the OpenSSL/libelf development
-headers. The reference cross compiler is Bootlin sh-sh4--musl--stable-2025.08-1.
+headers. For a release also install G++, Git, CMake, autoconf, automake,
+libtool, pkg-config, gettext, gawk, rpcgen, kmod (depmod and modinfo),
+tic, gzip and bzip2. Use a checkout path without whitespace. The tested
+host toolchain is [Bootlin SH4 musl 2025.08-1](https://toolchains.bootlin.com/downloads/releases/toolchains/sh-sh4/tarballs/sh-sh4--musl--stable-2025.08-1.tar.xz).
+No Docker, STLinux installation, root privileges or previous build is required.
 
 ```sh
 export PATH=/path/to/sh-sh4--musl--stable-2025.08-1/bin:$PATH
-make kernel-config
+make -j4 release
+sha256sum -c out/stage117.fw.sha256
+python3 tools/check_image.py out/stage117.fw
 ```
 
-This downloads Linux 6.12.122, verifies the archive, applies the patches in
+The result is `out/stage117.fw`, a gzip uImage with the initramfs embedded.
+These checks cover the image format, not operation on hardware. The build
+never flashes a device. Use `make kernel` for the kernel and modules only,
+or `make kernel-config` to stop after configuration.
+
+The build downloads Linux 6.12.122, verifies the archive, applies the patches in
 `kernel/series` and creates `out/build/.config`. To use a local archive,
 set `LINUX_ARCHIVE` to its absolute path. Start with a fresh `out/`
 directory after changing patches or after an interrupted extraction.
@@ -32,11 +42,30 @@ the image and embedded module SHA-256 hashes and all five section descriptors.
 Run `python3 tools/verify-tp2.py` to print the section hashes independently.
 The vendor image is a firmware source only; its Linux drivers are not installed.
 
-```sh
-make -j4 kernel
-```
+The userspace recipes under `packages/` verify source archives against
+`packages/sources` or check out exact upstream Git commits. Local changes
+are applied during the build. USB firmware is pinned separately in
+`configs/firmware.sha256`. Downloads are cached under `out/downloads/`.
+Set JOBS to control parallelism inside each package (default 4).
 
 Kernel and in-tree modules are under `out/build/`; the external FLEX and
 watchdog modules are under `out/modules/`. Do not commit `out/`.
 Check redistribution rights for the vendor image and derived firmware
 before publishing a release.
+
+## Runtime notes
+
+- The STx7108 idle workaround is built into the kernel. Linux 6.12.122
+  replaces the old board-specific stmmac RX changes with its upstream RX
+  path. Verify Ethernet throughput and errors on hardware.
+- minisatip 2.0.227 uses Linux DVB, SRT (without encryption) and libdvbcsa.
+  Recheck quad reception and retunes before using it for recordings.
+  The launcher still targets quad Unicable. As on Stage 116, live transport
+  is explicitly enabled with `axe-satip live` after configuring MINISATIP.
+- OSCam is opt-in. Supply your own `/etc/sysconfig/oscam/oscam.conf`,
+  set `OSCAMD="yes"` and include the matching DVBAPI endpoint in
+  MINISATIP_OPTS (e.g. `-o 127.0.0.1:9000`). No default password is installed.
+- Set `NFS_SHARE="server:/export"` for the optional NFSv3 mount at
+  `/mnt/mnt`. Without it the client mount is disabled.
+- Chrony is included for manual use. BusyBox ntpd remains the default
+  clock service; do not run both daemons simultaneously.
