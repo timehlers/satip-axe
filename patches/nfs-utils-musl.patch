@@ -1,0 +1,6 @@
+--- a/support/nfs/getport.c
++++ b/support/nfs/getport.c
+@@ -40,2 +40,3 @@
++#include <stddef.h>
+ #include <rpc/rpc.h>
+ #include <rpc/pmap_prot.h>
