@@ -1,7 +1,6 @@
 01-sh4-core.patch
 02-memory-dma.patch
 03-board-power.patch
-04-stmmac.patch
 05-i2c.patch
 06-dvb.patch
 07-sensors-rng.patch
