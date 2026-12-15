@@ -1,0 +1,1400 @@
+--- a/arch/sh/kernel/cpu/sh4/Makefile
++++ b/arch/sh/kernel/cpu/sh4/Makefile
+@@ -16,6 +16,7 @@
+ perf-$(CONFIG_CPU_SUBTYPE_SH7091)	:= perf_event.o
+ 
+ # CPU subtype setup
++obj-$(CONFIG_CPU_SUBTYPE_STX7108)	+= setup-stx7108.o idl4k-power.o
+ obj-$(CONFIG_CPU_SUBTYPE_SH7750)	+= setup-sh7750.o
+ obj-$(CONFIG_CPU_SUBTYPE_SH7750R)	+= setup-sh7750.o
+ obj-$(CONFIG_CPU_SUBTYPE_SH7750S)	+= setup-sh7750.o
+--- a/arch/sh/kernel/cpu/sh4/idl4k-power.c
++++ b/arch/sh/kernel/cpu/sh4/idl4k-power.c
+@@ -0,0 +1,79 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/* IDL4K: STM mach-idl4k/setup.c and STM SH4 process_32.c. */
++#include <linux/init.h>
++#include <linux/io.h>
++#include <linux/leds.h>
++#include <asm/processor.h>
++#include <asm/reboot.h>
++#include <asm/watchdog.h>
++
++#define PIO3 0xfd723000
++#define PIO3_MUX 0xfda5000c
++#define RED BIT(0)
++#define WHITE BIT(1)
++static bool leds_ready;
++
++static void set_led(struct led_classdev *led, enum led_brightness value);
++
++static struct led_classdev leds[] = {
++	{ .name = "idl4k:red:power", .max_brightness = 1, .brightness_set = set_led },
++	{ .name = "idl4k:white:power", .max_brightness = 1, .brightness_set = set_led,
++	  .brightness = 1 },
++};
++
++static void set_led(struct led_classdev *led, enum led_brightness value)
++{
++	__raw_writel(led == &leds[0] ? RED : WHITE, PIO3 + (value ? 4 : 8));
++}
++
++static void idl4k_halt(void)
++{
++	pr_emerg("AXE IDL4K halt - remove external power\n");
++	local_irq_disable();
++	if (leds_ready) {
++		__raw_writel(WHITE, PIO3 + 8);
++		__raw_writel(RED, PIO3 + 4);
++	}
++	for (;;)
++		cpu_sleep();
++}
++
++static void idl4k_restart(char *cmd)
++{
++	pr_emerg("AXE IDL4K watchdog restart\n");
++	local_irq_disable();
++	sh_wdt_write_cnt(0xff);
++	sh_wdt_write_csr(0xc2);
++	for (;;)
++		cpu_sleep();
++}
++
++static int __init idl4k_power_init(void)
++{
++	u32 mux = __raw_readl(PIO3_MUX);
++	int ret;
++
++	machine_ops.halt = idl4k_halt;
++	machine_ops.restart = idl4k_restart;
++	pr_notice("AXE IDL4K PIO3 mux=%08x out=%02x in=%02x WTCSR=%02x\n",
++		  mux, __raw_readl(PIO3), __raw_readl(PIO3 + 0x10), sh_wdt_read_csr());
++	if (mux & 0xff) {
++		pr_warn("AXE PIO3.0/1 alternate function, leaving LEDs alone\n");
++		return 0;
++	}
++	/* Preload active levels, then configure just PIO3.0/1 push-pull. */
++	__raw_writel(RED, PIO3 + 8);
++	__raw_writel(WHITE, PIO3 + 4);
++	__raw_writel(RED | WHITE, PIO3 + 0x28);
++	__raw_writel(RED | WHITE, PIO3 + 0x34);
++	__raw_writel(RED | WHITE, PIO3 + 0x48);
++	leds_ready = true;
++	ret = led_classdev_register(NULL, &leds[0]);
++	if (ret)
++		return ret;
++	ret = led_classdev_register(NULL, &leds[1]);
++	if (ret)
++		led_classdev_unregister(&leds[0]);
++	return ret;
++}
++device_initcall(idl4k_power_init);
+--- a/arch/sh/kernel/cpu/sh4/setup-stx7108.c
++++ b/arch/sh/kernel/cpu/sh4/setup-stx7108.c
+@@ -0,0 +1,1305 @@
++// SPDX-License-Identifier: GPL-2.0
++#include <linux/init.h>
++#include <linux/cpu.h>
++#include <linux/console.h>
++#include <linux/clkdev.h>
++#include <linux/kernel_stat.h>
++#include <linux/platform_device.h>
++#include <linux/sh_intc.h>
++#include <linux/sh_timer.h>
++#include <linux/tty.h>
++#include <linux/tty_flip.h>
++#include <linux/hrtimer.h>
++#include <linux/interrupt.h>
++#include <linux/irqdomain.h>
++#include <linux/iopoll.h>
++#include <linux/mii.h>
++#include <linux/stmmac.h>
++#include <linux/netdevice.h>
++#include <net/net_namespace.h>
++#include <linux/proc_fs.h>
++#include <linux/seq_file.h>
++#include <linux/dma-mapping.h>
++#include <asm/clock.h>
++#include <asm/platform_early.h>
++#include <linux/irq.h>
++#include <linux/panic.h>
++#include <asm/mmu.h>
++#include <asm/processor.h>
++#include <asm/uncached.h>
++#include <cpu/cache.h>
++#include <cpu/mmu_context.h>
++#include <linux/usb.h>
++#include <linux/usb/hcd.h>
++#include <linux/usb/ehci_pdriver.h>
++#include "../../idl4k.h"
++
++/* Early diagnostics: no printk or normal I/O mapping. */
++static u32 reg32(unsigned long addr)
++{
++	return *(volatile u32 *)addr;
++}
++
++#define ASC3_CTL 0xfd73300c
++#define ASC3_STA 0xfd733014
++#define ASC3_FIFO BIT(10)
++
++static bool uart_char(char c)
++{
++	unsigned int n = 1000000;
++	/* STM txfifo_bug: use THE with FIFO, T(E) before FIFO setup. */
++	u32 ready = (reg32(ASC3_CTL) & ASC3_FIFO) ? BIT(2) : BIT(1);
++
++	while (!(reg32(ASC3_STA) & ready))
++		if (!--n)
++			return false;
++	*(volatile u32 *)0xfd733004 = c;
++	return true;
++}
++
++static void __init uart_text(const char *s)
++{
++	while (*s && uart_char(*s))
++		s++;
++}
++
++static void __init field(const char *name, u32 value)
++{
++	int shift;
++
++	uart_text(name);
++	for (shift = 28; shift >= 0; shift -= 4)
++		uart_char("0123456789abcdef"[(value >> shift) & 15]);
++}
++
++extern unsigned long idl4k_alias_pc(void);
++extern void idl4k_cache_switch(void);
++int idl4k_probe(unsigned long sp);
++
++static bool __init check_l1(const char *name, const struct cache_info *cache)
++{
++	field(name, cache->ways);
++	field(" sets=", cache->sets);
++	field(" line=", cache->linesz);
++	field(" way_size=", cache->way_size);
++	uart_text("\r\n");
++	return cache->ways == 2 && cache->sets == 512 &&
++		cache->linesz == 32 && cache->way_size == 0x4000 &&
++		cache->way_incr == 0x4000;
++}
++
++static int __init test_cpu_init(void)
++{
++	unsigned long vbr;
++	bool valid;
++
++	/* cache_init() uses this offset for jump_to_uncached(). */
++	cached_to_uncached = 0x10000000;
++	uncached_size = 0x01000000;
++	uart_text("Calling Linux cpu_init\r\n");
++	cpu_init();
++	uart_text("Linux cpu_init returned\r\n");
++	asm volatile("stc vbr,%0" : "=r" (vbr));
++	field("VBR=", vbr);
++	field(" CCR=", reg32(SH_CCR));
++	field(" phys_bits=", boot_cpu_data.phys_bits);
++	uart_text("\r\n");
++	valid = check_l1("I ways=", &boot_cpu_data.icache);
++	valid &= check_l1("D ways=", &boot_cpu_data.dcache);
++	if (!valid || boot_cpu_data.type != CPU_STX7108 ||
++	    boot_cpu_data.phys_bits != 32 || reg32(SH_CCR) != 0x80000105 ||
++	    (boot_cpu_data.flags & CPU_HAS_PTEA)) {
++		uart_text("AXE CPU mismatch - STOP 19\r\n");
++		return 0;
++	}
++	return 1;
++}
++
++int __init idl4k_probe(unsigned long sp)
++{
++	unsigned long (*alias)(void);
++	void (*switch_cache)(void);
++	unsigned long pc, other;
++	unsigned int i;
++	volatile u32 *addr = (volatile u32 *)(PMB_ADDR + (2 << PMB_E_SHIFT));
++	volatile u32 *data = (volatile u32 *)(PMB_DATA + (2 << PMB_E_SHIFT));
++
++	field("AXE C 10 after BSS SP=", sp);
++	field(" CCR=", reg32(SH_CCR));
++	uart_text("\r\n");
++	if (reg32(CCN_CVR) != 0x60880000 || reg32(RAMCR) != 0xc0 ||
++	    reg32(SH_CCR) != 0x80000105 || reg32(MMUCR) != 0x18000000 ||
++	    reg32(PMB_PASCR) != 0x80000000 ||
++	    reg32(PMB_ADDR) != 0x80000100 || reg32(PMB_DATA) != 0x70000380 ||
++	    reg32(PMB_ADDR + 0x100) != 0x88000100 ||
++	    reg32(PMB_DATA + 0x100) != 0x78000380)
++		goto mismatch;
++	for (i = 2; i < NR_PMB_ENTRIES; i++)
++		if ((reg32(PMB_ADDR + (i << PMB_E_SHIFT)) |
++		     reg32(PMB_DATA + (i << PMB_E_SHIFT))) & PMB_V)
++			goto mismatch;
++
++	pc = idl4k_alias_pc();
++	field("PC=", pc);
++	if ((pc & PMB_PFN_MASK) != 0x81000000)
++		goto mismatch;
++
++	/* Vendor programming order. Map just the 16 MiB containing _stext. */
++	uart_text("\r\nPMB 2 write");
++	*addr = 0;
++	*addr = 0x91000000;
++	*data = 0x71000000 | PMB_SZ_16M | PMB_UB | PMB_V;
++	field(" A=", *addr);
++	field(" D=", *data);
++	if (*addr != 0x91000100 || *data != 0x71000300)
++		goto mismatch;
++
++	alias = (void *)((unsigned long)idl4k_alias_pc + 0x10000000);
++	uart_text("\r\nCalling alias\r\n");
++	other = alias();
++	field("Alias PC=", other);
++	uart_text("\r\n");
++	if (other != pc + 0x10000000)
++		goto mismatch;
++
++	/* No code or stack in slot 1. Match slot 0's future cache flags
++	 * so pmb_synchronize links the two halves of the linear mapping.
++	 */
++	addr = (volatile u32 *)(PMB_ADDR + 0x100);
++	data = (volatile u32 *)(PMB_DATA + 0x100);
++	*addr = 0;
++	*addr = 0x88000000;
++	*data = 0x78000000 | PMB_SZ_128M | PMB_V | PMB_C;
++	field("PMB 1 A=", *addr);
++	field(" D=", *data);
++	uart_text("\r\n");
++	if (*addr != 0x88000100 || *data != 0x78000188)
++		goto mismatch;
++
++	switch_cache = (void *)((unsigned long)idl4k_cache_switch + 0x10000000);
++	uart_text("Switching PMB 0 via alias\r\n");
++	switch_cache();
++	field("PMB 0 A=", reg32(PMB_ADDR));
++	field(" D=", reg32(PMB_DATA));
++	field(" CCR=", reg32(SH_CCR));
++	field("\r\nReturn PC=", idl4k_alias_pc());
++	field(" Alias PC=", alias());
++	uart_text("\r\n");
++	if (reg32(PMB_ADDR) == 0x80000100 && reg32(PMB_DATA) == 0x70000188 &&
++	    reg32(SH_CCR) == 0x80000105 && idl4k_alias_pc() == pc && alias() == other)
++		return test_cpu_init();
++mismatch:
++	uart_text("\r\nAXE state mismatch - STOP 19\r\n");
++	return 0;
++}
++
++static unsigned int console_bytes;
++
++static void idl4k_write(struct console *con, const char *s, unsigned int n)
++{
++	while (n--) {
++		if (*s == '\n' && !uart_char('\r'))
++			break;
++		if (!uart_char(*s++))
++			break;
++		console_bytes++;
++	}
++}
++
++static struct console idl4k_console = {
++	.name = "axeasc",
++	.write = idl4k_write,
++	.flags = CON_BOOT | CON_PRINTBUFFER,
++	.index = 0,
++};
++
++void __init idl4k_setup_probe(void)
++{
++	uart_text("AXE setup_arch before enable_mmu\r\n");
++	register_console(&idl4k_console);
++	pr_notice("AXE printk via ASC3\n");
++	if (!console_bytes) {
++		uart_text("AXE no console output - STOP 19\r\n");
++		for (;;)
++			cpu_relax();
++	}
++	field("AXE enable_mmu MMUCR=", reg32(MMUCR));
++	field(" write=", MMU_CONTROL_INIT);
++	uart_text("\r\n");
++}
++
++void __init idl4k_mmu_probe(void)
++{
++	unsigned long (*alias)(void);
++	unsigned long pc, other;
++	u32 mmucr = reg32(MMUCR);
++
++	field("AXE after enable_mmu MMUCR=", mmucr);
++	field(" PASCR=", reg32(PMB_PASCR));
++	uart_text("\r\n");
++	if (!(mmucr & MMUCR_AT) || !(reg32(PMB_PASCR) & PASCR_SE) ||
++	    reg32(PMB_ADDR) != 0x80000100 || reg32(PMB_DATA) != 0x70000188 ||
++	    reg32(PMB_ADDR + 0x200) != 0x91000100 ||
++	    reg32(PMB_DATA + 0x200) != 0x71000300)
++		goto failed;
++	alias = (void *)((unsigned long)idl4k_alias_pc + cached_to_uncached);
++	pc = idl4k_alias_pc();
++	other = alias();
++	pr_notice("AXE MMU PC=%08lx Alias PC=%08lx\n", pc, other);
++	if ((pc & PMB_PFN_MASK) == 0x81000000 && other == pc + 0x10000000)
++		return;
++failed:
++	uart_text("AXE MMU mapping mismatch - STOP 19\r\n");
++	for (;;)
++		cpu_relax();
++}
++
++/* TMU channels use the CPU INTC directly, not the external ILC. */
++enum { UNUSED, TMU0, TMU1, TMU2 };
++static struct intc_vect vectors[] __initdata = {
++	INTC_VECT(TMU0, 0x400), INTC_VECT(TMU1, 0x420),
++	INTC_VECT(TMU2, 0x440), INTC_VECT(TMU2, 0x460),
++};
++static struct intc_prio_reg priorities[] __initdata = {
++	{ 0xffd00004, 0, 16, 4, { TMU0, TMU1, TMU2, 0 } },
++};
++static DECLARE_INTC_DESC(stx_intc, "stx7108", vectors, NULL,
++			 NULL, priorities, NULL);
++
++void __init plat_irq_setup(void)
++{
++	/*
++	 * Like STM's stx7108_early_device_init(): without LPC setup the
++	 * core may not wake from SLEEP. Take a permanent idle poll reference
++	 * after hlt/nohlt parsing and before the first idle loop.
++	 */
++	cpu_idle_poll_ctrl(true);
++	pr_notice("AXE STx7108: CPU idle polling (LPC not configured)\n");
++
++	uart_text("AXE registering TMU INTC\r\n");
++	if (register_intc_controller(&stx_intc))
++		panic("AXE INTC registration failed");
++	pr_notice("AXE INTC ready TMU0 irq=%d IPRA=%04x\n",
++		  evt2irq(0x400), __raw_readw(0xffd00004));
++}
++
++static struct sh_timer_config tmu_cfg = { .channels_mask = 3 };
++static struct resource tmu_res[] = {
++	DEFINE_RES_MEM(0xffd80000, 0x30),
++	DEFINE_RES_IRQ(evt2irq(0x400)),
++	DEFINE_RES_IRQ(evt2irq(0x420)),
++};
++static struct platform_device tmu = {
++	.name = "sh-tmu", .id = 0,
++	.dev.platform_data = &tmu_cfg,
++	.resource = tmu_res, .num_resources = ARRAY_SIZE(tmu_res),
++};
++
++void __init plat_early_device_setup(void)
++{
++	struct platform_device *devices[] = { &tmu };
++
++	sh_early_platform_add_devices(devices, ARRAY_SIZE(devices));
++}
++
++/* Nominal CLKA_IC_REG_LP_ON, not a measured frequency. No PLL writes. */
++static struct clk tmu_clk = { .rate = 100000000 };
++static struct clk_lookup tmu_lookup = CLKDEV_ICK_ID("fck", "sh-tmu.0", &tmu_clk);
++
++int __init arch_clk_init(void)
++{
++	int ret = clk_register(&tmu_clk);
++
++	if (ret)
++		return ret;
++	clkdev_add(&tmu_lookup);
++	pr_notice("AXE TMU fck=%lu Hz (assumed)\n", tmu_clk.rate);
++	return 0;
++}
++
++void __init idl4k_tick_probe(void)
++{
++	unsigned int irq = evt2irq(0x400), before, count, limit = 50000000;
++	unsigned long start, ticks;
++
++	uart_text("AXE earlytimer returned\r\n");
++	before = kstat_irqs_cpu(irq, 0);
++	start = jiffies;
++	while (jiffies - start < 8 && --limit)
++		cpu_relax();
++	local_irq_disable();
++	ticks = jiffies - start;
++	count = kstat_irqs_cpu(irq, 0) - before;
++	field("AXE IPRA=", __raw_readw(0xffd00004));
++	field(" TSTR=", __raw_readb(0xffd80004));
++	field(" TCR0=", __raw_readw(0xffd80010));
++	field(" TCNT0=", reg32(0xffd8000c));
++	field("\r\nAXE TMU0 IRQ delta=", count);
++	field(" jiffies delta=", ticks);
++	if (count < 2 || ticks < 8) {
++		uart_text("\r\nAXE TICKS FAILED - STOP 19\r\n");
++		for (;;)
++			cpu_relax();
++	}
++	local_irq_enable();
++	uart_text("\r\nAXE TICKS OK - continuing to initramfs\r\n");
++}
++
++static int __init idl4k_tmu_register(void)
++{
++	return platform_device_register(&tmu);
++}
++arch_initcall(idl4k_tmu_register);
++
++/* Lab console: retain U-Boot's ASC3 settings. Poll RX until ILC works. */
++static struct tty_port axe_port;
++static struct tty_driver *axe_driver;
++static struct hrtimer axe_timer;
++#define AXE_RX_NS (500 * NSEC_PER_USEC)
++
++static unsigned int axe_drain_rx(void)
++{
++	unsigned int n = 0;
++	u32 status;
++
++	while (n < 32 && ((status = reg32(ASC3_STA)) & 1)) {
++		tty_insert_flip_char(&axe_port, reg32(0xfd733008) & 0xff, TTY_NORMAL);
++		if (status & BIT(5))
++			pr_warn_ratelimited("AXE ASC3 RX overrun\n");
++		n++;
++	}
++	if (n)
++		tty_flip_buffer_push(&axe_port);
++	return n;
++}
++
++/* Host ILC3: level-high sources on output 0 -> INTC2 event 0xa00. */
++#define ASC3_INTEN 0xfd733010
++#define HOST_ILC 0xfda34000
++#define HOST_INTC2 0xfda30000
++#define ILC_INPUTS 190
++#define ASC3_INPUT 43
++static bool rx_irq_live;
++
++static void ilc_write_bit(unsigned int offset, unsigned int line)
++{
++	__raw_writel(BIT(line % 32), HOST_ILC + offset + 4 * (line / 32));
++}
++
++static void ilc_mask(struct irq_data *d)
++{
++	ilc_write_bit(0x480, d->hwirq);
++	reg32(HOST_ILC + 0x400 + 4 * (d->hwirq / 32));
++}
++
++static void ilc_unmask(struct irq_data *d)
++{
++	ilc_write_bit(0x500, d->hwirq);
++}
++
++static struct irq_chip ilc_chip = {
++	.name = "ILC3",
++	.irq_mask = ilc_mask,
++	.irq_unmask = ilc_unmask,
++};
++
++static int ilc_map(struct irq_domain *domain, unsigned int irq,
++		   irq_hw_number_t line)
++{
++	__raw_writel(0, HOST_ILC + 0x800 + 8 * line);
++	__raw_writel(1, HOST_ILC + 0x804 + 8 * line);
++	ilc_write_bit(0x280, line);
++	irq_set_chip_and_handler(irq, &ilc_chip, handle_level_irq);
++	irq_set_noprobe(irq);
++	return 0;
++}
++
++static const struct irq_domain_ops ilc_ops = { .map = ilc_map };
++static struct irq_domain *host_ilc;
++
++int idl4k_tp_irq(void);
++
++int idl4k_tp_irq(void)
++{
++	/* STM IRQ 142 - STx7108 ILC_FIRST_IRQ 65. */
++	if (!host_ilc || irq_find_mapping(host_ilc, 77))
++		return 0;
++	return irq_create_mapping(host_ilc, 77);
++}
++EXPORT_SYMBOL_GPL(idl4k_tp_irq);
++
++static irqreturn_t axe_asc_irq(int irq, void *data)
++{
++	static unsigned int empty_rx;
++
++	if (axe_drain_rx()) {
++		empty_rx = 0;
++		WRITE_ONCE(rx_irq_live, true);
++	} else if (++empty_rx == 8) {
++		__raw_writel(0, ASC3_INTEN);
++		disable_irq_nosync(irq);
++		WRITE_ONCE(rx_irq_live, false);
++		pr_warn("AXE ASC3 empty IRQs, reverting to polling\n");
++	}
++	return IRQ_HANDLED;
++}
++
++static irqreturn_t axe_ilc_irq(int irq, void *data)
++{
++	static unsigned int empty;
++	unsigned int bank;
++	bool handled = false;
++
++	for (bank = 0; bank < DIV_ROUND_UP(ILC_INPUTS, 32); bank++) {
++		u32 pending = reg32(HOST_ILC + 0x200 + 4 * bank) &
++			      reg32(HOST_ILC + 0x400 + 4 * bank);
++
++		while (pending) {
++			unsigned int line = bank * 32 + __ffs(pending);
++
++			pending &= pending - 1;
++			if (generic_handle_domain_irq(data, line))
++				ilc_write_bit(0x480, line);
++			else
++				handled = true;
++			/* Vendor ILC clears the latch after servicing the device. */
++			ilc_write_bit(0x280, line);
++			reg32(HOST_ILC + 0x200 + 4 * bank);
++		}
++	}
++	if (handled)
++		empty = 0;
++	else if (empty < 8 && ++empty == 8)
++		/* No child identified: keep the shared SSC/GMAC parent live. */
++		pr_warn_ratelimited("AXE ILC empty IRQs, parent kept enabled\n");
++	return IRQ_HANDLED;
++}
++
++static void __init axe_try_ilc(void)
++{
++	struct irq_domain *domain;
++	int irq = evt2irq(0xa00), child, i;
++
++	if ((reg32(CCN_PRR) & BIT(7)) || reg32(ASC3_INTEN))
++		goto skip;
++	for (i = 0; i < DIV_ROUND_UP(ILC_INPUTS, 32); i++)
++		if (reg32(HOST_ILC + 0x400 + 4 * i))
++			goto skip;
++	if (irq_alloc_desc_at(irq, NUMA_NO_NODE) != irq)
++		goto skip;
++	irq_set_chip_and_handler(irq, &dummy_irq_chip, handle_simple_irq);
++	domain = irq_domain_add_linear(NULL, ILC_INPUTS, &ilc_ops, NULL);
++	if (!domain)
++		goto release;
++	if (request_irq(irq, axe_ilc_irq, IRQF_NO_THREAD, "axe-ilc3", domain))
++		goto remove;
++	child = irq_create_mapping(domain, ASC3_INPUT);
++	if (!child)
++		goto detach;
++	if (request_irq(child, axe_asc_irq, IRQF_NO_THREAD, "axe-asc3", &axe_port)) {
++		irq_dispose_mapping(child);
++		goto detach;
++	}
++	__raw_writel(7, HOST_INTC2);
++	__raw_writel(1, HOST_INTC2 + 0x60);
++	__raw_writel(1, ASC3_INTEN);
++	host_ilc = domain;
++	pr_notice("AXE ILC3 parent=%d ASC3 input=43 irq=%d\n", irq, child);
++	return;
++detach:
++	free_irq(irq, domain);
++remove:
++	irq_domain_remove(domain);
++release:
++	irq_free_desc(irq);
++skip:
++	pr_warn("AXE ILC route unavailable, keeping polling\n");
++}
++
++static enum hrtimer_restart axe_rx(struct hrtimer *timer)
++{
++	if (READ_ONCE(rx_irq_live)) {
++		/* Keep a low-rate watchdog for a route that stops delivering. */
++		if (!(reg32(ASC3_STA) & 1)) {
++			hrtimer_forward_now(timer, 100 * NSEC_PER_MSEC);
++			return HRTIMER_RESTART;
++		}
++		WRITE_ONCE(rx_irq_live, false);
++	}
++	axe_drain_rx();
++	hrtimer_forward_now(timer, AXE_RX_NS);
++	return HRTIMER_RESTART;
++}
++
++static int axe_open(struct tty_struct *tty, struct file *file)
++{
++	return tty_port_open(&axe_port, tty, file);
++}
++
++static void axe_close(struct tty_struct *tty, struct file *file)
++{
++	tty_port_close(&axe_port, tty, file);
++}
++
++static ssize_t axe_write(struct tty_struct *tty, const u8 *buf, size_t count)
++{
++	size_t i;
++
++	for (i = 0; i < count; i++)
++		if (!uart_char(buf[i]))
++			return i ? (ssize_t)i : -EIO;
++	return count;
++}
++
++static unsigned int axe_room(struct tty_struct *tty)
++{
++	return 256;
++}
++
++static const struct tty_operations axe_ops = {
++	.open = axe_open, .close = axe_close,
++	.write = axe_write, .write_room = axe_room,
++};
++
++static struct tty_driver *axe_device(struct console *con, int *index)
++{
++	*index = 0;
++	return axe_driver;
++}
++
++static struct console axe_console = {
++	.name = "ttyAX", .index = 0, .write = idl4k_write, .device = axe_device,
++};
++static const struct tty_port_operations axe_port_ops;
++
++static int __init axe_tty_init(void)
++{
++	u32 ctl = reg32(ASC3_CTL);
++	int ret;
++
++	axe_driver = tty_alloc_driver(1, TTY_DRIVER_REAL_RAW);
++	if (IS_ERR(axe_driver))
++		panic("AXE tty allocation failed");
++	tty_port_init(&axe_port);
++	axe_port.ops = &axe_port_ops;
++	axe_driver->driver_name = "axeasc";
++	axe_driver->name = "ttyAX";
++	axe_driver->major = 240;
++	axe_driver->type = TTY_DRIVER_TYPE_CONSOLE;
++	axe_driver->init_termios = tty_std_termios;
++	axe_driver->init_termios.c_cflag = B115200 | CS8 | CREAD | CLOCAL;
++	tty_set_operations(axe_driver, &axe_ops);
++	tty_port_link_device(&axe_port, axe_driver, 0);
++	ret = tty_register_driver(axe_driver);
++	if (ret)
++		panic("AXE tty registration failed: %d", ret);
++	register_console(&axe_console);
++	/* Keep U-Boot's baud and framing. Only change FIFO mode after TX drains. */
++	if (!(ctl & ASC3_FIFO)) {
++		unsigned int limit = 1000000;
++
++		while (!(reg32(ASC3_STA) & BIT(1)) && --limit)
++			cpu_relax();
++		if (limit) {
++			__raw_writel(ctl & ~BIT(7), ASC3_CTL);
++			__raw_writel(ctl | ASC3_FIFO, ASC3_CTL);
++		}
++	}
++	hrtimer_init(&axe_timer, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
++	axe_timer.function = axe_rx;
++	axe_try_ilc();
++	hrtimer_start(&axe_timer, AXE_RX_NS, HRTIMER_MODE_REL);
++	pr_notice("AXE ttyAX0 RX target=500us ctl=%08x->%08x resolution_ns=%u\n",
++		  ctl, reg32(ASC3_CTL), (unsigned int)hrtimer_resolution);
++	return 0;
++}
++device_initcall(axe_tty_init);
++
++/* Preserve the bootloader's GMII setup. Only issue Clause 22 reads. */
++#define AXE_GMAC1 0xfe730000
++#define AXE_PIO21 0xfe746000
++#define AXE_PIO21_MUX 0xfe700018
++#define AXE_BRIDGE (AXE_GMAC1 + 0x7000)
++
++static void axe_speed(void *priv, unsigned int speed, unsigned int mode)
++{
++	__raw_writel(BIT(7), AXE_PIO21 + (speed == SPEED_1000 ? 4 : 8));
++	pr_notice("AXE GMAC1 speed=%u PIO21.7 out=%u in=%u\n", speed,
++		  (reg32(AXE_PIO21) >> 7) & 1, (reg32(AXE_PIO21 + 0x10) >> 7) & 1);
++}
++
++static void __init axe_cfg4(unsigned int index, u32 mask, u32 value)
++{
++	unsigned long addr = 0xfe700000 + index * 4;
++	u32 old = reg32(addr);
++	u32 next = (old & ~mask) | (value & mask);
++
++	if (old == next)
++		return;
++	__raw_writel(next, addr);
++	pr_notice("AXE CFG4.%u %08x -> %08x read=%08x\n",
++		  index, old, next, reg32(addr));
++}
++
++static void __init axe_gmii_pads(void)
++{
++	/* STx7108 GMII GTX port 1, bit masks per PIO bank. Preserve all
++	 * unrelated pins, including the PHY reset on PIO15.4. */
++	static const struct {
++		u8 data, clock, bypass, gtx, output;
++	} pads[] = {
++		{ 0x80, 0x00, 0x40, 0x20, 0xa0 }, /* 15: TXEN, MDINT, PHYCLK */
++		{ 0xff, 0x00, 0x00, 0x00, 0xff }, /* 16: TXD */
++		{ 0xc2, 0x21, 0x1c, 0x00, 0x32 }, /* 17: control and MDIO */
++		{ 0xff, 0x00, 0x00, 0x00, 0x00 }, /* 18: RXD */
++		{ 0x00, 0x01, 0x00, 0x00, 0x00 }, /* 19: RXCLK */
++	};
++	unsigned int i, pin;
++
++	for (i = 0; i < ARRAY_SIZE(pads); i++) {
++		u32 gtx = pads[i].gtx, clk = pads[i].clock | gtx;
++		u32 data = pads[i].data, bypass = pads[i].bypass;
++		u32 used = data | clk | bypass, shift = 8 * (i % 4);
++		u32 mux = 0;
++
++		for (pin = 0; pin < 8; pin++)
++			if (used & BIT(pin))
++				mux |= 0xfU << (4 * pin);
++		axe_cfg4(12 + i / 4, used << shift, (u32)pads[i].output << shift);
++		axe_cfg4(16 + i / 4, used << shift, 0);
++		axe_cfg4(20 + i / 4, used << shift, 0);
++		axe_cfg4(i, mux, 0x22222222);
++		/* clk1, clock-not-data, input delay, double edge; then retime.
++		 * Leave vendor "don't care" fields in their existing state. */
++		axe_cfg4(48 + 2 * i, data | clk | (used << 8) | (gtx << 16) | (gtx << 24),
++			 data | clk | (clk << 8) | (gtx << 16));
++		axe_cfg4(49 + 2 * i, (data | gtx | bypass) << 8, (data | gtx) << 8);
++	}
++	axe_cfg4(23, 0x3c, 0x20);
++	pr_notice("AXE GMII pads ready\n");
++}
++
++static void __init axe_gmac_board_init(void)
++{
++	unsigned int cut = (reg32(0xfde20000) >> 28) + 1;
++	u32 mux = reg32(AXE_PIO21_MUX);
++
++	pr_notice("AXE GMAC1 cut=%u bridge=%08x mux21=%08x out=%08x\n",
++		  cut, reg32(AXE_BRIDGE), mux, reg32(AXE_PIO21));
++	/* STx7108 Ethernet AD_CONFIG values from the vendor bus_setup. */
++	if (cut == 1 || cut == 2)
++		__raw_writel(cut == 2 ? 0x00264207 : 0x00264006, AXE_BRIDGE);
++
++	/* IDL4K GTX select: preload high, push-pull (PC2:0 = 010), GPIO. */
++	__raw_writel(BIT(7), AXE_PIO21 + 4);
++	__raw_writel(BIT(7), AXE_PIO21 + 0x28);
++	__raw_writel(BIT(7), AXE_PIO21 + 0x34);
++	__raw_writel(BIT(7), AXE_PIO21 + 0x48);
++	__raw_writel(mux & 0x0fffffff, AXE_PIO21_MUX);
++	axe_gmii_pads();
++}
++
++static int axe_gmac_show(struct seq_file *m, void *v)
++{
++	struct net_device *dev = dev_get_by_name(&init_net, "eth0");
++
++	if (dev) {
++		netdev_features_t f = READ_ONCE(dev->features);
++
++		seq_printf(m, "offload rxcsum=%d txcsum4=%d sg=%d tso=%d gso=%d gro=%d\n",
++			   !!(f & NETIF_F_RXCSUM), !!(f & (NETIF_F_IP_CSUM | NETIF_F_HW_CSUM)),
++			   !!(f & NETIF_F_SG), !!(f & NETIF_F_TSO),
++			   !!(f & NETIF_F_GSO), !!(f & NETIF_F_GRO));
++		dev_put(dev);
++	}
++	seq_printf(m, "mac=%08x bridge=%08x txclk=%u ilc23_en=%u pending=%u\n",
++		   reg32(AXE_GMAC1), reg32(AXE_BRIDGE), (reg32(AXE_PIO21) >> 7) & 1,
++		   (reg32(HOST_ILC + 0x400) >> 23) & 1,
++		   (reg32(HOST_ILC + 0x200) >> 23) & 1);
++	seq_printf(m, "bus=%08x status=%08x ctrl=%08x irq_en=%08x\n",
++		   reg32(AXE_GMAC1 + 0x1000), reg32(AXE_GMAC1 + 0x1014),
++		   reg32(AXE_GMAC1 + 0x1018), reg32(AXE_GMAC1 + 0x101c));
++	seq_printf(m, "tx_base=%08x tx_cur=%08x rx_base=%08x rx_cur=%08x\n",
++		   reg32(AXE_GMAC1 + 0x1010), reg32(AXE_GMAC1 + 0x1048),
++		   reg32(AXE_GMAC1 + 0x100c), reg32(AXE_GMAC1 + 0x104c));
++	return 0;
++}
++#define AXE_MDIO (AXE_GMAC1 + 0x10)
++
++static int __init axe_phy_read(unsigned int reg, u16 *value)
++{
++	u32 status;
++
++	if (read_poll_timeout(reg32, status, !(status & 1), 10, 10000,
++			      false, AXE_MDIO))
++		return -ETIMEDOUT;
++	/* PHY 1, MDC divider 122, busy/start bit set, write bit clear. */
++	__raw_writel((1 << 11) | (reg << 6) | (5 << 2) | 1, AXE_MDIO);
++	if (read_poll_timeout(reg32, status, !(status & 1), 10, 10000,
++			      false, AXE_MDIO))
++		return -ETIMEDOUT;
++	*value = reg32(AXE_GMAC1 + 0x14);
++	return 0;
++}
++
++static struct stmmac_mdio_bus_data axe_mdio = {
++	.phy_mask = 0xfffffffdU,
++};
++static struct stmmac_dma_cfg axe_dma = { .pbl = 32 };
++static struct plat_stmmacenet_data axe_eth = {
++	.fix_mac_speed = axe_speed,
++	.bus_id = 1, .phy_addr = 1, .mdio_bus_data = &axe_mdio,
++	.mac_interface = PHY_INTERFACE_MODE_GMII,
++	.phy_interface = PHY_INTERFACE_MODE_GMII,
++	.clk_csr = STMMAC_CSR_250_300M,
++	.has_gmac = 1, .enh_desc = 1, .bugged_jumbo = 1,
++	.force_sf_dma_mode = 1,
++	.tx_coe = 1, .rx_coe = STMMAC_RX_COE_TYPE2,
++	.dma_cfg = &axe_dma, .host_dma_width = 32,
++	.maxmtu = 1500, .max_speed = 1000,
++	.rx_queues_to_use = 1, .tx_queues_to_use = 1,
++	.rx_queues_cfg[0].mode_to_use = MTL_QUEUE_DCB,
++	.tx_queues_cfg[0].mode_to_use = MTL_QUEUE_DCB,
++};
++
++static int __init axe_register_gmac(void)
++{
++	struct resource res[] = {
++		DEFINE_RES_MEM(AXE_GMAC1, 0x8000),
++		DEFINE_RES_IRQ_NAMED(0, "macirq"),
++	};
++	struct platform_device_info info = {
++		.name = "stmmaceth", .id = 1,
++		.res = res, .num_res = ARRAY_SIZE(res),
++		.data = &axe_eth, .size_data = sizeof(axe_eth),
++		.dma_mask = DMA_BIT_MASK(32),
++	};
++	struct platform_device *pdev;
++	unsigned int irq;
++
++	if (!host_ilc)
++		return -ENODEV;
++	irq = irq_create_mapping(host_ilc, 23);
++	if (!irq)
++		return -ENXIO;
++	res[1].start = res[1].end = irq;
++	axe_gmac_board_init();
++	proc_create_single("axe_gmac", 0400, NULL, axe_gmac_show);
++	pr_notice("AXE GMAC1 registering stmmac ILC23 irq=%u bridge=%08x\n",
++		  irq, reg32(AXE_GMAC1 + 0x7000));
++	pdev = platform_device_register_full(&info);
++	if (IS_ERR(pdev)) {
++		irq_dispose_mapping(irq);
++		return PTR_ERR(pdev);
++	}
++	return 0;
++}
++
++static int __init axe_gmac_probe(void)
++{
++	u32 cfg = reg32(0xfe700000 + 67 * 4);
++	u32 version, id;
++	u16 hi, lo, ctl;
++
++	pr_notice("AXE GMAC1 SYS_CFG4.67=%08x CFG4.23=%08x\n",
++		  cfg, reg32(0xfe700000 + 23 * 4));
++	if (!(cfg & 1) || cfg == ~0U) {
++		pr_warn("AXE GMAC1 not enabled, skipping MAC and MDIO\n");
++		return 0;
++	}
++	version = reg32(AXE_GMAC1 + 0x20);
++	pr_notice("AXE GMAC1 version=%08x\n", version);
++	if (!version || version == ~0U)
++		return 0;
++	pr_notice("AXE GMAC1 config=%08x dma_ctrl=%08x hwfeat=%08x mdio=%08x\n",
++		  reg32(AXE_GMAC1), reg32(AXE_GMAC1 + 0x1018),
++		  reg32(AXE_GMAC1 + 0x1058), reg32(AXE_MDIO));
++	if (axe_phy_read(MII_PHYSID1, &hi) || axe_phy_read(MII_PHYSID2, &lo)) {
++		pr_warn("AXE GMAC1 MDIO timeout addr=%08x\n", reg32(AXE_MDIO));
++		return 0;
++	}
++	id = ((u32)hi << 16) | lo;
++	pr_notice("AXE GMAC1 PHY1 id=%08x\n", id);
++	if (id && id != ~0U && !axe_phy_read(MII_BMCR, &ctl)) {
++		int ret;
++
++		pr_notice("AXE GMAC1 PHY1 BMCR=%04x\n", ctl);
++		ret = axe_register_gmac();
++		if (ret)
++			pr_err("AXE GMAC1 registration failed: %d\n", ret);
++	}
++	return 0;
++}
++late_initcall(axe_gmac_probe);
++
++#include <linux/delay.h>
++
++/* HOST SSC1 diagnostics. */
++static int __init axe_ssc1_snapshot(void)
++{
++	const unsigned long cfg = 0xfda50000, ssc = 0xfd741000;
++	const u32 mux = reg32(cfg + 9 * 4);
++	const u32 oe = reg32(cfg + 17 * 4);
++	const u32 pu = reg32(cfg + 21 * 4);
++	const u32 od = reg32(cfg + 25 * 4);
++	u32 pins = reg32(0xfd729010);
++
++	pr_notice("AXE PIO9 mux=%08x oe=%08x pu=%08x od=%08x in=%08x\n",
++		  mux, oe, pu, od, pins);
++	pr_notice("AXE PIO9.6/7 fn=%02x oe=%x pu=%x od=%x scl=%u sda=%u\n",
++		  mux >> 24, (oe >> 14) & 3, (pu >> 14) & 3, (od >> 14) & 3,
++		  (pins >> 6) & 1, (pins >> 7) & 1);
++	pr_notice("AXE ILC34 enabled=%u pending=%u route=%08x trigger=%08x\n",
++		  (reg32(HOST_ILC + 0x404) >> 2) & 1,
++		  (reg32(HOST_ILC + 0x204) >> 2) & 1,
++		  reg32(HOST_ILC + 0x910), reg32(HOST_ILC + 0x914));
++	pr_notice("AXE SSC1 brg=%x ctl=%x ien=%x sta=%x i2c=%x prescale=%x\n",
++		  reg32(ssc), reg32(ssc + 0xc), reg32(ssc + 0x10),
++		  reg32(ssc + 0x14), reg32(ssc + 0x18), reg32(ssc + 0x40));
++	pr_notice("AXE SSC1 timing[20..34]=%x %x %x %x %x %x\n",
++		  reg32(ssc + 0x20), reg32(ssc + 0x24), reg32(ssc + 0x28),
++		  reg32(ssc + 0x2c), reg32(ssc + 0x30), reg32(ssc + 0x34));
++	pr_notice("AXE SSC1 filter[100..10c]=%x %x %x %x\n",
++		  reg32(ssc + 0x100), reg32(ssc + 0x104),
++		  reg32(ssc + 0x108), reg32(ssc + 0x10c));
++	return 0;
++}
++
++static void __init axe_cfg2_bits(unsigned int index, u32 mask, u32 value)
++{
++	unsigned long addr = 0xfda50000 + 4 * index;
++
++	__raw_writel((reg32(addr) & ~mask) | (value & mask), addr);
++	reg32(addr);
++}
++
++static bool __init axe_board_power(void)
++{
++	const unsigned long gpio = 0xfd725000;
++	unsigned int i;
++
++	/* IDL4K POWER_ON is active low. Never take over an alternate function. */
++	if (reg32(0xfda50014) & 0xf) {
++		pr_warn("AXE POWER_ON PIO5.0 not GPIO, skipping SSC1\n");
++		return false;
++	}
++	for (i = 0; i < 2; i++) {
++		u32 mode = (reg32(gpio + 0x20) & 1) |
++			   ((reg32(gpio + 0x30) & 1) << 1) |
++			   ((reg32(gpio + 0x40) & 1) << 2);
++		u32 out = reg32(gpio) & 1, in = reg32(gpio + 0x10) & 1;
++
++		pr_notice("AXE POWER_ON PIO5.0 %s mode=%u out=%u in=%u PIO9=%02x\n",
++			  i ? "after" : "before", mode, out, in, reg32(0xfd729010));
++		if (i)
++			return mode == 2 && !out && !in;
++		/* Preload low, then select push-pull via single-pin aliases. */
++		__raw_writel(1, gpio + 8);
++		__raw_writel(1, gpio + 0x28);
++		__raw_writel(1, gpio + 0x34);
++		__raw_writel(1, gpio + 0x48);
++		msleep(20);
++	}
++	return false;
++}
++
++#include <linux/i2c.h>
++#define NIM_SSC 0xfd741000UL
++
++/* axe-fe-reset.ko both=1: pulse each demod separately, never SSC pads. */
++static bool __init axe_nim_reset(void)
++{
++	const unsigned long pio = 0xfd729000;
++	unsigned int pin;
++
++	if (reg32(0xfda50024) & GENMASK(23, 16)) {
++		pr_warn("AXE NIM reset pins not GPIO, skipping\n");
++		return false;
++	}
++	for (pin = 4; pin <= 5; pin++) {
++		u32 bit = BIT(pin), low, high;
++
++		__raw_writel(bit, pio + 4);
++		__raw_writel(bit, pio + 0x28);
++		__raw_writel(bit, pio + 0x34);
++		__raw_writel(bit, pio + 0x48);
++		__raw_writel(bit, pio + 8);
++		msleep(20);
++		low = reg32(pio + 0x10);
++		__raw_writel(bit, pio + 4);
++		msleep(20);
++		high = reg32(pio + 0x10);
++		pr_notice("AXE NIM reset PIO9.%u low=%02x released=%02x\n",
++			  pin, low, high);
++		if ((low & bit) || !(high & bit))
++			return false;
++	}
++	return (reg32(pio + 0x10) & 0xf0) == 0xf0;
++}
++
++static bool __init axe_nim_free(void)
++{
++	unsigned int i;
++
++	for (i = 0; i < 10; i++) {
++		if (!(reg32(NIM_SSC + 0x14) & BIT(9)) &&
++		    (reg32(0xfd729010) & 0xc0) == 0xc0)
++			return true;
++		msleep(2);
++	}
++	pr_warn("AXE SSC1 bus busy sta=%x pins=%x\n",
++		reg32(NIM_SSC + 0x14), reg32(0xfd729010));
++	return false;
++}
++
++static struct clk nim_clk = { .rate = 100000000 };
++static struct clk_lookup nim_lookup = CLKDEV_ICK_ID("ssc", "st-i2c.0", &nim_clk);
++
++static void __init axe_nim_adapter(unsigned int irq)
++{
++	struct resource res[] = {
++		DEFINE_RES_MEM(NIM_SSC, 0x110),
++		DEFINE_RES_IRQ(irq),
++	};
++	struct platform_device *pdev;
++	struct i2c_adapter *adap;
++	int ret, addr;
++
++	ret = clk_register(&nim_clk);
++	if (ret) {
++		pr_err("AXE SSC1 clk register: %d\n", ret);
++		return;
++	}
++	clkdev_add(&nim_lookup);
++	pr_notice("AXE registering SSC1 ILC34 irq=%u\n", irq);
++	pdev = platform_device_register_simple("st-i2c", 0, res, ARRAY_SIZE(res));
++	if (IS_ERR(pdev)) {
++		pr_err("AXE SSC1 platform device: %ld\n", PTR_ERR(pdev));
++		return;
++	}
++	adap = i2c_get_adapter(0);
++	if (!adap || adap->dev.parent != &pdev->dev) {
++		pr_err("AXE SSC1 adapter 0 unavailable\n");
++		if (adap)
++			i2c_put_adapter(adap);
++		return;
++	}
++	for (addr = 0x68; addr <= 0x69; addr++) {
++		u8 pointer[] = { 0xf1, 0x00 }, mid = 0;
++		struct i2c_msg msgs[] = {
++			{ .addr = addr, .buf = pointer, .len = 2 },
++			{ .addr = addr, .buf = &mid, .len = 1, .flags = I2C_M_RD },
++		};
++
++		if (!axe_nim_free())
++			break;
++		ret = i2c_transfer(adap, msgs, ARRAY_SIZE(msgs));
++		pr_notice("AXE I2C0 addr=%02x rc=%d MID=0x%02x expected=0x30\n",
++			  addr, ret, mid);
++		if (ret != ARRAY_SIZE(msgs))
++			break;
++	}
++	i2c_put_adapter(adap);
++}
++
++/* AXE reference on .23, normal mode, comms_clk 100 MHz. */
++static const struct { u16 offset, value; } timing[] __initconst = {
++	{ 0x00, 251 }, { 0x40, 1 }, { 0x18, 1 },
++	{ 0x20, 236 }, { 0x24, 236 }, { 0x28, 273 },
++	{ 0x2c, 39 }, { 0x30, 236 }, { 0x34, 273 },
++	{ 0x1c, 0x7f }, { 0x104, 1 }, { 0x100, 0 },
++	{ 0x108, 1 }, { 0x10c, 5 },
++};
++
++static int __init axe_ssc1_idle(void)
++{
++	const unsigned long ssc = 0xfd741000;
++	const u32 mask = GENMASK(15, 14);
++	unsigned int i, irq, high = 0;
++
++	pr_notice("AXE SSC1 before setup\n");
++	axe_ssc1_snapshot();
++	if (!host_ilc || reg32(ssc + 0xc) || reg32(ssc + 0x10) ||
++	    reg32(ssc + 0x18) || (reg32(ssc + 0x14) & BIT(9)) ||
++	    (reg32(HOST_ILC + 0x404) & BIT(2)) ||
++	    (reg32(0xfda50024) & 0xff000000) || (reg32(0xfda50044) & mask)) {
++		pr_warn("AXE SSC1 unexpected initial state, skipping\n");
++		return 0;
++	}
++	if (!axe_board_power()) {
++		pr_warn("AXE SSC1 power check failed, skipping\n");
++		return 0;
++	}
++	irq = irq_create_mapping(host_ilc, 34);
++	if (!irq)
++		return -ENXIO;
++	for (i = 0; i < ARRAY_SIZE(timing); i++) {
++		unsigned long addr = ssc + timing[i].offset;
++		u32 actual;
++
++		__raw_writel(timing[i].value, addr);
++		actual = reg32(addr);
++		/* SSC_SLAD is the local slave address, not a timing register.
++		 * The vendor writes it but does not require readback.
++		 */
++		if (timing[i].offset == 0x1c) {
++			pr_notice("AXE SSC1 SLAD wrote=7f read=%x (diagnostic)\n",
++				  actual);
++			continue;
++		}
++		if (actual != timing[i].value) {
++			pr_warn("AXE SSC1 mismatch +%x expected=%x got=%x\n",
++				timing[i].offset, timing[i].value, actual);
++			axe_ssc1_snapshot();
++			return 0;
++		}
++	}
++	/* Vendor idle: release SDA, 9 bits, EN|PO|PH|HB, master off.
++	 * Prepare open drain before connecting either pad to the SSC.
++	 */
++	__raw_writel(0x1ff, ssc + 4);
++	__raw_writel(0x278, ssc + 0xc);
++	if (reg32(ssc + 0xc) != 0x278) {
++		pr_warn("AXE SSC1 idle control rejected\n");
++		axe_ssc1_snapshot();
++		return 0;
++	}
++	axe_cfg2_bits(25, mask, mask);
++	axe_cfg2_bits(21, mask, 0);
++	axe_cfg2_bits(9, 0xff000000, 0x11000000);
++	if ((reg32(0xfda50064) & mask) == mask &&
++	    (reg32(0xfda50024) >> 24) == 0x11)
++		axe_cfg2_bits(17, mask, mask);
++	for (i = 0; i < 100; i++) {
++		udelay(10);
++		if ((reg32(0xfd729010) & 0xc0) == 0xc0)
++			high++;
++	}
++	pr_notice("AXE SSC1 idle irq=%u high=%u/100\n", irq, high);
++	if (high == 100 && (reg32(0xfda50024) >> 24) == 0x11 &&
++	    (reg32(0xfda50064) & mask) == mask &&
++	    (reg32(0xfda50044) & mask) == mask && !(reg32(0xfda50054) & mask)) {
++		if (!axe_nim_reset())
++			pr_warn("AXE NIM reset check failed, skipping MID\n");
++		else
++			axe_nim_adapter(irq);
++	}
++	return axe_ssc1_snapshot();
++}
++late_initcall(axe_ssc1_idle);
++
++static struct clk sys_ssc_clk = { .rate = 100000000 };
++static struct clk_lookup sys_ssc_lookup =
++	CLKDEV_ICK_ID("ssc", "st-i2c.1", &sys_ssc_clk);
++static const struct property_entry axe_24c64_props[] = {
++	PROPERTY_ENTRY_BOOL("read-only"),
++	PROPERTY_ENTRY_U32("pagesize", 32),
++	{}
++};
++static const struct software_node axe_24c64_node = {
++	.properties = axe_24c64_props,
++};
++
++static int __init axe_ssc5_init(void)
++{
++	const unsigned long ssc = 0xfd745000;
++	const u32 mask = GENMASK(15, 14);
++	struct resource res[] = {
++		DEFINE_RES_MEM(ssc, 0x110),
++		DEFINE_RES_IRQ(0),
++	};
++	struct i2c_board_info info = {
++		I2C_BOARD_INFO("24c64", 0x50),
++		.swnode = &axe_24c64_node,
++	};
++	struct platform_device *pdev;
++	struct i2c_adapter *adap;
++	struct i2c_client *client;
++	unsigned int i, irq;
++	int ret;
++
++	pr_notice("AXE SSC5 mux=%08x oe=%08x ctl=%x ien=%x sta=%x i2c=%x\n",
++		  reg32(0xfda50014), reg32(0xfda50040), reg32(ssc + 12),
++		  reg32(ssc + 16), reg32(ssc + 20), reg32(ssc + 24));
++	if (!host_ilc || irq_find_mapping(host_ilc, 38) ||
++	    (reg32(HOST_ILC + 0x404) & BIT(6)) ||
++	    reg32(ssc + 16) || (reg32(ssc + 20) & BIT(9)) ||
++	    ((reg32(0xfda50014) >> 24) && (reg32(0xfda50014) >> 24) != 0x22)) {
++		pr_warn("AXE SSC5 busy or unexpected initial state, skipping\n");
++		return -EBUSY;
++	}
++
++	/* Disconnect only PIO5.6/7; PIO5.0 controls board power. */
++	axe_cfg2_bits(16, mask, 0);
++	for (i = 0; i < ARRAY_SIZE(timing); i++) {
++		unsigned long addr = ssc + timing[i].offset;
++
++		__raw_writel(timing[i].value, addr);
++		if (timing[i].offset != 0x1c && reg32(addr) != timing[i].value) {
++			pr_warn("AXE SSC5 timing mismatch +%x\n", timing[i].offset);
++			return -EIO;
++		}
++	}
++	__raw_writel(0x1ff, ssc + 4);
++	__raw_writel(0x278, ssc + 12);
++	axe_cfg2_bits(24, mask, mask);
++	axe_cfg2_bits(20, mask, 0);
++	axe_cfg2_bits(5, 0xff000000, 0x22000000);
++	if (reg32(ssc + 12) != 0x278 || (reg32(0xfda50060) & mask) != mask ||
++	    (reg32(0xfda50014) >> 24) != 0x22)
++		return -EIO;
++	axe_cfg2_bits(16, mask, mask);
++	udelay(100);
++	if ((reg32(0xfd725010) & 0xc0) != 0xc0) {
++		pr_warn("AXE SSC5 bus not idle pins=%x\n", reg32(0xfd725010));
++		return -EBUSY;
++	}
++	irq = irq_create_mapping(host_ilc, 38);
++	if (!irq)
++		return -ENXIO;
++	res[1].start = res[1].end = irq;
++	ret = clk_register(&sys_ssc_clk);
++	if (ret)
++		return ret;
++	clkdev_add(&sys_ssc_lookup);
++	pdev = platform_device_register_simple("st-i2c", 1, res, ARRAY_SIZE(res));
++	if (IS_ERR(pdev))
++		return PTR_ERR(pdev);
++	adap = i2c_get_adapter(1);
++	if (!adap || adap->dev.parent != &pdev->dev) {
++		if (adap)
++			i2c_put_adapter(adap);
++		return -ENODEV;
++	}
++	client = i2c_new_client_device(adap, &info);
++	i2c_put_adapter(adap);
++	pr_notice("AXE SSC5 irq=%u 1-0050 registration=%d\n", irq, PTR_ERR_OR_ZERO(client));
++	return PTR_ERR_OR_ZERO(client);
++}
++late_initcall(axe_ssc5_init);
++
++static int __init axe_rng_init(void)
++{
++	struct resource res = DEFINE_RES_MEM(0xfdabd000, 0x1000);
++	struct platform_device *pdev;
++
++	pdev = platform_device_register_simple("st-hwrandom", -1, &res, 1);
++	return PTR_ERR_OR_ZERO(pdev);
++}
++device_initcall(axe_rng_init);
++
++static int __init axe_temp_init(void)
++{
++	/* BANK1 SYS_STA7 and SYS_CFG8 (configuration starts at +0x3c). */
++	struct resource res[] = {
++		DEFINE_RES_MEM(0xfde2001c, 4),
++		DEFINE_RES_MEM(0xfde2005c, 4),
++	};
++
++	return PTR_ERR_OR_ZERO(platform_device_register_simple("stx7108-temp",
++					-1, res, ARRAY_SIZE(res)));
++}
++device_initcall(axe_temp_init);
++
++/* Both external ports use the STM 128-byte bridge threshold. */
++static int axe_ehci_setup(struct usb_hcd *hcd)
++{
++	writel(0x00800080, hcd->regs + 0x94);
++	return 0;
++}
++
++static struct platform_device *__init axe_usb_host(unsigned int port, bool high)
++{
++	struct usb_ehci_pdata pdata = { .pre_setup = axe_ehci_setup };
++	unsigned int line = (high ? 59 : 62) + port;
++	struct resource res[] = {
++		DEFINE_RES_MEM((high ? 0xfe0ffe00 : 0xfe0ffc00) + (port << 20), 0x100),
++		DEFINE_RES_IRQ(0),
++	};
++	struct platform_device_info info = {
++		.name = high ? "ehci-platform" : "ohci-platform",
++		.id = port, .res = res, .num_res = ARRAY_SIZE(res),
++		.dma_mask = DMA_BIT_MASK(32),
++		.data = high ? &pdata : NULL,
++		.size_data = high ? sizeof(pdata) : 0,
++	};
++	struct platform_device *pdev;
++	unsigned int irq = irq_create_mapping(host_ilc, line);
++
++	if (!irq)
++		return ERR_PTR(-ENXIO);
++	res[1].start = res[1].end = irq;
++	pr_notice("AXE USB%u registering %s ILC%u irq=%u\n", port, info.name, line, irq);
++	pdev = platform_device_register_full(&info);
++	if (IS_ERR(pdev))
++		irq_dispose_mapping(irq);
++	return pdev;
++}
++
++static int __init axe_usb_port(unsigned int port)
++{
++	const unsigned long base = 0xfe000000 + (port << 20);
++	const unsigned long phy = 0xfe7000b0, strap = base + 0x14, bridge = base + 0xfff04;
++	struct platform_device *dev;
++	u32 cfg = reg32(phy), power = reg32(0xfe7000b8), ack = reg32(0xfe700124);
++	u32 caps, rev;
++	int i;
++
++	pr_notice("AXE USB%u phy=%08x power=%08x ack=%08x\n", port, cfg, power, ack);
++	if (!host_ilc || !(cfg & BIT(6)) || cfg == ~0U || power == ~0U ||
++	    irq_find_mapping(host_ilc, 59 + port) || irq_find_mapping(host_ilc, 62 + port))
++		return -EBUSY;
++	if (port == 1) {
++		/* STM stx7108_hispeed.c: PIO24.0 OC input, PIO24.1 power output. */
++		axe_cfg4(14, 0x300, 0x200);
++		axe_cfg4(18, 0x300, 0);
++		axe_cfg4(22, 0x300, 0);
++		axe_cfg4(9, 0xff, 0x11);
++		axe_cfg4(44, BIT(1) | BIT(4), BIT(4));
++		axe_cfg4(46, BIT(1), 0);
++		for (i = 0; i < 5 && (reg32(0xfe700124) & BIT(1)); i++)
++			msleep(10);
++		power = reg32(0xfe7000b8);
++		ack = reg32(0xfe700124);
++		pr_notice("AXE USB1 power=%08x ack=%08x\n", power, ack);
++	}
++	if ((power | ack) & BIT(port))
++		return -ETIMEDOUT;
++	rev = reg32(base + 0xffc00);
++	caps = reg32(base + 0xffe00);
++	pr_notice("AXE USB%u OHCI=%08x EHCI=%08x strap=%08x bridge=%08x\n",
++		  port, rev, caps, reg32(strap), reg32(bridge));
++	if ((rev & 0xff) != 0x10 || (caps & 0xff) != 0x10 || (caps >> 16) != 0x100)
++		return -ENODEV;
++
++	if (!port)
++		__raw_writel((cfg & ~BIT(0)) | BIT(3), phy);
++	__raw_writel(reg32(strap) & ~BIT(2), strap);
++	if (((reg32(phy) >> port) & 9) != 8 || (reg32(strap) & BIT(2)))
++		return -EIO;
++	for (i = 0; i < 100; i++) {
++		__raw_writel(0x254607, bridge);
++		if ((reg32(bridge) & 0x7fffffff) == 0x254607)
++			break;
++		udelay(10);
++	}
++	if (i == 100)
++		return -ETIMEDOUT;
++	dev = axe_usb_host(port, true);
++	if (IS_ERR(dev))
++		return PTR_ERR(dev);
++	dev = axe_usb_host(port, false);
++	return PTR_ERR_OR_ZERO(dev);
++}
++static int __init axe_usb_ports(void)
++{
++	int ret = axe_usb_port(0);
++
++	if (ret)
++		return ret;
++	ret = axe_usb_port(1);
++	if (ret)
++		pr_warn("AXE USB1 setup failed: %d; retaining USB0\n", ret);
++	return 0;
++}
++late_initcall_sync(axe_usb_ports);
