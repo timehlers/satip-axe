@@ -1,0 +1,129 @@
+#!/bin/sh
+# Read-only support report. Never dump a config, process arguments or raw logs.
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin LC_ALL=C
+case "$#:${1:-}" in
+    0:) samples=2 ;;
+    1:--watch) samples=16 ;;
+    *) echo "Usage: axe-report [--watch]" >&2; exit 2 ;;
+esac
+
+value() {
+    if [ -r "$1" ] && read -r line < "$1" 2>/dev/null; then
+        printf '%s' "$line"
+    else
+        printf 'unknown'
+    fi
+}
+
+echo 'AXE support report v1'
+boot=normal
+[ ! -f /etc/axe-usb-test ] || boot=usb-test
+echo "UTC=$(date -u +%Y-%m-%dT%H:%M:%SZ) kernel=$(uname -r) boot=$boot"
+if [ -r /etc/axe-stage ]; then
+    awk '/^[0-9]+$/ {print "stage=" $1}' /etc/axe-stage
+fi
+if [ -r /tmp/axe-config-source ]; then
+    awk '/^(USB|NAND) [0-9]+$/ {print "config=" $1 " version=" $2}' /tmp/axe-config-source
+fi
+for m in idl4k_nim stv0900; do
+    echo "$m=$(value /sys/module/$m/version) src=$(value /sys/module/$m/srcversion)"
+done
+echo "known_dvbs2=$(value /sys/module/stv0900/parameters/known_dvbs2) tainted=$(value /proc/sys/kernel/tainted)"
+for m in axe_wdt_reset axe_flex_ro; do
+    case "$m" in
+        axe_wdt_reset) set -- armed runtime pings ;;
+        axe_flex_ro) set -- data_rw all_rw verified_pages data_stats ;;
+    esac
+    for key do
+        p=/sys/module/$m/parameters/$key
+        [ ! -r "$p" ] || echo "$m $key=$(value "$p")"
+    done
+done
+awk '$2=="/mnt/data" {split($4,a,","); print "data=" $3 "," a[1]}
+     $3~/^nfs4?$/ {n++} $2~/^\/media\// {u++}
+     END {print "nfs_mounts=" n+0,"media_mounts=" u+0}' /proc/mounts
+net=/sys/class/net/eth0
+echo "eth0=$(value "$net/operstate") speed=$(value "$net/speed") duplex=$(value "$net/duplex") mtu=$(value "$net/mtu")"
+
+# Extract only known numeric options from the running executable, not the
+# saved configuration. JESS user bands can have a third, secret component.
+for pid in $(pidof minisatip); do
+    echo "minisatip pid=$pid"
+    tr '\000' '\n' < "/proc/$pid/cmdline" | awk '
+        prev=="-u" || prev=="-j" {
+            n=split($0,b,",")
+            for(i=1;i<=n;i++) {
+                if(b[i] !~ /^[0-3]:[0-9]+-[0-9]+(-[0-9]+)?$/) continue
+                k=split(b[i],a,"-")
+                print prev, a[1] "-" a[2], (k==3 ? "pin=set" : "pin=none")
+            }
+        }
+        prev=="-q" && /^[*0-9:,-]+$/ {print "timing=" $0}
+        prev=="-b" && /^[0-9:]+$/ {print "buffer=" $0}
+        prev=="-e" && /^[0-9,-]+$/ {print "adapters=" $0}
+        {prev=$0}'
+done
+echo 'tune: adapter verified IF_kHz BW_Hz chip_active rc restore peer_checks failures'
+echo 'live: enabled rc filters adds removes polls fixes'
+echo 'net: rx_bytes errors drops tx_bytes errors drops'
+i=0
+while [ "$i" -lt "$samples" ]; do
+    [ "$i" = 0 ] || sleep 2
+    i=$((i+1))
+    awk -v sample="$i" '{print "--- sample",sample,"uptime=" $1}' /proc/uptime
+    echo "minisatip_pid=$(pidof minisatip || echo stopped)"
+    for node in axe_sec axe_tune axe_live; do
+        if [ -r /proc/$node ]; then
+            timeout 4 cat /proc/$node || echo "$node read failed"
+        else
+            echo "$node unavailable"
+        fi
+    done
+    if [ -r /proc/axe_flow ]; then
+        timeout 4 cat /proc/axe_flow || echo 'axe_flow read failed'
+    fi
+    awk '$1=="eth0:" {print "net:",$2,$4,$5,$10,$12,$13}' /proc/net/dev
+    awk '/^cpu / {print; exit}' /proc/stat
+    awk '/^(MemAvailable|MemFree|Slab):/ {print}' /proc/meminfo
+    awk '/st-i2c|axe-xp70|stmmac/ {print "irq",$1,$2,$NF}' /proc/interrupts
+done
+for p in /sys/module/idl4k_nim/parameters/sec_*; do
+    [ ! -r "$p" ] || echo "${p##*/}=$(value "$p")"
+done
+echo '--- recent kernel events (boot history)'
+(dmesg 2>/dev/null || echo "dmesg unavailable") | awk '
+    /^dmesg unavailable$/ {print; next}
+    {
+        sub(/^<[0-9]+>/,"")
+        sub(/^\[[ 0-9.]+\] */,"")
+    }
+    /^(BUG:|Oops:|Call trace:|Call Trace:|WARNING: CPU:)/ {faults++}
+    /^jffs2:.*(CRC|error)/ {flash++}
+    /^AXE (SEC |PAT (ring|search) |gate |PLL |DTV |boundary |DVR |last |STFE (active|mode=)|drain |ring ch=|pipeline |LIVE quad |CC |GAP )/ {
+        # Reconstruct fields; ignore free text, raw commands and unknown keys.
+        msg=$1 " " $2
+        for(i=3;i<=NF;i++) {
+            if ($i ~ /^(switch|tone|voltage|mini|burst|trace|B0|relock|send|failed|ring|search|success|start|active|verified|sleep|retry|miss|recovered|reuse|quad|result|P[12]|IB[0-3])$/ ||
+                $i ~ /^(adapter|epoch|port|data|volts|high|rc|power_rc|io_rc|tx|polls|before|cfg|ctl|count|errors|commanded|lock|locks|feeds|status|sys|kHz|bw|addr|tsid|cc|open|n|pid|packets|gaps|headers|bytes|discarded|dvr_bytes|ch|skips|full|bad|peak|mode|in|sync_errors|pushed|pulled|push_failures|restore_rc)=[0-9a-f\/-]+$/ ||
+                $i ~ /^(type=(un)?committed|burst=[AB]|step=[a-z-]+|result=(empty|flushed|partial|error|read-busy|control-busy|no-reader))$/ ||
+                $i ~ /^samples=[0-9a-f][0-9a-f]$/ ||
+                ($3=="trace" && $i ~ /^[0-9a-f][0-9a-f]$/))
+                msg=msg " " $i
+        }
+        print msg
+    }
+    END {print "kernel_fault_markers=" faults+0,"jffs2_error_markers=" flash+0}' | tail -100
+echo '--- minisatip log summary'
+(logread 2>/dev/null || echo "logread unavailable") | awk '
+    /^logread unavailable$/ {print; next}
+    /minisatip\[[0-9]+\]:/ {
+        if (match($0,/minisatip version v[0-9.]+(~[a-f0-9]+)?/))
+            version=substr($0,RSTART,RLENGTH)
+        if (/failed setting filter|Maximum pid filter/) filters++
+        if (/FE_SET_|FE_DISEQC_|send_diseqc:.*failed/) sec++
+        if (/overflow|overrun|dropped/) drops++
+        lines++
+    }
+    END {if(version) print version
+         print "lines=" lines+0,"filter_warnings=" filters+0,"SEC_messages=" sec+0,"drop_mentions=" drops+0}'
+echo '--- end AXE report'

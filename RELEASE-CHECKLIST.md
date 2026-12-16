@@ -39,10 +39,15 @@ gates on the final image, including a cold boot and restart without TTL.
   interruption in tagesschau24-9 at 11-12 s (PCR step 670 ms). Neither
   reproduced with probes; the source of the losses remains unknown.
 - [ ] Hardware validation of 119-direct1 (no -u or -j): verify each input
-  separately, then four independent feeds. Check H/V, low/high tone,
-  committed/uncommitted DiSEqC and mini-burst. Retune within the same
+  separately, then four independent feeds. Check H/V and low/high tone.
+  Retune within the same
   band and across bands, close one FE and check CC on all three peers.
   Confirm voltage off at shutdown. Repeat SCR and JESS on the same build.
+- [ ] External validation needed: committed/uncommitted DiSEqC and
+  mini-burst on real switches. Record model, port mapping, expected
+  satellite and axe-report --watch output. Single-position Astra reception
+  does not verify physical switching.
+- [ ] Verify axe-report on SH4 during recording and check report redaction.
 - [ ] Compare legacy config/defaults, STV6210_BAMP, hooks, module imports,
   playlist/HTTP, NFS, timers and SSH recovery. Legacy shell in config is not
   executed. Test backup/restore and migration with explicit RO maintenance.

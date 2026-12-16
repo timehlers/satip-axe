@@ -5,6 +5,29 @@ The previous firmware and its build instructions are preserved on
 `legacy-2.6`. See [published releases](https://github.com/timehlers/satip-axe/releases)
 for existing firmware.
 
+## Reporting receiver problems
+
+Run `axe-report` on the receiver while the problem is present, before
+restarting anything. For switch or recording issues, start the following
+on your computer, reproduce the problem within 30 seconds, then review
+the file before sharing it:
+
+    ssh root@RECEIVER axe-report --watch > axe-report.txt
+
+Include the approximate sample number, expected and actual result, client,
+cabling, switch/LNB model, satellite position, port and tuning parameters.
+Do not post PINs, keys or your full configuration. The report includes
+user-band assignments, IF frequencies and transport IDs, which may reveal
+what was tuned. No upload, test tune or service restart is performed.
+
+Adapter numbers start at zero. Switch ports start at one. Switch rc=0
+means the transmitter completed, not that the switch selected the port.
+Compare consecutive /proc/axe_flow samples: drained counts XP70 packets,
+discarded includes retune boundaries, fast and fallback count packets on
+the respective DVB paths, not successful client deliveries. Peak and full
+refer to the DMA ring. Counters survive stop until the next LIVE session.
+Kernel and syslog history can include older sessions or have rolled over.
+
 ## Native build
 
 Stage 119 is a [test image, not a release](RELEASE-CHECKLIST.md). Do not use
