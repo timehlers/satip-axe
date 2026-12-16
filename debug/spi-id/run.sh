@@ -20,7 +20,11 @@ test "$(uname -r)" = 6.12.122-axe-idl4k_7108
 test "$(cat /etc/axe-usb-test)" = 119
 grep -Eq '^cpu type[[:space:]]*: STi7108' /proc/cpuinfo
 echo "Checking idle tuners on Stage 119"
-grep -q ' commanded=0 lock=0 ' /proc/axe_sec
+if ! grep -q ' commanded=0 lock=0 ' /proc/axe_sec; then
+    echo "Tuners not confirmed idle; SPI probe skipped." >&2
+    cat /proc/axe_sec >&2
+    exit 1
+fi
 test ! -d /sys/module/axe_spi_id
 insmod ./axe_spi_id.ko
 trap 'rmmod axe_spi_id; cleanup' EXIT

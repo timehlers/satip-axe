@@ -60,7 +60,7 @@ static int read_id(void __iomem *base, u32 id[2])
 static int __init probe_id(void)
 {
 	void __iomem *base;
-	u32 mode, div, s, a[2] = {}, b[2] = {};
+	u32 mode, div, probe_div, final_div, s, a[2] = {}, b[2] = {};
 	int rc = -EOPNOTSUPP;
 
 	/* ST's stx7108_early_device_init: SYS_STA_BANK1[0], not CPU PVR. */
@@ -81,19 +81,41 @@ static int __init probe_id(void)
 		return -ENOMEM;
 	}
 	mode = readl(base + MODE);
-	div = readl(base + DIVIDER);
+	probe_div = div = readl(base + DIVIDER);
 	s = readl(base + STATUS);
-	/* ST RnDHV00020914: divider 4 is not supported. */
-	if (mode == 8 && div >= 2 && div <= 128 && !(div & 1) && div != 4) {
-		rc = read_id(base, a);
+	if (mode == 8 && div >= 2 && div <= 128 && !(div & 1)) {
+		if (!(s & IDLE) || WORDS(s)) {
+			rc = -EBUSY;
+			goto report;
+		}
+		/* ST RnDHV00020914: use 6 instead of 4 for transfers. */
+		if (div == 4) {
+			writel(6, base + DIVIDER);
+			probe_div = readl(base + DIVIDER);
+		}
+		rc = div == 4 && probe_div != 6 ? -EIO : read_id(base, a);
 		if (!rc)
 			rc = read_id(base, b);
 		if (!rc && memcmp(a, b, 5))
 			rc = -EIO;
+		if (div == 4) {
+			u32 status;
+
+			/* Never switch clocks mid-transfer, even after timeout. */
+			if (!readl_poll_timeout(base + STATUS, status,
+						status & IDLE, 10, 20000))
+				writel(div, base + DIVIDER);
+			else
+				rc = -ETIMEDOUT;
+		}
 	}
+report:
+	final_div = readl(base + DIVIDER);
+	if (!rc && final_div != div)
+		rc = -EIO;
 	scnprintf(result, sizeof(result),
-		  "mode=%08x div=%u status=%08x final=%08x rc=%d id=%5phN repeat=%5phN",
-		  mode, div, s, readl(base + STATUS), rc, a, b);
+		  "mode=%08x div=%u probe_div=%u final_div=%u status=%08x final=%08x rc=%d id=%5phN repeat=%5phN",
+		  mode, div, probe_div, final_div, s, readl(base + STATUS), rc, a, b);
 	iounmap(base);
 	release_mem_region(BASE, SIZE);
 	return 0;
