@@ -22,22 +22,49 @@ def header(data):
     return f"valid-header-{kind:04x}"
 
 
-def describe(data, offset):
+def lookup(read, ino):
+    mounted = any(line.split()[1:3] == [b"/mnt/data", b"jffs2"]
+                  and line.split()[0] in (b"/dev/mtdblock4", b"mtd:nand-data")
+                  for line in read("cat /proc/mounts").splitlines())
+    if not mounted:
+        return " lookup=not-mounted"
+    try:
+        paths = read(f"find /mnt/data -xdev -inum {ino} -print0")
+    except (subprocess.SubprocessError, OSError):
+        return " lookup=unavailable"
+    names = [ascii(p.decode("utf-8", "surrogateescape"))
+             for p in paths.split(b"\0") if p]
+    return " current-paths=" + (", ".join(names) or "none")
+
+
+def describe(data, offset, read=None):
     if len(data) != 2 * PAGE:
         raise ValueError("short or contaminated SSH read")
     node = data[offset % PAGE:]
     following = data[PAGE:]
     state = "all-ff" if following == b"\xff" * PAGE else header(following)
     status = header(node)
+    left = PAGE - offset % PAGE
     if status == "valid-header-e002":
         stored, = struct.unpack_from("<I", node, 64)
         status += " inode-crc=" + ("ok" if stored == crc(node[:60]) else "bad")
-    left = PAGE - offset % PAGE
+        # Header CRC covers only the first eight bytes. Never interpret
+        # bytes from the next page as part of a truncated inode prefix.
+        if left >= 16:
+            ino, = struct.unpack_from("<I", node, 12)
+            status += f" ino={ino}"
+            if left >= 20:
+                version, = struct.unpack_from("<I", node, 16)
+                status += f" version={version}"
+            if read and 0 < ino < 0xffffffff:
+                status += lookup(read, ino)
     return f"offset=0x{offset:08x} bytes-to-boundary={left} node={status} next={state}"
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--paths", action="store_true",
+                        help="show current path candidates (may reveal private names)")
     parser.add_argument("host")
     parser.add_argument("offsets", nargs="+", type=lambda s: int(s, 16),
                         help="partition-relative hexadecimal JFFS2 node offsets")
@@ -61,7 +88,7 @@ def main():
         # dd opens its input read-only even on old firmware without mtd4ro.
         cmd = ("dev=/dev/mtd4ro; [ -c $dev ] || dev=/dev/mtd4; "
                f"[ -c $dev ] && dd if=$dev bs={PAGE} skip={page} count=2 2>/dev/null")
-        print(describe(read(cmd), offset), flush=True)
+        print(describe(read(cmd), offset, read if args.paths else None), flush=True)
 
 
 if __name__ == "__main__":
