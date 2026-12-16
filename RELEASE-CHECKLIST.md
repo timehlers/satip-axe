@@ -21,6 +21,11 @@ gates on the final image, including a cold boot and restart without TTL.
 - [x] RAM cpu10 + mini119b, SCR: 540 s, 23 retunes, 27 captures, four B0
   completions and no SEC errors. ZDF audio/video CC warnings at second 3;
   no later gaps reported. CPU busy 52.99%, TX 2925.8 MiB.
+- [x] SCR with mini119c and RAM gap1 (cpu10 with DMA audio/video CC probes):
+  three 540 s runs, 69 retunes, 81 captures, 53,499,723 DMA packets.
+  No CC errors on monitored PIDs or in captures, no ring overflows or SEC
+  errors. One partial final packet (28 bytes at curl timeout). CPU busy
+  50.33%, 50.08%, 50.76%. The probes are not part of the production build.
 
 ## Still required
 
@@ -28,8 +33,11 @@ gates on the final image, including a cold boot and restart without TTL.
 - [ ] Repeat SCR -> JESS -> SCR without reboot on the release candidate.
   Verify lock, transport IDs, CC, PID continuity and concurrent recordings.
   Investigate any midstream loss (earlier Stage 119 SCR ZDF gap at 128 s).
-  Check JESS
-  PIN and high user bands on hardware. 13 V-only mode is not implemented.
+  Check JESS PIN and high user bands on hardware. 13 V-only mode is not implemented.
+- [ ] Run extended quad recording with cpu10 + mini119c without DMA probes.
+  Earlier SCR run BPmnIK had an ARD video CC gap at 64 s and a multi-PID
+  interruption in tagesschau24-9 at 11-12 s (PCR step 670 ms). Neither
+  reproduced with probes; the source of the losses remains unknown.
 - [ ] Implement conventional independent SAT inputs. Verify board routing,
   independent power/off, H/V, low/high band tone, DiSEqC switching and
   peer isolation. An absent -u currently defaults to SCR, not conventional SAT.
