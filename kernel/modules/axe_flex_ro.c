@@ -27,7 +27,7 @@ module_param(all_rw, bool, 0400);
 MODULE_PARM_DESC(all_rw, "Enable the five IDL4K partitions, excluding reserved BBT blocks");
 static bool enabled;
 module_param(data_rw, bool, 0400);
-MODULE_PARM_DESC(data_rw, "Test only: allow data partition writes after scan");
+MODULE_PARM_DESC(data_rw, "Allow data partition writes after scan and BBT checks");
 #define DATA_START 0x04420000
 #define DATA_END   0x07f80000
 
