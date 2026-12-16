@@ -33,6 +33,12 @@ case "${1:-status}" in
         fi
         exec /bin/axe-nand probe ;;
     rw)
+        exec 9>/var/run/axe-nand.lock
+        flock -n 9 || exit 1
+        [ ! -e /var/run/axe-nand-reboot ] || {
+            echo 'NAND maintenance: reboot required' >&2
+            exit 1
+        }
         mounted ro && [ "$(cat "$p/data_rw")" = Y ] &&
             grep -q ' errors=0$' "$p/data_stats" || {
                 echo 'Need read-only mount and healthy maintenance boot' >&2

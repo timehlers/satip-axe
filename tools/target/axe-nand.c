@@ -3,6 +3,11 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <stdint.h>
+#include <stdlib.h>
+#include <signal.h>
+#include <sys/stat.h>
+#include <sys/sysmacros.h>
+#include <syslog.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/file.h>
@@ -27,81 +32,377 @@ static uint32_t crc(uint32_t c, const uint8_t *p, size_t n)
     return c;
 }
 
-static int scan(const char *path, unsigned base, int pages)
+/* Older SH toolchain headers predate Linux 6.12's per-request ECC stats. */
+#ifndef MEMREAD
+struct mtd_read_req {
+    uint64_t start, len, ooblen, usr_data, usr_oob;
+    uint8_t mode, padding[7];
+    struct { uint32_t uncorrectable_errors, corrected_bitflips, max_bitflips; } ecc_stats;
+};
+#define MEMREAD _IOWR('M', 26, struct mtd_read_req)
+#endif
+
+enum { PAGE = 2048, BLOCK = 131072, SLOT = 32*1024*1024, N = SLOT/BLOCK,
+       DATA = 0x3b60000, DATA_BLOCKS = DATA/BLOCK };
+static const uint8_t cleanmarker[] = { 0x85, 0x19, 3, 0x20, 8, 0, 0, 0 };
+static const char *const paths[] = { "/dev/mtd2ro", "/dev/mtd3ro" };
+
+struct plan {
+    uint64_t corrected[N], failed[N];
+    unsigned bad, bits, errors, image_bits, image_errors, blocks;
+    unsigned length, expected, actual;
+    int header, valid;
+};
+
+static int geometry(int fd)
 {
-    static uint8_t buf[131072];
     struct mtd_info_user m;
-    struct mtd_ecc_stats start, end;
-    uint32_t left = 0, expected = 0, sum = ~0u;
-    unsigned skipped = 0, logical = 0, shown = 0, length = 0;
-    int header = -1;
-    int fd = open(path, O_RDONLY);
-    if (fd < 0 || ioctl(fd, MEMGETINFO, &m) || ioctl(fd, ECCGETSTATS, &start))
-        goto fail;
-    /* MTD_WRITEABLE describes the partition, not our O_RDONLY mtdNro fd. */
-    if (m.type != MTD_NANDFLASH || m.size != 0x2000000 ||
-        m.erasesize != sizeof buf || m.writesize != 2048) {
-        errno = EINVAL;
-        goto fail;
-    }
-    unsigned step = pages ? m.writesize : m.erasesize;
-    struct mtd_ecc_stats prev = start;
-    for (long long pos = 0; pos < m.size; pos += step) {
-        if (!(pos % m.erasesize)) {
-            int bad = ioctl(fd, MEMGETBADBLOCK, &pos);
-            if (bad < 0) goto fail;
-            if (bad) {
-                skipped++;
-                pos += m.erasesize - step;
-                continue;
+    return !ioctl(fd, MEMGETINFO, &m) && m.type == MTD_NANDFLASH &&
+           m.size == SLOT && m.erasesize == BLOCK && m.writesize == PAGE && m.oobsize == 64;
+}
+
+static int read_page(int fd, unsigned pos, uint8_t *data, uint8_t *oob,
+                     unsigned *bits, unsigned *errors)
+{
+    struct mtd_read_req r = {
+        .start = pos, .len = PAGE, .usr_data = (uintptr_t)data,
+        .ooblen = oob ? 64 : 0, .usr_oob = (uintptr_t)oob, .mode = MTD_OPS_PLACE_OOB
+    };
+    int rc = ioctl(fd, MEMREAD, &r);
+    *bits = r.ecc_stats.corrected_bitflips;
+    *errors = r.ecc_stats.uncorrectable_errors;
+    if (r.len != PAGE || r.ooblen != (oob ? 64 : 0)) return -1;
+    if (rc < 0 && !(errno == EUCLEAN && *bits) && !(errno == EBADMSG && *errors))
+        return -1;
+    return 0;
+}
+
+static int scan(int fd, int slot, int pages, struct plan *p, uint8_t *copy)
+{
+    uint8_t buf[PAGE];
+    unsigned logical = 0, left = 0;
+    uint32_t sum = ~0u;
+    memset(p, 0, sizeof *p);
+    if (!geometry(fd)) return -1;
+    for (unsigned i = 0; i < N; i++) {
+        long long start = i * BLOCK;
+        int bad = ioctl(fd, MEMGETBADBLOCK, &start);
+        if (bad < 0) return -1;
+        if (bad) { p->bad++; continue; }
+        for (unsigned j = 0; j < BLOCK/PAGE; j++, logical += PAGE) {
+            unsigned bits, errors, off = 0, pos = start + j*PAGE;
+            if (read_page(fd, pos, buf, NULL, &bits, &errors)) return -1;
+            if (copy) memcpy(copy + pos, buf, PAGE);
+            if (!logical) {
+                uint32_t hcrc = be32(buf+4);
+                memset(buf+4, 0, 4);
+                p->length = left = be32(buf+12);
+                p->expected = be32(buf+24);
+                p->header = be32(buf) == 0x27051956 && ~crc(~0u, buf, 64) == hcrc &&
+                            left && left <= SLOT-64;
+                off = 64;
+            }
+            p->bits += bits;
+            p->errors += errors;
+            if (pages && (bits || errors))
+                printf("%s NAND=0x%08x partition=0x%08x logical=0x%08x region=%s corrected=%u failed=%u\n",
+                       paths[slot], 0x420000 + slot*SLOT + pos, pos, logical,
+                       !p->header ? "unknown" : !logical ? "header+payload" :
+                       !left ? "tail" : left < PAGE ? "payload+tail" : "payload", bits, errors);
+            if (errors) p->failed[i] |= UINT64_C(1) << j;
+            if (p->header && left) {
+                unsigned n = left < PAGE-off ? left : PAGE-off;
+                if (bits) {
+                    if (!p->corrected[i]) p->blocks++;
+                    p->corrected[i] |= UINT64_C(1) << j;
+                }
+                p->image_bits += bits;
+                p->image_errors += errors;
+                sum = crc(sum, buf+off, n);
+                left -= n;
             }
         }
-        if (pread(fd, buf, step, pos) != (ssize_t)step) {
-            fprintf(stderr, "%s read at %08llx failed\n", path, pos);
-            close(fd);
+    }
+    p->actual = ~sum;
+    p->valid = p->header && !left && p->actual == p->expected;
+    return 0;
+}
+
+static int critical(const struct plan *p)
+{
+    if (!p->valid || p->image_errors) return 1;
+    for (int i = 0; i < N; i++)
+        if (p->corrected[i] && p->failed[i]) return 1;
+    return 0;
+}
+
+static void report(int slot, const struct plan *p)
+{
+    printf("%s bad_blocks=%u corrected=%u failed=%u header=%s payload=%s "
+           "image_corrected=%u image_failed=%u blocks=%u status=%s\n",
+           paths[slot], p->bad, p->bits, p->errors, p->header ? "OK" : "INVALID",
+           !p->header ? "unchecked" : p->valid ? "OK" : "BAD",
+           p->image_bits, p->image_errors, p->blocks,
+           critical(p) ? "CRITICAL" : p->blocks ? "WARNING" :
+           p->bits || p->errors ? "TAIL" : "OK");
+}
+
+static int erased(const uint8_t *buf, unsigned n)
+{
+    while (n--) if (*buf++ != 0xff) return 0;
+    return 1;
+}
+
+/* Re-read every page, including any unused suffix. Never discard unknown
+ * spare-area metadata. Only bytes 40..63 are regenerated by Hamming ECC. */
+static int verify_block(int fd, unsigned start, const uint8_t *copy, uint64_t mask,
+                        int marker)
+{
+    long long addr = start;
+    if (ioctl(fd, MEMGETBADBLOCK, &addr) != 0) return -1;
+    for (unsigned j = 0; j < BLOCK/PAGE; j++) {
+        unsigned bits, errors, pos = start + j*PAGE;
+        uint8_t buf[PAGE], oob[64];
+        if (read_page(fd, pos, buf, oob, &bits, &errors) || errors ||
+            memcmp(buf, copy+j*PAGE, PAGE) ||
+            (!!bits != !!(mask & (UINT64_C(1) << j)))) return -1;
+        if (!j && marker) {
+            if (memcmp(oob+2, cleanmarker, sizeof cleanmarker)) return -1;
+            memset(oob+2, 255, sizeof cleanmarker);
+        }
+        if (!erased(oob, 40)) return -1;
+    }
+    return 0;
+}
+
+/* Check both the mount and the JFFS2 superblock. A read-only bind mount
+ * alone would not stop garbage collection. Reject aliases and submounts. */
+static int data_mount(void)
+{
+    FILE *f = fopen("/proc/self/mountinfo", "r");
+    char line[4096], dev[32], path[512], flags[256], fs[32], src[128], opts[256];
+    int state = -1;
+    if (!f) return -1;
+    while (fgets(line, sizeof line, f)) {
+        char *sep = strstr(line, " - ");
+        if (!sep || !strchr(line, '\n') ||
+            sscanf(line, "%*s %*s %31s %*s %511s %255s", dev, path, flags) != 3 ||
+            sscanf(sep+3, "%31s %127s %255s", fs, src, opts) != 3)
+            goto invalid;
+        if (!strncmp(path, "/mnt/data/", 10)) goto invalid;
+        if (strcmp(path, "/mnt/data") && strcmp(fs, "jffs2")) continue;
+        if (state != -1 || strcmp(path, "/mnt/data") || strcmp(fs, "jffs2") ||
+            strcmp(dev, "31:4") || strcmp(src, "mtd:nand-data")) goto invalid;
+        state = strncmp(flags, "ro", 2) == 0 && strncmp(opts, "ro", 2) == 0;
+    }
+    if (ferror(f)) goto invalid;
+    fclose(f);
+    return state;
+invalid:
+    fclose(f);
+    return -1;
+}
+
+static int refresh(int fd, unsigned start, const uint8_t *copy, uint64_t mask,
+                   int data, int marker)
+{
+    struct erase_info_user erase = { .start = start, .length = BLOCK };
+    if (!mask || start % BLOCK || start >= (data ? DATA : SLOT) ||
+        (marker && !data) || verify_block(fd, start, copy, mask, marker)) return -1;
+    if (data && data_mount() != 1) return -1;
+    if (ioctl(fd, MEMERASE, &erase)) return -1;
+    if (marker) {
+        struct mtd_write_req req = {
+            .start = start, .mode = MTD_OPS_AUTO_OOB,
+            .usr_oob = (uintptr_t)cleanmarker, .ooblen = sizeof cleanmarker
+        };
+        if (ioctl(fd, MEMWRITE, &req)) return -1;
+    }
+    for (unsigned j = 0; j < BLOCK; j += PAGE)
+        if (!erased(copy+j, PAGE) && pwrite(fd, copy+j, PAGE, start+j) != PAGE)
+            return -1;
+    return verify_block(fd, start, copy, 0, marker);
+}
+
+static int repair(int slot)
+{
+    const char *dev = slot ? "/dev/mtd3" : "/dev/mtd2";
+    struct plan p, after;
+    char answer[32], name[32];
+    int fd = open(paths[slot], O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    uint8_t *copy = malloc(SLOT);
+    if (!copy || fd < 0 || scan(fd, slot, 0, &p, copy)) return 2;
+    report(slot, &p);
+    if (critical(&p)) {
+        fprintf(stderr, "Unsafe to repair. Use a verified firmware image.\n");
+        return 1;
+    }
+    if (!p.blocks) { puts("No firmware blocks need refreshing."); return 0; }
+    for (unsigned i = 0; i < N; i++) {
+        if (!p.corrected[i]) continue;
+        printf("FW%d block %u offset 0x%08x\n", slot+1, i, i*BLOCK);
+        if (verify_block(fd, i*BLOCK, copy+i*BLOCK, p.corrected[i], 0)) {
+            fprintf(stderr, "Unstable ECC, data mismatch or unexpected OOB. No erase.\n");
             return 2;
         }
-        unsigned off = 0;
-        if (header < 0) {
-            uint32_t hcrc = be32(buf+4);
-            memset(buf+4, 0, 4);
-            length = left = be32(buf+12);
-            expected = be32(buf+24);
-            header = be32(buf) == 0x27051956 && ~crc(~0u, buf, 64) == hcrc &&
-                     left && left <= m.size-64;
-            off = 64;
-        }
-        if (pages) {
-            if (ioctl(fd, ECCGETSTATS, &end)) goto fail;
-            if (end.failed != prev.failed && shown++ < 16)
-                printf("%s NAND=0x%08llx partition=0x%08llx logical=0x%08x "
-                       "region=%s failed=%u\n", path, base+pos, pos, logical,
-                       !header ? "unknown" : !logical ? "header+payload" :
-                       !left ? "tail" : left < step ? "payload+tail" : "payload",
-                       end.failed-prev.failed);
-            prev = end;
-        }
-        logical += step;
-        if (header && left) {
-            unsigned n = left < step-off ? left : step-off;
-            sum = crc(sum, buf+off, n);
-            left -= n;
+    }
+    close(fd);
+    if (!isatty(STDIN_FILENO) || !isatty(STDOUT_FILENO)) return 2;
+    printf("WARNING: Power loss may make FW%d unbootable. Do not disconnect power.\n"
+           "Refresh %u x 128 KiB? Type REPAIR to continue: ", slot+1, p.blocks);
+    fflush(stdout);
+    if (!fgets(answer, sizeof answer, stdin) || strcmp(answer, "REPAIR\n")) return 2;
+
+    FILE *f = fopen(slot ? "/sys/class/mtd/mtd3/name" : "/sys/class/mtd/mtd2/name", "r");
+    if (!f || !fgets(name, sizeof name, f) || strcmp(name, slot ? "nand-fw2\n" : "nand-fw1\n"))
+        return 2;
+    fclose(f);
+    fd = open(dev, O_RDWR | O_NOFOLLOW | O_CLOEXEC);
+    struct stat st;
+    if (fd < 0 || fstat(fd, &st) || !S_ISCHR(st.st_mode) ||
+        major(st.st_rdev) != 90 || minor(st.st_rdev) != (unsigned)(4 + slot*2) ||
+        !geometry(fd)) return 2;
+    sigset_t set;
+    sigfillset(&set);
+    if (sigprocmask(SIG_BLOCK, &set, NULL)) return 2;
+    for (unsigned i = 0; i < N; i++) {
+        if (!p.corrected[i]) continue;
+        syslog(LOG_WARNING, "FW%d refreshing block %u", slot+1, i);
+        if (refresh(fd, i*BLOCK, copy+i*BLOCK, p.corrected[i], 0, 0)) {
+            syslog(LOG_ERR, "FW%d block %u refresh failed; verify before reboot", slot+1, i);
+            fprintf(stderr, "Block %u failed. Do not reboot; check firmware.\n", i);
+            return 2;
         }
     }
-    if (ioctl(fd, ECCGETSTATS, &end)) goto fail;
+    if (scan(fd, slot, 0, &after, NULL) || critical(&after) || after.blocks ||
+        after.length != p.length || after.expected != p.expected || after.bad != p.bad)
+        return 2;
+    report(slot, &after);
+    syslog(LOG_NOTICE, "FW%d refreshed and verified", slot+1);
+    puts("Firmware verified.");
+    return 0;
+}
+
+struct data_block {
+    uint8_t *copy;
+    uint64_t mask;
+    int marker;
+};
+
+static int scan_data(int fd, int pages, struct data_block *plan)
+{
+    struct mtd_info_user m;
+    unsigned bad = 0, corrected = 0, failed = 0, blocks = 0;
+    static uint8_t buf[BLOCK];
+    if (fd < 0 || ioctl(fd, MEMGETINFO, &m) || m.type != MTD_NANDFLASH ||
+        m.writesize != PAGE || m.erasesize != BLOCK || m.oobsize != 64 ||
+        (m.size != DATA && (plan || m.size != 0x3be0000))) return 2;
+    /* Exclude four reserved BBT blocks even on a full-size RO partition. */
+    for (long long pos = 0; pos < DATA; pos += BLOCK) {
+        int skip = ioctl(fd, MEMGETBADBLOCK, &pos);
+        if (skip < 0) return 2;
+        if (skip) { bad++; continue; }
+        int affected = 0;
+        uint8_t oob[64];
+        uint64_t mask = 0;
+        for (unsigned j = 0; j < BLOCK; j += PAGE) {
+            unsigned bits, errors;
+            if (read_page(fd, pos+j, buf+j, plan && !j ? oob : NULL, &bits, &errors)) return 2;
+            if (bits) mask |= UINT64_C(1) << (j/PAGE);
+            if (bits || errors) {
+                affected = 1;
+                if (pages)
+                    printf("/dev/mtd4ro partition=0x%08llx corrected=%u failed=%u\n",
+                           pos+j, bits, errors);
+            }
+            corrected += bits;
+            failed += errors;
+        }
+        blocks += affected;
+        if (plan && mask) {
+            struct data_block *b = &plan[pos/BLOCK];
+            b->copy = malloc(BLOCK);
+            if (!b->copy) return 2;
+            memcpy(b->copy, buf, BLOCK);
+            b->mask = mask;
+            b->marker = !memcmp(oob+2, cleanmarker, sizeof cleanmarker);
+        }
+    }
+    printf("/dev/mtd4ro bad_blocks=%u corrected=%u failed=%u blocks=%u status=%s\n",
+           bad, corrected, failed, blocks, failed ? "CRITICAL" : corrected ? "WARNING" : "OK");
+    return failed ? 1 : 0;
+}
+
+static int repair_data(void)
+{
+    static struct data_block plan[DATA_BLOCKS];
+    char name[32], answer[32];
+    struct stat st;
+    int mounted = data_mount();
+    if (mounted < 0 || !isatty(0) || !isatty(1) || geteuid() ||
+        !access("/mnt/axe-control/axe.safe", F_OK) ||
+        !access("/mnt/axe-control/axe.data-ro", F_OK)) return 2;
+    FILE *f = fopen("/sys/class/mtd/mtd4/name", "r");
+    if (!f || !fgets(name, sizeof name, f) || strcmp(name, "nand-data\n")) return 2;
+    fclose(f);
+    int fd = open("/dev/mtd4", O_RDWR | O_NOFOLLOW | O_CLOEXEC);
+    struct mtd_info_user m;
+    if (fd < 0 || fstat(fd, &st) || !S_ISCHR(st.st_mode) ||
+        major(st.st_rdev) != 90 || minor(st.st_rdev) != 8 ||
+        ioctl(fd, MEMGETINFO, &m) || m.size != DATA || !(m.flags & MTD_WRITEABLE))
+        return 2;
+    puts("WARNING: Verify an external backup first. Stop users of /mnt/data.\n"
+         "Power loss during erase/write can destroy data. Keep power connected.\n"
+         "/mnt/data will stay mounted read-only. Reboot required afterwards.\n"
+         "Refresh ECC-correctable blocks only; JFFS2 CRC errors are not repaired.");
+    printf("Type REPAIR to continue: ");
+    fflush(stdout);
+    if (!fgets(answer, sizeof answer, stdin) || strcmp(answer, "REPAIR\n")) return 2;
+    sigset_t set;
+    sigfillset(&set);
+    if (sigprocmask(SIG_BLOCK, &set, NULL)) return 2;
+    sync();
+    if (!mounted && mount(NULL, "/mnt/data", NULL,
+                          MS_REMOUNT | MS_RDONLY | MS_NODEV | MS_NOSUID | MS_NOEXEC, NULL)) {
+        perror("Cannot remount /mnt/data read-only; no erase");
+        return 2;
+    }
+    if (data_mount() != 1) {
+        fprintf(stderr, "Cannot verify read-only JFFS2. No erase. Check mount before reboot.\n");
+        return 2;
+    }
+    puts("/mnt/data is read-only. Do not remount. Reboot after completion.");
+    int flag = open("/var/run/axe-nand-reboot", O_CREAT | O_EXCL | O_WRONLY, 0600);
+    if (flag < 0) {
+        perror("Cannot set reboot flag; no erase");
+        return 2;
+    }
+    close(flag);
+    if (scan_data(fd, 1, plan)) {
+        fprintf(stderr, "Incomplete scan or uncorrectable data. No erase.\n");
+        return 2;
+    }
+    for (unsigned i = 0; i < DATA_BLOCKS; i++) {
+        struct data_block *b = &plan[i];
+        if (b->copy && verify_block(fd, i*BLOCK, b->copy, b->mask, b->marker)) {
+            fprintf(stderr, "Unstable ECC, data or unknown OOB in block %u. No erase.\n", i);
+            return 2;
+        }
+    }
+    for (unsigned i = 0; i < DATA_BLOCKS; i++) {
+        struct data_block *b = &plan[i];
+        if (!b->copy) continue;
+        syslog(LOG_WARNING, "nand-data refreshing block %u", i);
+        if (refresh(fd, i*BLOCK, b->copy, b->mask, 1, b->marker)) {
+            syslog(LOG_ERR, "nand-data refresh failed block %u", i);
+            fprintf(stderr, "Block %u failed. Keep read-only; check backup and recovery access before reboot.\n", i);
+            return 2;
+        }
+    }
     close(fd);
-    int ok = header == 1 && !left && ~sum == expected;
-    if (pages && header == 1)
-        printf("%s length=%u remaining=%u expected=%08x actual=%08x\n",
-               path, length, left, expected, ~sum);
-    printf("%s bad_blocks=%u corrected=%u failed=%u header=%s payload=%s\n",
-           path, skipped, end.corrected-start.corrected, end.failed-start.failed,
-           header == 1 ? "OK" : "INVALID", header != 1 ? "unchecked" : ok ? "OK" : "BAD");
-    return !ok || end.failed != start.failed;
-fail:
-    perror(path);
-    if (fd >= 0) close(fd);
-    return 2;
+    syslog(LOG_NOTICE, "nand-data refresh complete; reboot required");
+    puts("ECC refresh complete. /mnt/data remains read-only. Reboot now: reboot");
+    return 0;
 }
 
 int main(int argc, char **argv)
@@ -114,16 +415,51 @@ int main(int argc, char **argv)
         }
         return 0;
     }
-    if (argc == 2 && (!strcmp(argv[1], "check") || !strcmp(argv[1], "pages"))) {
-        int pages = !strcmp(argv[1], "pages");
+    int fixing = argc == 3 && !strcmp(argv[1], "repair") &&
+                 (!strcmp(argv[2], "fw1") || !strcmp(argv[2], "fw2") ||
+                  !strcmp(argv[2], "data"));
+    if (fixing || (argc == 2 && (!strcmp(argv[1], "check") || !strcmp(argv[1], "pages")))) {
         int lock = open("/var/run/axe-nand.lock", O_CREAT | O_RDWR | O_NOFOLLOW, 0600);
         if (lock < 0 || flock(lock, LOCK_EX | LOCK_NB)) {
             perror("axe-nand lock");
             return 2;
         }
-        int rc = scan("/dev/mtd2ro", 0x00420000, pages);
-        rc |= scan("/dev/mtd3ro", 0x02420000, pages);
-        return rc & 2 ? 2 : rc;
+        if (fixing) {
+            openlog("axe-nand", LOG_PID, LOG_DAEMON);
+            if (!strcmp(argv[2], "data")) {
+                int rc = repair_data();
+                if (rc) fprintf(stderr, "Data repair refused, cancelled or incomplete.\n");
+                return rc;
+            }
+            int rc = repair(!strcmp(argv[2], "fw2"));
+            if (rc) {
+                fprintf(stderr, "Repair not completed. Run axe-nand check before reboot.\n");
+                return rc;
+            }
+            close(lock);
+            sigset_t empty;
+            sigemptyset(&empty);
+            if (sigprocmask(SIG_SETMASK, &empty, NULL)) return 2;
+            execl("/bin/axe-nand-health", "axe-nand-health", "--refresh", (char *)NULL);
+            perror("Cannot update health report");
+            return 2;
+        }
+        int pages = !strcmp(argv[1], "pages"), rc = 0;
+        for (int i = 0; i < 2; i++) {
+            struct plan p;
+            int fd = open(paths[i], O_RDONLY | O_NOFOLLOW);
+            if (fd < 0 || scan(fd, i, pages, &p, NULL)) {
+                fprintf(stderr, "Incomplete scan: %s\n", paths[i]);
+                return 2;
+            }
+            close(fd);
+            report(i, &p);
+            if (!p.valid || p.errors) rc = 1;
+        }
+        int fd = open("/dev/mtd4ro", O_RDONLY | O_NOFOLLOW);
+        int data = scan_data(fd, pages, NULL);
+        if (fd >= 0) close(fd);
+        return data == 2 ? 2 : rc | data;
     }
     if (argc == 2 && !strcmp(argv[1], "mount")) {
         if (!mount("mtd:nand-data", "/mnt/data", "jffs2",
@@ -132,6 +468,6 @@ int main(int argc, char **argv)
         perror("nand-data");
         return 1;
     }
-    fprintf(stderr, "usage: axe-nand probe|check|pages|mount\n");
+    fprintf(stderr, "usage: axe-nand probe|check|pages|mount|repair fw1|fw2|data\n");
     return 2;
 }
