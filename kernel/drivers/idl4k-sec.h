@@ -81,7 +81,7 @@ static int sec_write(u8 addr, u16 reg, const u8 *buf, int n)
 
 /* Equivalent to the legacy NOREPSTART sequence: STOP between writes,
  * with no other I2C client allowed to observe FIFO addressing mode. */
-static int sec_burst(const u8 *bytes, u8 len)
+static int sec_burst(int adapter, const u8 *bytes, u8 len)
 {
 	struct i2c_adapter *bus = tuners[0].bus;
 	u8 select[] = { 0xf1, 0x29, 9 }, restore[] = { 0xf1, 0x29, 8 };
@@ -91,47 +91,64 @@ static int sec_burst(const u8 *bytes, u8 len)
 		{ .addr = 0x68, .buf = fifo, .len = 2 + len },
 		{ .addr = 0x68, .buf = restore, .len = sizeof(restore) },
 	};
-	u8 cfg, tx, ctl;
+	u8 cfg = 0, tx = 0, ctl = 0;
+	const char *step = "cfg-before";
 	const u8 mask = (F0900_P1_DISTX_MODE | F0900_P1_DISEQC_RESET) & 255;
-	int ret, back;
+	int ret, back, select_rc, fifo_rc = 0, polls = 0;
 
 	ret = nim_read(bus, 0x68, R0900_I2CCFG, &cfg);
 	if (ret || cfg != 8)
-		return ret ?: -EIO;
+		goto failed;
+	step = "ctl-read";
 	ret = nim_read(bus, 0x68, R0900_P1_DISTXCTL, &ctl);
 	if (ret)
-		return ret;
+		goto failed;
 	if ((ctl & mask) != STV0900_DISEQC_2_3_PWM) {
 		ctl = (ctl & ~mask) | STV0900_DISEQC_2_3_PWM;
+		step = "ctl-write";
 		ret = sec_write(0x68, R0900_P1_DISTXCTL, &ctl, 1);
-		if (!ret)
-			ret = nim_read(bus, 0x68, R0900_P1_DISTXCTL, &ctl);
+		if (ret)
+			goto failed;
+		step = "ctl-verify";
+		ret = nim_read(bus, 0x68, R0900_P1_DISTXCTL, &ctl);
 		if (ret || (ctl & mask) != STV0900_DISEQC_2_3_PWM)
-			return ret ?: -EIO;
+			goto failed;
 	}
 	memcpy(fifo + 2, bytes, len);
 	i2c_lock_bus(bus, I2C_LOCK_SEGMENT);
-	ret = __i2c_transfer(bus, &msg[0], 1);
-	if (ret == 1)
-		ret = __i2c_transfer(bus, &msg[1], 1);
+	select_rc = __i2c_transfer(bus, &msg[0], 1);
+	if (select_rc == 1)
+		fifo_rc = __i2c_transfer(bus, &msg[1], 1);
 	back = __i2c_transfer(bus, &msg[2], 1);
 	if (back != 1)
 		back = __i2c_transfer(bus, &msg[2], 1);
 	i2c_unlock_bus(bus, I2C_LOCK_SEGMENT);
-	if (back != 1 || ret != 1)
+	if (back != 1 || select_rc != 1 || fifo_rc != 1) {
+		pr_warn("AXE SEC burst adapter=%d select=%d fifo=%d restore=%d\n",
+			adapter, select_rc, fifo_rc, back);
 		return -EIO;
+	}
+	step = "cfg-after";
 	ret = nim_read(bus, 0x68, R0900_I2CCFG, &cfg);
 	if (ret || cfg != 8)
-		return ret ?: -EIO;
-	for (int i = 0; i < 20; i++) {
+		goto failed;
+	while (polls < 20) {
+		polls++;
 		msleep(5);
 		ret = nim_read(bus, 0x68, R0900_P1_DISTXSTATUS, &tx);
-		if (ret || (tx & F0900_P1_TX_FAIL))
-			return ret ?: -EIO;
+		if (ret || (tx & F0900_P1_TX_FAIL)) {
+			step = ret ? "tx-read" : "tx-fail";
+			goto failed;
+		}
 		if (tx & F0900_P1_TX_IDLE)
 			return 0;
 	}
-	return -ETIMEDOUT;
+	step = "tx-timeout";
+	ret = -ETIMEDOUT;
+failed:
+	pr_warn("AXE SEC burst adapter=%d step=%s io_rc=%d cfg=%02x ctl=%02x tx=%02x polls=%d\n",
+		adapter, step, ret, cfg, ctl, tx, polls);
+	return ret ?: -EIO;
 }
 
 static int sec_send(struct dvb_frontend *fe, struct dvb_diseqc_master_cmd *cmd)
@@ -172,7 +189,7 @@ static int sec_send(struct dvb_frontend *fe, struct dvb_diseqc_master_cmd *cmd)
 		  cmd->msg[jess ? 2 : 3], cmd->msg[jess ? 3 : 4]);
 	axe_dvr_cut(i, tune_epoch[i]);
 	mutex_unlock(&delivery_lock);
-	ret = sec_burst(cmd->msg, cmd->msg_len);
+	ret = sec_burst(i, cmd->msg, cmd->msg_len);
 	if (!ret) {
 		current_cmd[i] = *cmd;
 		commanded |= BIT(i);
