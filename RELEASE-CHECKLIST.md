@@ -14,7 +14,7 @@ gates on the final image, including a cold boot and restart without TTL.
 ## Still required
 
 - [ ] .13: verify existing SSH key access, CFGVER 15, static IP, USB boot,
-  data-only RW, OSCam and USB serial aliases. Check both boards' BBT and ECC.
+  data RW, all_rw=Y, OSCam and USB serial aliases. Check both boards' BBT and ECC.
 - [ ] .13: first run EN50494 at 975/1025/1075/1125 MHz. Then test EN50607
   separately on supported equipment. Verify real lock, correct transport IDs,
   CC, PID continuity, concurrent recordings and return to SCR. PIN and

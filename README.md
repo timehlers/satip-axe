@@ -64,9 +64,11 @@ saving the U-Boot environment or programming either NAND firmware slot.
 
 USB boots use the existing NAND settings and SSH keys. As on NAND boots,
 the data filesystem mounts read/write after successful FLEX and BBT checks.
-Changes under /mnt/data persist across reboots. Firmware, environment and
-system partitions remain protected on the USB image. Check axe-data status
-for data_rw=Y, all_rw=N and a writable mount. Use axe-data ro for backups.
+Changes under /mnt/data persist across reboots. Both boot paths expose all
+five MTD partitions writable after validation, as in the legacy firmware.
+Only data is mounted. No firmware slot is flashed automatically. Check
+axe-data status for data_rw=Y, all_rw=Y and a writable mount. Use axe-data
+ro for backups; this remount does not write-protect raw MTD devices.
 At boot and on hotplug both USB ports mount supported filesystems read/write
 under /media/LABEL (spaces become underscores). Missing, unsafe or duplicate
 labels fall back to the device name, e.g. /media/sda1. FAT uses umask=0.

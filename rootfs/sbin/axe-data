@@ -10,11 +10,7 @@ case "${1:-status}" in
         if [ -e "$usb/axe.data-ro" ] || [ -e "$usb/axe.safe" ]; then
             exec /bin/axe-nand probe
         fi
-        if [ -f /etc/axe-usb-test ]; then
-            insmod /axe_flex_ro.ko data_rw=1 && exit 0
-        else
-            insmod /axe_flex_ro.ko all_rw=1 && exit 0
-        fi
+        insmod /axe_flex_ro.ko all_rw=1 && exit 0
         echo 'AXE FLEX RW failed, trying read-only' >&2
         exec /bin/axe-nand probe ;;
     mount-default)
