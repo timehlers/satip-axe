@@ -5,6 +5,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/ioctl.h>
 #include <sys/mount.h>
 #include <sys/syscall.h>
@@ -37,8 +38,9 @@ static int scan(const char *path, unsigned base, int pages)
     int fd = open(path, O_RDONLY);
     if (fd < 0 || ioctl(fd, MEMGETINFO, &m) || ioctl(fd, ECCGETSTATS, &start))
         goto fail;
-    if (m.size != 0x2000000 || m.erasesize != sizeof buf || m.writesize != 2048 ||
-        (m.flags & MTD_WRITEABLE)) {
+    /* MTD_WRITEABLE describes the partition, not our O_RDONLY mtdNro fd. */
+    if (m.type != MTD_NANDFLASH || m.size != 0x2000000 ||
+        m.erasesize != sizeof buf || m.writesize != 2048) {
         errno = EINVAL;
         goto fail;
     }
@@ -57,7 +59,7 @@ static int scan(const char *path, unsigned base, int pages)
         if (pread(fd, buf, step, pos) != (ssize_t)step) {
             fprintf(stderr, "%s read at %08llx failed\n", path, pos);
             close(fd);
-            return 1;
+            return 2;
         }
         unsigned off = 0;
         if (header < 0) {
@@ -99,7 +101,7 @@ static int scan(const char *path, unsigned base, int pages)
 fail:
     perror(path);
     if (fd >= 0) close(fd);
-    return 1;
+    return 2;
 }
 
 int main(int argc, char **argv)
@@ -114,8 +116,14 @@ int main(int argc, char **argv)
     }
     if (argc == 2 && (!strcmp(argv[1], "check") || !strcmp(argv[1], "pages"))) {
         int pages = !strcmp(argv[1], "pages");
+        int lock = open("/var/run/axe-nand.lock", O_CREAT | O_RDWR | O_NOFOLLOW, 0600);
+        if (lock < 0 || flock(lock, LOCK_EX | LOCK_NB)) {
+            perror("axe-nand lock");
+            return 2;
+        }
         int rc = scan("/dev/mtd2ro", 0x00420000, pages);
-        return rc | scan("/dev/mtd3ro", 0x02420000, pages);
+        rc |= scan("/dev/mtd3ro", 0x02420000, pages);
+        return rc & 2 ? 2 : rc;
     }
     if (argc == 2 && !strcmp(argv[1], "mount")) {
         if (!mount("mtd:nand-data", "/mnt/data", "jffs2",
