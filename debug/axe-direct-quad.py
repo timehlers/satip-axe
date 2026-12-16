@@ -155,7 +155,7 @@ def run(host, fixed, switched, stations, hold=15, isolate=False):
         raise ValueError(f"{gaps} total CC gaps")
 
 
-def diagnose(host, isolate=False):
+def diagnose(host, isolate=False, compare=False):
     failures = 0
     cases = (
         ("single", [], 1, ARD),
@@ -166,7 +166,13 @@ def diagnose(host, isolate=False):
         ("pair H/H", [(1, ARD)], 2, ZDF),
         ("pair H/V", [(1, ARD)], 2, SAT3),
     )
-    if isolate:
+    if compare:
+        cases = (
+            ("swapped V/H", [(1, SAT3)], 2, ARD),
+            ("single vertical low", [], 3, SAT3),
+            ("pair H/V", [(1, ARD)], 2, SAT3),
+        )
+    elif isolate:
         cases = cases[2:4] + cases[5:] + (
             ("reverse V/H", [(2, SAT3)], 1, ARD),
             ("cross-chip H/V", [(1, ARD)], 3, SAT3),
@@ -175,6 +181,10 @@ def diagnose(host, isolate=False):
     for label, fixed, fe, station in cases:
         if isolate:
             wait_idle(host)
+        elif compare:
+            # Stock firmware has no /proc/axe_sec to confirm power-off.
+            print("Waiting 45s for idle tuners (not verified)", flush=True)
+            time.sleep(45)
         print(f"--- {label}: FE{fe} {station[0]}", flush=True)
         try:
             run(host, fixed, fe, [station], hold=8, isolate=isolate)
@@ -182,7 +192,7 @@ def diagnose(host, isolate=False):
         except ValueError as exc:
             print(f"FAIL: {exc}", flush=True)
             failures += 1
-        if not isolate:
+        if not isolate and not compare:
             time.sleep(6)
     if failures:
         raise ValueError(f"{failures}/{len(cases)} diagnostic cases failed")
@@ -191,12 +201,14 @@ def diagnose(host, isolate=False):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("host")
-    parser.add_argument("--diagnose", action="store_true", help="Quick HTTP tests without waiting for power-off")
-    parser.add_argument("--isolate", action="store_true", help="Wait for idle inputs via SSH and compare tuner pairs")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--diagnose", action="store_true", help="Quick HTTP tests without waiting for power-off")
+    modes.add_argument("--isolate", action="store_true", help="Wait for idle inputs via SSH and compare tuner pairs")
+    modes.add_argument("--compare", action="store_true", help="HTTP only: swap polarizations and check FE3 on stock or USB firmware")
     args = parser.parse_args()
     try:
-        if args.diagnose or args.isolate:
-            diagnose(args.host, args.isolate)
+        if args.diagnose or args.isolate or args.compare:
+            diagnose(args.host, args.isolate, args.compare)
         else:
             run(args.host, [(1, ARD), (2, SAT3), (3, SPORT)], 4, (RTL, SAT3, ARD, SPORT, RTL))
             print("PASS four direct inputs, FE4 retunes and peer continuity")
