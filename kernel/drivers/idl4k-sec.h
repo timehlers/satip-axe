@@ -12,6 +12,14 @@ static u32 tune_epoch[4];
 static DEFINE_MUTEX(delivery_lock);
 static u8 slots[4], commanded, locked;
 static unsigned int sent;
+static unsigned int send_errors;
+static int last_send_rc, last_send_adapter = -1;
+module_param_named(sec_send_errors, send_errors, uint, 0444);
+module_param_named(sec_last_adapter, last_send_adapter, int, 0444);
+module_param_named(sec_last_send_rc, last_send_rc, int, 0444);
+/* Only a successful search qualifies a command for status-only recovery. */
+static struct dvb_diseqc_master_cmd current_cmd[4];
+static u8 searched;
 static int sec_error;
 static enum fe_sec_voltage volts = SEC_VOLTAGE_OFF;
 static enum dvbfe_search (*search_orig)(struct dvb_frontend *);
@@ -24,8 +32,10 @@ static int sec_power(enum fe_sec_voltage v)
 
 	if (!ret)
 		volts = v;
-	if (v == SEC_VOLTAGE_OFF || ret)
-		commanded = locked = 0;
+	if (v == SEC_VOLTAGE_OFF || ret) {
+		commanded = locked = searched = 0;
+		memset(current_cmd, 0, sizeof(current_cmd));
+	}
 	WRITE_ONCE(stream_locks, commanded & locked);
 	return ret;
 }
@@ -126,7 +136,7 @@ static int sec_burst(const u8 *bytes, u8 len)
 
 static int sec_send(struct dvb_frontend *fe, struct dvb_diseqc_master_cmd *cmd)
 {
-	int i, ret = -EACCES;
+	int i = -1, ret = -EACCES;
 	bool jess = (cmd->msg_len == 4 && cmd->msg[0] == 0x70) ||
 		    (cmd->msg_len == 5 && cmd->msg[0] == 0x71);
 	u8 slot;
@@ -145,9 +155,13 @@ static int sec_send(struct dvb_frontend *fe, struct dvb_diseqc_master_cmd *cmd)
 		if (slots[i] == slot)
 			break;
 	if (i == 4) {
+		i = -1;
 		ret = -EINVAL;
 		goto out;
 	}
+	if (current_cmd[i].msg_len != cmd->msg_len ||
+	    memcmp(current_cmd[i].msg, cmd->msg, cmd->msg_len))
+		searched &= ~BIT(i);
 	mutex_lock(&delivery_lock);
 	commanded &= ~BIT(i);
 	locked &= ~BIT(i);
@@ -160,13 +174,26 @@ static int sec_send(struct dvb_frontend *fe, struct dvb_diseqc_master_cmd *cmd)
 	mutex_unlock(&delivery_lock);
 	ret = sec_burst(cmd->msg, cmd->msg_len);
 	if (!ret) {
+		current_cmd[i] = *cmd;
 		commanded |= BIT(i);
 		sent++;
 	}
 out:
 	if (ret && sec_enabled) {
+		int power_rc = 0;
+
 		sec_error = ret;
-		sec_power(SEC_VOLTAGE_OFF);
+		send_errors++;
+		last_send_rc = ret;
+		last_send_adapter = i;
+		/* A failed burst must not power-cycle the other user bands. */
+		if (volts == SEC_VOLTAGE_18) {
+			power_rc = sec_power(commanded ? SEC_VOLTAGE_13 : SEC_VOLTAGE_OFF);
+			if (power_rc)
+				sec_power(SEC_VOLTAGE_OFF);
+		}
+		pr_warn("AXE SEC send failed adapter=%d rc=%d power_rc=%d commanded=%x errors=%u\n",
+			i, ret, power_rc, commanded, send_errors);
 	}
 	mutex_unlock(&sec_lock);
 	return ret;
@@ -216,6 +243,7 @@ static enum dvbfe_search sec_search(struct dvb_frontend *fe)
 	enum dvbfe_search result = DVBFE_ALGO_SEARCH_FAILED;
 
 	mutex_lock(&sec_lock);
+	searched &= ~BIT(i);
 	locked &= ~BIT(i);
 	WRITE_ONCE(stream_locks, commanded & locked);
 	/* With SEC disabled keep the disconnected IF and retune tests usable. */
@@ -228,6 +256,8 @@ static enum dvbfe_search sec_search(struct dvb_frontend *fe)
 	}
 	result = search_orig(fe);
 	if (result == DVBFE_ALGO_SEARCH_SUCCESS) {
+		if (sec_enabled)
+			searched |= BIT(i);
 		locked |= BIT(i);
 		pr_notice("AXE PAT search adapter=%d epoch=%u success\n", i, tune_epoch[i]);
 	}
@@ -245,9 +275,13 @@ static int sec_status(struct dvb_frontend *fe, enum fe_status *status)
 	ret = status_orig(fe, status);
 	if (sec_enabled && !(commanded & BIT(i)))
 		*status = 0;
-	/* Status can revoke the feed gate, never open it on a stale carrier. */
+	/* A stale carrier after a changed command must not reopen delivery. */
 	if (ret || !(*status & FE_HAS_LOCK))
 		locked &= ~BIT(i);
+	else if ((searched & commanded & BIT(i)) && !(locked & BIT(i))) {
+		locked |= BIT(i);
+		pr_notice("AXE SEC relock adapter=%d epoch=%u\n", i, tune_epoch[i]);
+	}
 	WRITE_ONCE(stream_locks, commanded & locked);
 	mutex_unlock(&sec_lock);
 	return ret;
@@ -334,7 +368,7 @@ static ssize_t sec_control(struct file *file, const char __user *buf,
 		memcpy(slots, selected, sizeof(slots));
 		sec_jess = jess;
 		volts = SEC_VOLTAGE_OFF;
-		sent = commanded = locked = sec_error = 0;
+		sent = commanded = locked = searched = sec_error = 0;
 		WRITE_ONCE(stream_locks, 0);
 		sec_enabled = true;
 	}
