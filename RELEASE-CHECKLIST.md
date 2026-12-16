@@ -85,6 +85,14 @@ Presence below does not establish runtime or command-line compatibility.
   and tty-hotplug.sh vs axe-hotplug, axe-media and axe-tty. See upgrade-fw
   below. Boot uses BusyBox ntpd via axe-time, not the packaged chronyd.
 
+## Hardware coverage gaps (non-blocking)
+
+- Switching between satellite positions: external testing needed for
+  committed/uncommitted DiSEqC and mini-burst. Record the switch model,
+  port mapping, expected satellite and `axe-report --watch` output.
+- Physical Quattro LNB: the fixed-output multiswitch test verifies routing,
+  not electrical operation with a Quattro LNB.
+
 ## Still required
 
 - [ ] .13: verify OSCam and USB serial aliases. Check both boards' BBT and ECC.
@@ -104,11 +112,8 @@ Presence below does not establish runtime or command-line compatibility.
   simultaneously. Check H/V and low/high tone. Retune within the same
   band and across bands, close one FE and check CC on all three peers.
   Confirm voltage off at shutdown. Repeat SCR and JESS on the same build.
-- [ ] Multiple satellite positions are untested. State this in the release
-  notes. External validation needed: committed/uncommitted DiSEqC and
-  mini-burst on real switches. Record model, port mapping, expected
-  satellite and axe-report --watch output. Single-position Astra reception
-  does not verify physical switching.
+- [ ] Disclose untested multi-satellite switching and physical Quattro LNB
+  operation in the release notes.
 - [ ] Verify axe-report on SH4 during recording and check report redaction.
 - [ ] Compare legacy config/defaults, STV6210_BAMP, hooks, module imports,
   playlist/HTTP, NFS, timers and SSH recovery. Legacy shell in config is not
