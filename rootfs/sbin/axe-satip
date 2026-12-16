@@ -25,7 +25,7 @@ running() {
     pid=$(sed -n 's/^launch pid=\([0-9]*\) .*/\1/p' "$state/mini" 2>/dev/null) || return 1
     [ -n "$pid" ] && [ "$pid" -gt 1 ] || return 1
     case $(readlink "/proc/$pid/exe") in
-        "$state/minisatip"|"$state/override/minisatip") return 0 ;;
+        /sbin/minisatip|"$state/override/minisatip") return 0 ;;
     esac
     return 1
 }
@@ -203,8 +203,8 @@ run|check)
     done
     address=$(ip -4 addr show dev eth0 | awk '$1=="inet" {split($2,a,"/"); print a[1]; exit}')
     [ -n "$address" ] || exit 1
-    mkdir -p "$state/cache" "$state/www"
-    binary=$state/minisatip
+    mkdir -p "$state/cache"
+    binary=/sbin/minisatip
     # JFFS2 is noexec. Only use an explicitly pinned RAM copy.
     pin=$(setting MINISATIP_SHA)
     if [ -n "$pin" ]; then
@@ -219,13 +219,8 @@ run|check)
             echo 'Override rejected, using image' >&2
         fi
     fi
-    if [ "$binary" = "$state/minisatip" ]; then
-        zcat /usr/sbin/minisatip.gz > "$state/minisatip.new"
-        chmod 700 "$state/minisatip.new"
-        mv -f "$state/minisatip.new" "$binary"
-    fi
     [ ! -e "$state/shutdown" ] || exit 1
     echo "launch pid=$$ address=$address binary=$binary" > "$state/mini"
-    exec "$binary" "$@" -z "$state/cache" -R "$state/www" -V "$address" -U "$address" ;;
+    exec "$binary" "$@" -z "$state/cache" -R /usr/share/minisatip/html -V "$address" -U "$address" ;;
 *) exit 2 ;;
 esac

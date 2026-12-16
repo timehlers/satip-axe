@@ -104,6 +104,14 @@ NAND image. The watchdog does not cover the bootloader.
 
 ## Runtime notes
 
+- Interactive ash stores up to 255 history entries in /root/.ash_history
+  in RAM. Reconnecting can recall commands; reboot clears the file.
+  Keep secrets out of command lines and do not share the history.
+- The minisatip status page is at http://RECEIVER:8080/status.html.
+  The launcher serves the upstream files in /usr/share/minisatip/html.
+  The default binary is /sbin/minisatip; pinned overrides still run in RAM.
+- OpenSSL 3.5.10 is a standalone static CLI, not a system CA bundle.
+  The boot clock service still uses BusyBox ntpd, not chronyd.
 - The STx7108 idle workaround is built into the kernel. Linux 6.12.122
   replaces the old board-specific stmmac RX changes with its upstream RX
   path. Verify Ethernet throughput and errors on hardware.

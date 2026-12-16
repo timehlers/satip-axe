@@ -20,5 +20,6 @@ cmake -S minisatip -B build -DCMAKE_SYSTEM_NAME=Linux -DCMAKE_SYSTEM_PROCESSOR=s
     -DCMAKE_BUILD_TYPE=MinSizeRel -DCMAKE_PREFIX_PATH="$prefix" -DCMAKE_CXX_FLAGS="-I$prefix/include" -DSTATIC=ON -DLINUXDVB=ON -DSRT=ON \
     -DDVBCA=OFF -DDVBCSA=ON -DNETCVCLIENT=OFF -DCXX23=OFF -DBUILD_TESTING=OFF
 cmake --build build -j "$jobs" --target minisatip
-sh4-linux-strip -o minisatip.bin build/minisatip
-gzip -nc9 minisatip.bin > "$dest/usr/sbin/minisatip.gz"
+sh4-linux-strip -o "$dest/sbin/minisatip" build/minisatip
+mkdir -p "$dest/usr/share/minisatip/html"
+cp minisatip/html/* "$dest/usr/share/minisatip/html/"

@@ -63,26 +63,27 @@ Compared the rootfs inputs of Jalle build 25 (a9397ccf) and legacy-2.6
 (0acb57da) with the unpacked axe119-report1-tcp-usb.zip initramfs.
 Presence below does not establish runtime or command-line compatibility.
 
-- [ ] Compare BusyBox 1.37.0 applets, options and installed links against
-  1.26.2. Restore interactive ash history (255 entries, 1024-byte lines,
-  SAVEHISTORY and HISTFILESIZE; SAVE_ON_EXIT off). Verify two SSH sessions
-  share /root/.ash_history in RAM and reboot clears it. Review RANDOM,
-  ash help and thread display. Document intentional omissions separately,
-  including legacy Telnet and FTP servers; do not enable them implicitly.
+- [x] compat1: compared BusyBox configuration with 1.26.2; verified all
+  344 generated applet names in the image. Restored ash history (255 entries,
+  1024-byte lines, SAVEHISTORY and HISTFILESIZE; SAVE_ON_EXIT off), RANDOM,
+  ash help and thread display. Not a 1:1 port: retain AXE init, power and
+  watchdog handling, key-only SSH and no Telnet or FTP server.
+- [ ] Verify /root/.ash_history across successive SSH sessions and confirm
+  reboot clears it. Recheck module loading, mounts, network and shell scripts.
 - [x] Packaged: chronyd, chronyc, ethtool, nano, addr2line, iperf3, oscamd,
   nandwrite2, senddsq, sftp-server and minisatip. Dropbear multi-call
   links: dropbear, dbclient, dropbearkey, dropbearconvert and scp.
-- [ ] Check legacy paths and custom scripts: dropbear and senddsq moved
-  from /sbin to /bin, scp and dropbearkey from /usr/bin to /bin.
-  /sbin/minisatip is absent; axe-satip expands /usr/sbin/minisatip.gz
-  into /var/run/axe-satip. Check the missing minisatip HTML assets too.
-- [ ] Restore or document missing openssl CLI. Review which axehelper
+- [x] compat1: verified /sbin/{dropbear,senddsq,minisatip}, /usr/bin/{scp,
+  dropbearkey,openssl} and all 24 minisatip web assets in the USB image.
+- [ ] Test status.html, satfinder.html, launcher restart, RAM overrides,
+  openssl version and legacy custom scripts on SH4.
+- [ ] Review which axehelper
   diagnostics need a driver-supported replacement; axe-report is not a
   compatible raw I2C interface. Keep proprietary main_axe.out and its
   private driver stack out of the Linux DVB path.
 - [ ] Check script replacements: axe-debug vs axe-report, sd-hotplug.sh
   and tty-hotplug.sh vs axe-hotplug, axe-media and axe-tty. See upgrade-fw
-  below. Verify actual chrony service use separately from binary presence.
+  below. Boot uses BusyBox ntpd via axe-time, not the packaged chronyd.
 
 ## Still required
 

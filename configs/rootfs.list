@@ -280,7 +280,7 @@ file /bin/axe-data-check out/userspace/bin/axe-data-check 0755 0 0
 file /sbin/axe-data rootfs/sbin/axe-data 0755 0 0
 file /sbin/axe-config-upgrade rootfs/sbin/axe-config-upgrade 0755 0 0
 file /bin/axe-early-wdt rootfs/bin/axe-early-wdt 0644 0 0
-file /usr/sbin/minisatip.gz out/userspace/usr/sbin/minisatip.gz 0644 0 0
+file /sbin/minisatip out/userspace/sbin/minisatip 0755 0 0
 file /bin/axe-unicable rootfs/bin/axe-unicable 0644 0 0
 file /sbin/axe-satip rootfs/sbin/axe-satip 0755 0 0
 file /sbin/axe-dvb rootfs/sbin/axe-dvb 0755 0 0
@@ -288,6 +288,13 @@ slink /bin/ping6 /bin/busybox 0777 0 0
 file /bin/axe-module-import rootfs/bin/axe-module-import 0755 0 0
 file /sbin/oscamd out/userspace/sbin/oscamd 0755 0 0
 file /bin/senddsq out/userspace/bin/senddsq 0755 0 0
+dir /etc/ssl 0755 0 0
+file /etc/ssl/openssl.cnf out/userspace/etc/ssl/openssl.cnf 0644 0 0
+file /usr/bin/openssl out/userspace/usr/bin/openssl 0755 0 0
+slink /sbin/dropbear /bin/dropbear 0777 0 0
+slink /usr/bin/dropbearkey /bin/dropbearkey 0777 0 0
+slink /usr/bin/scp /bin/scp 0777 0 0
+slink /sbin/senddsq /bin/senddsq 0777 0 0
 file /sbin/chronyd out/userspace/sbin/chronyd 0755 0 0
 file /sbin/chronyc out/userspace/sbin/chronyc 0755 0 0
 file /usr/sbin/nandwrite2 out/userspace/usr/sbin/nandwrite2 0755 0 0

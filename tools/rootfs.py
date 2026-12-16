@@ -79,11 +79,22 @@ for name in sorted(firmware):
     include("/lib/firmware/" + name, dst.resolve())
 
 userspace = Path("out/userspace").resolve()
+html = userspace / "usr/share/minisatip/html"
+for asset in sorted(html.iterdir()):
+    if asset.is_file() and not asset.is_symlink():
+        include("/" + asset.relative_to(userspace).as_posix(), asset)
 for term in sorted((userspace / "usr/share/terminfo").glob("*/*")):
     if term.is_file():
         include("/" + term.relative_to(userspace).as_posix(), term)
 
 lines = Path("configs/rootfs.list").read_text().splitlines()
+# Explicit links and standalone programs take precedence over applet links.
+installed = {Path(line.split()[1]).name for line in lines
+             if line.startswith(("file ", "slink ")) and
+             Path(line.split()[1]).parent.name in ("bin", "sbin")}
+for link in sorted((userspace / "busybox.links").read_text().splitlines()):
+    if Path(link).name not in installed:
+        lines.append(f"slink {link} /bin/busybox 0777 0 0")
 if sys.argv[1:] == ["usb"]:
     lines.append("file /etc/axe-usb-test " + str(Path("rootfs/etc/axe-stage").resolve()) + " 0444 0 0")
 elif sys.argv[1:] != ["release"]:
