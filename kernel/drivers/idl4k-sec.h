@@ -89,6 +89,8 @@ static int sec_voltage(struct dvb_frontend *fe, enum fe_sec_voltage v)
 	mutex_lock(&sec_lock);
 	if (sec_enabled && sec_direct) {
 		ret = direct_voltage(i, v);
+		pr_notice("AXE SEC voltage adapter=%d volts=%u rc=%d\n",
+			  i, direct_volts[i], ret);
 		mutex_unlock(&sec_lock);
 		return ret;
 	}
@@ -123,6 +125,8 @@ static int sec_tone(struct dvb_frontend *fe, enum fe_sec_tone_mode tone)
 			if (tone == SEC_TONE_ON)
 				high_band |= BIT(i);
 		}
+		pr_notice("AXE SEC tone adapter=%d high=%d rc=%d\n",
+			  i, tone == SEC_TONE_ON, ret);
 	} else if (tone != SEC_TONE_OFF) {
 		ret = -EOPNOTSUPP;
 	} else {
@@ -255,6 +259,17 @@ static int direct_send(int i, const u8 *bytes, u8 len, u8 mode)
 		return -EACCES;
 	direct_mute(i);
 	ret = sec_burst(i, bytes, len, mode);
+	/* Only conventional switch commands. Never log SCR/JESS payloads. */
+	if (len == 4) {
+		bool committed = bytes[2] == 0x38;
+		unsigned int port = committed ? (bytes[3] >> 2) & 3 : bytes[3] & 15;
+
+		pr_notice("AXE SEC switch adapter=%d type=%s port=%u data=%02x rc=%d\n",
+			  i, committed ? "committed" : "uncommitted", port + 1, bytes[3], ret);
+	} else {
+		pr_notice("AXE SEC mini adapter=%d burst=%c rc=%d\n",
+			  i, mode == 3 ? 'A' : 'B', ret);
+	}
 	if (ret) {
 		direct_failed |= BIT(i);
 		sec_error = last_send_rc = ret;

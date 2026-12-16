@@ -643,6 +643,8 @@ static const struct proc_ops ring_ops = { .proc_write = ring_test };
 
 #include "idl4k-sec.h"
 static struct proc_dir_entry *live_entry, *ring_entry, *tune_entry, *sec_entry;
+static struct proc_dir_entry *flow_entry;
+static int flow_show(struct seq_file *m, void *unused);
 
 static void release_adapters(int count)
 {
@@ -746,6 +748,9 @@ static int idl4k_nim_init(void)
 	tune_entry = proc_create_single("axe_tune", 0444, NULL, nim_show);
 	if (!tune_entry)
 		pr_err("AXE cannot create /proc/axe_tune\n");
+	flow_entry = proc_create_single("axe_flow", 0400, NULL, flow_show);
+	if (!flow_entry)
+		pr_err("AXE cannot create /proc/axe_flow\n");
 	return 0;
 detach:
 	dvb_frontend_detach(frontends[i]);
@@ -764,6 +769,7 @@ static void __exit idl4k_nim_exit(void)
 	proc_remove(live_entry);
 	proc_remove(ring_entry);
 	proc_remove(tune_entry);
+	proc_remove(flow_entry);
 	release_adapters(ARRAY_SIZE(adapters));
 	i2c_put_adapter(tuners[0].bus);
 	pr_notice("AXE DVB detached\n");
@@ -772,7 +778,7 @@ static void __exit idl4k_nim_exit(void)
 module_init(idl4k_nim_init);
 module_exit(idl4k_nim_exit);
 MODULE_LICENSE("GPL");
-MODULE_VERSION("119-direct1-" __stringify(AXE_SIZE));
+MODULE_VERSION("119-report1-" __stringify(AXE_SIZE));
 #else
 static ssize_t start_dvb(struct file *file, const char __user *buf,
 			 size_t len, loff_t *pos)
@@ -1218,6 +1224,30 @@ static void check_dreq(struct stfe_test *st, void __iomem *r, int ch,
 #include "quad-runs.h"
 #include "quad-batch.h"
 
+/* Preserve the last session through stop. Never dereference a live DMA
+ * allocation from procfs, or hold the delivery lock during formatting. */
+struct flow_sample {
+	u32 drained, discarded, bad, peak, full, fast, fallback;
+};
+static struct flow_sample flow[4];
+
+static int flow_show(struct seq_file *m, void *unused)
+{
+	struct flow_sample snap[4];
+
+	mutex_lock(&delivery_lock);
+	memcpy(snap, flow, sizeof(snap));
+	mutex_unlock(&delivery_lock);
+	for (int i = 0; i < 4; i++) {
+		struct flow_sample *s = &snap[i];
+
+		seq_printf(m, "adapter=%d drained=%u discarded=%u bad=%u peak=%u full=%u fast=%u fallback=%u\n",
+			   i, s->drained, s->discarded, s->bad, s->peak, s->full,
+			   s->fast, s->fallback);
+	}
+	return 0;
+}
+
 /* XP70 is the sole writer. SH4 purges L1/L2 when returning the range
  * to the device. Include both partial lines on every handoff.
  */
@@ -1265,6 +1295,11 @@ static int drain_channel(struct stfe_test *st, void __iomem *r, int ch, bool fin
 			g->discarded += n;
 		else
 			cached_batch(st, ch, off, n);
+		flow[a] = (struct flow_sample) {
+			.drained = count, .discarded = g->discarded, .bad = bad_ts[ch],
+			.peak = st->peak[ch], .full = st->full[ch],
+			.fast = run_stats[a].packets, .fallback = run_stats[a].fallback,
+		};
 		mutex_unlock(&delivery_lock);
 		mb();
 		writel(qwp, b + 8);
@@ -1797,6 +1832,10 @@ static int tp_quad(struct tp_test *t, int irq, const dma_addr_t *bus,
 	mutex_lock(&sec_lock);
 	gated = sec_enabled;
 	mutex_unlock(&sec_lock);
+	mutex_lock(&delivery_lock);
+	memset(flow, 0, sizeof(flow));
+	memset(run_stats, 0, sizeof(run_stats));
+	mutex_unlock(&delivery_lock);
 	for (ch = 0; ch < 4; ch++)
 		for (int i = 0; i < PID_SLOTS; i++)
 			applied[ch][i] = PID_UNUSED;
