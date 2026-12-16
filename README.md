@@ -86,7 +86,14 @@ NAND image. The watchdog does not cover the bootloader.
   path. Verify Ethernet throughput and errors on hardware.
 - minisatip 2.0.227 uses Linux DVB, SRT (without encryption) and libdvbcsa.
   Recheck quad reception and retunes before using it for recordings.
-  The launcher accepts quad EN50494 (-u) or JESS (-j). JESS entries use
+  Without `-u` or `-j` in `MINISATIP_OPTS`, the launcher now assumes four
+  independent universal LNB feeds (experimental, not a fixed quattro trunk).
+  SAT>IP fe=1..4 maps to adapter 0..3. Check `axe-satip check` and
+  `cat /proc/axe_sec`: direct mode reports four requested voltages and a
+  high-band mask (bit 0 = adapter 0). These are not electrical measurements.
+  Single-cable installations must explicitly configure quad EN50494 (`-u`)
+  or JESS (`-j`); there is no implicit 1210/1420/1680/2040 MHz fallback.
+  JESS entries use
   adapter:slot-MHz with an optional -PIN (1..255). As with upstream
   minisatip, the PIN is visible in process arguments and may appear in
   verbose logs. Omit it for unprotected user bands.

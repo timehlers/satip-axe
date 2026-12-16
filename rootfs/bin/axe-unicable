@@ -6,7 +6,7 @@ read_quad_unicable() {
     quad_buffer=
     quad_multiplier=
     quad_timing='*:30-108-30-30-30-500'
-    quad_mode=-u
+    quad_mode=direct
     quad_has_pin=no
     quad_unicable=
     quad_slots=
@@ -44,7 +44,10 @@ read_quad_unicable() {
         [ -f /etc/axe-usb-test ] && [ -n "$quad_unicable" ] || return 1
         quad_mode=-j
     fi
-    quad_unicable=${quad_unicable:-0:0-1210,1:1-1420,2:2-1680,3:3-2040}
+    if [ "$quad_mode" = direct ]; then
+        quad_slots=direct
+        return 0
+    fi
     quad_rest=$quad_unicable
     quad_seen=' '
     for quad_adapter in 0 1 2 3; do

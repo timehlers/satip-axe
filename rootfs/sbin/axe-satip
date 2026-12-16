@@ -178,13 +178,15 @@ run|check)
     MINISATIP_OPTS=$(setting MINISATIP_OPTS)
     . /bin/axe-unicable
     read_quad_unicable || { echo 'Invalid quad configuration'; exit 1; }
-    set -- "$1" -f -g -G -1 0 -e 0-3 -S 1-3:0
+    set -- "$1" -f -g -G -1 0 -e 0-3
+    [ "$quad_mode" = direct ] || set -- "$@" -S 1-3:0
     [ -z "$quad_dvbapi" ] || set -- "$@" -o "$quad_dvbapi"
     [ -z "$quad_playlist" ] || set -- "$@" -p "$quad_playlist"
     [ -z "$quad_threshold" ] || set -- "$@" -H "$quad_threshold"
     [ -z "$quad_buffer" ] || set -- "$@" -b "$quad_buffer"
     [ -z "$quad_multiplier" ] || set -- "$@" -M "$quad_multiplier"
-    set -- "$@" "$quad_mode" "$quad_unicable" -q "$quad_timing"
+    [ "$quad_mode" = direct ] || set -- "$@" "$quad_mode" "$quad_unicable"
+    set -- "$@" -q "$quad_timing"
     action=$1
     shift
     if [ "$quad_has_pin" = yes ]; then

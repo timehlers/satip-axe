@@ -38,9 +38,11 @@ gates on the final image, including a cold boot and restart without TTL.
   Earlier SCR run BPmnIK had an ARD video CC gap at 64 s and a multi-PID
   interruption in tagesschau24-9 at 11-12 s (PCR step 670 ms). Neither
   reproduced with probes; the source of the losses remains unknown.
-- [ ] Implement conventional independent SAT inputs. Verify board routing,
-  independent power/off, H/V, low/high band tone, DiSEqC switching and
-  peer isolation. An absent -u currently defaults to SCR, not conventional SAT.
+- [ ] Hardware validation of 119-direct1 (no -u or -j): verify each input
+  separately, then four independent feeds. Check H/V, low/high tone,
+  committed/uncommitted DiSEqC and mini-burst. Retune within the same
+  band and across bands, close one FE and check CC on all three peers.
+  Confirm voltage off at shutdown. Repeat SCR and JESS on the same build.
 - [ ] Compare legacy config/defaults, STV6210_BAMP, hooks, module imports,
   playlist/HTTP, NFS, timers and SSH recovery. Legacy shell in config is not
   executed. Test backup/restore and migration with explicit RO maintenance.

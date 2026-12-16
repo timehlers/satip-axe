@@ -1,0 +1,27 @@
+#!/bin/sh
+# Exercise the launcher check path with an isolated config and state directory.
+set -eu
+cd "$(dirname "$0")/.."
+tmp=$(mktemp -d)
+trap 'rm -f "$tmp/config" "$tmp/launcher"; rmdir "$tmp"' EXIT
+export tmp
+sed -e 's@^state=.*@state=$tmp@' -e 's@^cfg=.*@cfg=$tmp/config@' \
+    -e 's@\. /bin/axe-unicable@. ./rootfs/bin/axe-unicable@' \
+    rootfs/sbin/axe-satip > "$tmp/launcher"
+check() {
+    printf 'MINISATIP="yes"\nMINISATIP_OPTS="%s"\n' "$1" > "$tmp/config"
+    sh "$tmp/launcher" check
+}
+unset AXE_TEST_JESS
+base='Quad: -f -g -G -1 0 -e 0-3'
+timing='-q *:30-108-30-30-30-500'
+bands='0:0-975,1:1-1025,2:2-1075,3:3-1125'
+test "$(check '')" = "$base $timing"
+test "$(check '-H 5:50')" = "$base -H 5:50 $timing"
+for mode in -u -j; do
+    test "$(check "$mode $bands")" = "$base -S 1-3:0 $mode $bands $timing"
+done
+for bad in '-u' '-j' "-u $bands -j $bands" '-u 0:0-975,1:0-1025,2:2-1075,3:3-1125'; do
+    if check "$bad" 2>/dev/null; then exit 1; fi
+done
+echo 'PASS direct, SCR, JESS and invalid options'
