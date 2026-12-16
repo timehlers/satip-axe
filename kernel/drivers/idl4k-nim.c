@@ -138,10 +138,10 @@ static bool sec_direct;
  */
 static int tuner_route(struct nim_chip *chip)
 {
-	u8 first = sec_direct ? 2 * chip->index : 0;
-	u8 second = sec_direct ? first + 1 : 0;
-	u8 base = chip->index ? (sec_direct ? 3 : 0) : 1;
-	u8 route[] = { 9, base | (first << 4) | (second << 2),
+	/* STV6120: P1 selects RF in bits 3:2, P2 in bits 1:0.
+	 * Direct keeps the board's initial pairs (0,1) and (2,3). */
+	u8 inputs = chip->index ? (sec_direct ? 0x0b : 0) : 1;
+	u8 route[] = { 9, inputs,
 		       chip->index ? (sec_direct ? 0x33 : chip->saved | 0x37) : 0x0f };
 	u8 check;
 	int ret;
@@ -778,7 +778,7 @@ static void __exit idl4k_nim_exit(void)
 module_init(idl4k_nim_init);
 module_exit(idl4k_nim_exit);
 MODULE_LICENSE("GPL");
-MODULE_VERSION("119-report1-" __stringify(AXE_SIZE));
+MODULE_VERSION("119-matrix1-" __stringify(AXE_SIZE));
 #else
 static ssize_t start_dvb(struct file *file, const char __user *buf,
 			 size_t len, loff_t *pos)
