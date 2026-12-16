@@ -14,6 +14,7 @@ DROPBEAR="yes"
 # STV6120 baseband gain (legacy spelling, 0..16 dB in 2 dB steps)
 STV6210_BAMP="16dB"
 CROND="no"
+NAND_CHECK_DAYS="30"
 NFSD="no"
 #NFS_SHARE="server:/export"
 OSCAMD="no"

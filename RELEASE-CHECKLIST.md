@@ -101,6 +101,11 @@ Presence below does not establish runtime or command-line compatibility.
 
 ## Still required
 
+- [ ] Verify on-device NAND health after NTP sync with CROND off, including
+  syslog warnings, persistence across reboot and no scan on a read-only
+  mount. Coordinate the flash updater with /var/run/axe-nand.lock.
+  Host fixtures: `sh debug/test-nand-health.sh`.
+
 - [ ] .13: verify OSCam and USB serial aliases. Check both boards' BBT and ECC.
 - [ ] Repeat SCR -> JESS -> SCR without reboot on the release candidate.
   Verify lock, transport IDs, CC, PID continuity and concurrent recordings.

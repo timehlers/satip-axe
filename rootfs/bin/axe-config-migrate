@@ -47,6 +47,8 @@ convert() {
             print "KMODULES kept: supported USB serial, filesystem and NLS modules only" > report
         else if (key=="DEMUXTS_OLD")
             print "Legacy (kept, inactive): " key > report
+        else if (key=="NAND_CHECK_DAYS")
+            print "NAND_CHECK_DAYS kept: firmware health interval" > report
         else if (key=="STV6210_BAMP")
             print "STV6210_BAMP kept: STV6120 baseband gain" > report
         else if (key ~ /^(TELNETD|INETD)$/)

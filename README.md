@@ -10,6 +10,25 @@ tests used Astra 19.2°E only. Switching polarization and band on a Kathrein
 EXR 1512 worked, but this does not verify satellite selection via committed
 or uncommitted DiSEqC commands or Mini-DiSEqC (ToneBurst A/B).
 
+## NAND health
+
+After NTP synchronization the receiver checks once per UTC day whether
+a firmware scan is due. No cron service or external host is required.
+Set `NAND_CHECK_DAYS="30"` in the boot configuration (default 30 days,
+1..999, 0 disables automatic checks). Missed scans run in the background
+after synchronization. Automatic scans require writable JFFS2 data and
+are skipped in recovery mode. Both firmware slots are read only.
+
+`cat /mnt/data/satip-axe/nand-health` shows the last complete scan
+(Unix timestamp, then FW1 and FW2). Check `logread | grep axe-nand` for
+ECC and bad-block changes and CRC errors. ECC counts cover the entire
+slot, including unused space. The scan does not identify the active slot
+or repair firmware. An invalid unused slot can also trigger an alert.
+
+Manual `axe-nand check` or `axe-nand pages` (page diagnostics) does not
+update the automatic schedule. Exit codes: 0 clean, 1 complete with
+uncorrectable ECC or image errors, 2 incomplete or already running.
+
 ## Reporting receiver problems
 
 Run `axe-report` on the receiver while the problem is present, before

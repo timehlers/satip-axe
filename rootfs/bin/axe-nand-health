@@ -1,0 +1,77 @@
+#!/bin/sh
+# Called after a successful ntpd update. All scheduling uses UTC days.
+set -eu
+umask 077
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin LC_ALL=C
+run=/var/run/axe-time
+dir=/mnt/data/satip-axe
+state=$dir/nand-health
+cfg=/etc/axe-active.config
+warn() { logger -p daemon.warning -t axe-nand "$*" || :; }
+fail() { warn "$*"; exit 1; }
+[ -d "$run/ready" ] && [ -f /tmp/axe-profile-ready ] || exit 0
+exec 8>"$run/health.lock"
+flock -n 8 || exit 0
+now=$(date -u +%s)
+today=$((now / 86400))
+[ "$now" -ge 1577836800 ] || exit 0
+if [ -f "$run/health-day" ] && [ "$(cat "$run/health-day")" = "$today" ]; then
+    exit 0
+fi
+grep -q '^mtd:nand-data /mnt/data jffs2 rw,' /proc/mounts || exit 0
+[ -d "$dir" ] && [ ! -L "$dir" ] && [ ! -L "$state" ] || fail "Invalid health path"
+days=$(awk -F '"' '
+    /^[ \t]*NAND_CHECK_DAYS[ \t]*=/ {
+        if (++seen > 1 || $0 !~ /^[ \t]*NAND_CHECK_DAYS="(0|[1-9][0-9]?[0-9]?)"[ \t]*(#.*)?\r?$/) exit 1
+        days=$2
+    }
+    END { print (seen ? days : 30) }' "$cfg") || fail "Invalid NAND_CHECK_DAYS"
+[ "$days" != 0 ] || exit 0
+grep -q '^mtd2: 02000000 00020000 "nand-fw1"$' /proc/mtd &&
+    grep -q '^mtd3: 02000000 00020000 "nand-fw2"$' /proc/mtd ||
+    fail "Unexpected firmware partition layout"
+prev=/dev/null
+if [ -e "$state" ]; then
+    [ -f "$state" ] || fail "Invalid health file"
+    prev=$state
+    last=$(head -n 1 "$state")
+    case "$last" in
+        ''|0*|*[!0-9]*) warn "Invalid last scan timestamp" ;;
+        *) if [ "${#last}" = 10 ] && [ "$last" -le "$now" ] &&
+              [ "$((today - last / 86400))" -lt "$days" ]; then
+               echo "$today" > "$run/health-day"
+               exit 0
+           fi ;;
+    esac
+fi
+result=$run/health-result
+rc=0
+/bin/axe-nand check > "$result" 2>&1 || rc=$?
+[ "$rc" -le 1 ] || fail "Scan incomplete or busy; timestamp unchanged"
+awk 'NR==1 && $1=="/dev/mtd2ro" {a=1}
+     NR==2 && $1=="/dev/mtd3ro" {b=1}
+     END {exit !(a && b && NR==2)}' "$result" || fail "Missing slot results"
+priority=daemon.notice
+[ "$rc" = 0 ] || priority=daemon.err
+awk '
+    $1 ~ /^\/dev\/mtd[23]ro$/ {
+        for(i=2;i<=4;i++) {
+            split($i,f,"=")
+            if(FILENAME==ARGV[1]) old[$1,i]=f[2]
+            else if(($1,i) in old)
+                $i=$i sprintf("(%+d)",f[2]-old[$1,i])
+        }
+        if(FILENAME==ARGV[2]) print
+    }' "$prev" "$result" | while read -r line; do
+        level=$priority
+        case "$line" in
+            *"(+"*) [ "$rc" != 0 ] || level=daemon.warning ;;
+        esac
+        logger -p "$level" -t axe-nand "$line" || :
+    done
+echo "$today" > "$run/health-day"
+tmp=$(mktemp "$dir/.nand-health.XXXXXX") || fail "Cannot create health record"
+trap 'rm -f "$tmp"' EXIT
+{ date -u +%s && cat "$result"; } > "$tmp" &&
+    sync "$tmp" && mv -f "$tmp" "$state" && sync -f "$dir" ||
+    fail "Cannot persist scan results"

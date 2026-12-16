@@ -25,8 +25,9 @@ step|stratum|periodic|unsync)
             echo "$1 uptime=${up%.*}s" > "$state/event.$$"
             mv "$state/event.$$" "$state/status"
             if mkdir "$state/ready" 2>/dev/null; then
-                logger -t axe-time "first clock update: $1 uptime=${up%.*}s"
+                logger -t axe-time "first clock update: $1 uptime=${up%.*}s" || :
             fi
+            /bin/nice -n 19 /bin/axe-nand-health </dev/null >/dev/null 2>&1 &
             ;;
         unsync:*) echo unsynced > "$state/status" ;;
     esac
