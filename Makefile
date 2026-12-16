@@ -28,7 +28,7 @@ kernel: kernel-config $(payload)
 	cp kernel/modules/Kbuild kernel/modules/*.c out/modules/
 	$(MAKE) -C $(src) O=$(build) M=$(CURDIR)/out/modules modules
 
-packages := base tools admin editor minisatip sat nfs
+packages := base tools admin editor minisatip sat nfs openssl
 programs := $(patsubst tools/target/%.c,out/userspace/bin/%,$(wildcard tools/target/*.c))
 .PHONY: userspace release usb
 userspace: $(packages:%=out/pkg/%.done) $(programs)
