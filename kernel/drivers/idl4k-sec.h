@@ -6,6 +6,8 @@ static DEFINE_MUTEX(sec_lock);
 static struct dvb_frontend supply[4];
 static const u8 lnb_addr[] = { 0x08, 0x0a, 0x09, 0x0b };
 static u8 direct_volts[4], high_band, direct_failed;
+static u8 requested_volts[4], requested_high;
+static int (*init_orig)(struct dvb_frontend *);
 static bool sec_enabled, sec_jess;
 /* Worker must not block draining other tuners on a long demod search. */
 static u8 stream_locks;
@@ -88,6 +90,13 @@ static int sec_voltage(struct dvb_frontend *fe, enum fe_sec_voltage v)
 
 	mutex_lock(&sec_lock);
 	if (sec_enabled && sec_direct) {
+		if (sec_quattro) {
+			direct_mute(i);
+			requested_volts[i] = v == SEC_VOLTAGE_OFF ? 0 :
+					     v == SEC_VOLTAGE_13 ? 13 : 18;
+			mutex_unlock(&sec_lock);
+			return 0;
+		}
 		ret = direct_voltage(i, v);
 		pr_notice("AXE SEC voltage adapter=%d volts=%u rc=%d\n",
 			  i, direct_volts[i], ret);
@@ -116,6 +125,13 @@ static int sec_tone(struct dvb_frontend *fe, enum fe_sec_tone_mode tone)
 		int i = sec_index(fe);
 
 		direct_mute(i);
+		if (sec_quattro) {
+			requested_high &= ~BIT(i);
+			if (tone == SEC_TONE_ON)
+				requested_high |= BIT(i);
+			mutex_unlock(&sec_lock);
+			return 0;
+		}
 		ret = tone_orig(fe, tone);
 		if (ret) {
 			direct_failed |= BIT(i);
@@ -258,6 +274,8 @@ static int direct_send(int i, const u8 *bytes, u8 len, u8 mode)
 	if (!sec_enabled || !sec_direct || !direct_volts[i])
 		return -EACCES;
 	direct_mute(i);
+	if (sec_quattro)
+		return 0;
 	ret = sec_burst(i, bytes, len, mode);
 	/* Only conventional switch commands. Never log SCR/JESS payloads. */
 	if (len == 4) {
@@ -415,7 +433,18 @@ static enum dvbfe_search sec_search(struct dvb_frontend *fe)
 			WRITE_ONCE(tune_epoch[i], tune_epoch[i] + 1);
 			axe_dvr_cut(i, tune_epoch[i]);
 			mutex_unlock(&delivery_lock);
-			if (direct_volts[i] && !(direct_failed & BIT(i)))
+			if (sec_quattro && requested_volts[i]) {
+				int input = (requested_high & BIT(i) ? 0 : 2) +
+					    (requested_volts[i] == 13);
+				int shift = i & 1 ? 0 : 2;
+
+				mutex_lock(&nim_lock);
+				rf_pair[i / 2] &= ~(3 << shift);
+				rf_pair[i / 2] |= input << shift;
+				mutex_unlock(&nim_lock);
+				commanded |= BIT(i);
+				pr_notice("AXE quattro adapter=%d input=%d\n", i, input);
+			} else if (!sec_quattro && direct_volts[i] && !(direct_failed & BIT(i)))
 				commanded |= BIT(i);
 		}
 		if (!(commanded & BIT(i)))
@@ -457,13 +486,40 @@ static int sec_status(struct dvb_frontend *fe, enum fe_status *status)
 	return ret;
 }
 
+/* STV0900 init resets the tone generator even on a frontend reopen. */
+static int sec_init(struct dvb_frontend *fe)
+{
+	int ret;
+
+	mutex_lock(&sec_lock);
+	if (sec_quattro) {
+		int i = sec_index(fe);
+		u32 field = i & 1 ? F0900_P2_RST_HWARE : F0900_P1_RST_HWARE;
+		u8 addr = 0x68 + i / 2, value;
+
+		/* Same TS reset as stv0900_init, without disturbing another
+		 * demod using this connector's continuous tone. */
+		ret = nim_read(tuners[0].bus, addr, field >> 16, &value);
+		if (!ret) {
+			value |= field & 255;
+			ret = sec_write(addr, field >> 16, &value, 1);
+		}
+	} else {
+		ret = init_orig(fe);
+	}
+	mutex_unlock(&sec_lock);
+	return ret;
+}
+
 static void sec_install(struct dvb_frontend *fe, int i)
 {
 	if (!i) {
 		search_orig = fe->ops.search;
 		status_orig = fe->ops.read_status;
 		tone_orig = fe->ops.set_tone;
+		init_orig = fe->ops.init;
 	}
+	fe->ops.init = sec_init;
 	fe->ops.search = sec_search;
 	fe->ops.read_status = sec_status;
 	fe->ops.set_voltage = sec_voltage;
@@ -480,7 +536,11 @@ static int sec_off_locked(void)
 	if (sec_enabled) {
 		if (sec_direct) {
 			for (int i = 0; i < 4; i++) {
-				int rc = direct_voltage(i, SEC_VOLTAGE_OFF);
+				int rc;
+
+				if (sec_quattro)
+					tone_orig(frontends[i], SEC_TONE_OFF);
+				rc = direct_voltage(i, SEC_VOLTAGE_OFF);
 
 				if (rc && !ret)
 					ret = rc;
@@ -489,6 +549,7 @@ static int sec_off_locked(void)
 			high_band = direct_failed = 0;
 			mutex_lock(&nim_lock);
 			sec_direct = false;
+			sec_quattro = false;
 			mutex_unlock(&nim_lock);
 		} else {
 			ret = sec_power(SEC_VOLTAGE_OFF);
@@ -513,7 +574,7 @@ static ssize_t sec_control(struct file *file, const char __user *buf,
 {
 	char cmd[20], *cursor;
 	u8 selected[4] = {};
-	bool jess, direct;
+	bool jess, direct, quattro;
 	unsigned int seen = 0;
 	int ret = 0;
 
@@ -530,7 +591,8 @@ static ssize_t sec_control(struct file *file, const char __user *buf,
 		mutex_unlock(&sec_lock);
 		return ret ? ret : len;
 	}
-	direct = sysfs_streq(cmd, "direct");
+	quattro = sysfs_streq(cmd, "quattro");
+	direct = quattro || sysfs_streq(cmd, "direct");
 	jess = !strncmp(cmd, "jess:", 5);
 	cursor = cmd + (jess ? 5 : 0);
 	for (int i = 0; !direct && i < 4; i++) {
@@ -560,6 +622,9 @@ static ssize_t sec_control(struct file *file, const char __user *buf,
 		}
 		mutex_lock(&nim_lock);
 		sec_direct = direct;
+		sec_quattro = quattro;
+		rf_pair[0] = 1;
+		rf_pair[1] = 11;
 		mutex_unlock(&nim_lock);
 		memset(direct_volts, 0, sizeof(direct_volts));
 		memcpy(slots, selected, sizeof(slots));
@@ -568,6 +633,21 @@ static ssize_t sec_control(struct file *file, const char __user *buf,
 		sent = commanded = locked = searched = sec_error = 0;
 		WRITE_ONCE(stream_locks, 0);
 		sec_enabled = true;
+		if (quattro) {
+			memset(requested_volts, 0, sizeof(requested_volts));
+			requested_high = 0;
+			for (int i = 0; i < 4; i++) {
+				ret = direct_voltage(i, i & 1 ? SEC_VOLTAGE_13 : SEC_VOLTAGE_18);
+				if (!ret)
+					ret = tone_orig(frontends[i], i < 2 ? SEC_TONE_ON : SEC_TONE_OFF);
+				if (ret) {
+					sec_off_locked();
+					break;
+				}
+			}
+			if (!ret)
+				high_band = 3;
+		}
 	}
 	mutex_unlock(&sec_lock);
 	return ret ? ret : len;
@@ -577,7 +657,8 @@ static int sec_show(struct seq_file *m, void *unused)
 {
 	mutex_lock(&sec_lock);
 	if (sec_direct) {
-		seq_printf(m, "enabled=1 mode=direct volts=%u,%u,%u,%u high=%x sent=%u commanded=%x lock=%x rc=%d\n",
+		seq_printf(m, "enabled=1 mode=%s volts=%u,%u,%u,%u high=%x sent=%u commanded=%x lock=%x rc=%d\n",
+			   sec_quattro ? "quattro" : "direct",
 			   direct_volts[0], direct_volts[1], direct_volts[2], direct_volts[3],
 			   high_band, sent, commanded, locked, sec_error);
 		mutex_unlock(&sec_lock);

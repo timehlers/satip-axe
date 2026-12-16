@@ -131,7 +131,8 @@ static struct nim_chip tuners[2];
 /* Both P1 gates share SSC1. Never leave them open concurrently. */
 static DEFINE_MUTEX(nim_lock);
 static bool gate_fault;
-static bool sec_direct;
+static bool sec_direct, sec_quattro;
+static u8 rf_pair[2];
 
 /* STV6120 channel 1 is P1, channel 0 is P2. Both selectors share
  * register 9, so program the complete, fixed pair under nim_lock.
@@ -146,11 +147,20 @@ static int tuner_route(struct nim_chip *chip)
 	u8 check;
 	int ret;
 
+	if (sec_quattro) {
+		route[1] = rf_pair[chip->index];
+		route[2] |= BIT(2 + (route[1] >> 2)) | BIT(2 + (route[1] & 3));
+	}
 	ret = tuner_write(chip->bus, chip->addr, route, sizeof(route));
 	if (!ret)
 		ret = tuner_read(chip->bus, chip->addr, 9, &check);
 	if (!ret && check != route[1])
 		ret = -EIO;
+	if (!ret && sec_quattro) {
+		ret = tuner_read(chip->bus, chip->addr, 10, &check);
+		if (!ret && check != route[2])
+			ret = -EIO;
+	}
 	if (!ret)
 		chip->direct = sec_direct;
 	return ret;
@@ -320,7 +330,7 @@ static int tuner_access(struct nim_chip *chip, int path, u32 khz, u32 hz)
 			if (ret && chip->powered)
 				tuner_restore(chip);
 		}
-		if (!ret && chip->direct != sec_direct)
+		if (!ret && (chip->direct != sec_direct || sec_quattro))
 			ret = tuner_route(chip);
 		if (!ret)
 			ret = tuner_program(chip, path, khz, hz);
@@ -778,7 +788,7 @@ static void __exit idl4k_nim_exit(void)
 module_init(idl4k_nim_init);
 module_exit(idl4k_nim_exit);
 MODULE_LICENSE("GPL");
-MODULE_VERSION("119-matrix1-" __stringify(AXE_SIZE));
+MODULE_VERSION("119-quattro1-" __stringify(AXE_SIZE));
 #else
 static ssize_t start_dvb(struct file *file, const char __user *buf,
 			 size_t len, loff_t *pos)
