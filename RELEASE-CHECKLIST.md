@@ -36,6 +36,11 @@ gates on the final image, including a cold boot and restart without TTL.
   showed lock=0 and sec_send_errors stayed at zero. The positive reception
   script reported FAIL as expected. No concurrent FE4 stream was tested.
 
+- [x] Stage 119 USB direct1 (cpu10 path without DMA CC probes) + verified
+  mini119c RAM override: quad SCR on 1210/1420/1680/2040 MHz, 540 s,
+  23 FE4 retunes, 27 captures (VSSKTo). PASS without warnings, zero SEC
+  send errors, CPU busy 51.11%, TX 3013.1 MiB. Standard launcher restored.
+
 ## Evidence from .13
 
 - [x] Stage 119 USB boot: CFGVER 15, SSH, static IP, USB and NAND data RW,
@@ -59,7 +64,7 @@ gates on the final image, including a cold boot and restart without TTL.
   Verify lock, transport IDs, CC, PID continuity and concurrent recordings.
   Investigate any midstream loss (earlier Stage 119 SCR ZDF gap at 128 s).
   Check JESS PIN and high user bands on hardware. 13 V-only mode is not implemented.
-- [ ] Run extended quad recording with cpu10 + mini119c without DMA probes.
+- [ ] Recheck midstream losses on .13 without DMA CC probes on the final image.
   Earlier SCR run BPmnIK had an ARD video CC gap at 64 s and a multi-PID
   interruption in tagesschau24-9 at 11-12 s (PCR step 670 ms). Neither
   reproduced with probes; the source of the losses remains unknown.
