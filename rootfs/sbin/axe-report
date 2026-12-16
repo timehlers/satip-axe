@@ -33,12 +33,16 @@ for m in idl4k_nim axe_wdt_reset axe_flex_ro; do
     case "$m" in
         idl4k_nim) set -- bamp_db ;;
         axe_wdt_reset) set -- armed runtime pings ;;
-        axe_flex_ro) set -- data_rw all_rw verified_pages data_stats ;;
+        axe_flex_ro) set -- data_rw all_rw verified_pages data_stats nand_info ;;
     esac
     for key do
         p=/sys/module/$m/parameters/$key
         [ ! -r "$p" ] || echo "$m $key=$(value "$p")"
     done
+done
+for p in /sys/class/mtd/mtd[0-9]*; do
+    [ -d "$p" ] || continue
+    echo "${p##*/} corrected_bits=$(value "$p/corrected_bits") ecc_failures=$(value "$p/ecc_failures") bad_blocks=$(value "$p/bad_blocks")"
 done
 awk '$2=="/mnt/data" {split($4,a,","); print "data=" $3 "," a[1]}
      $3~/^nfs4?$/ {n++} $2~/^\/media\// {u++}

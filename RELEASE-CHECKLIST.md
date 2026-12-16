@@ -107,6 +107,21 @@ Presence below does not establish runtime or command-line compatibility.
   Host fixtures: `sh debug/test-nand-health.sh`.
 
 - [ ] .13: verify OSCam and USB serial aliases. Check both boards' BBT and ECC.
+- [ ] Compare `axe-report | grep -E 'nand_info=|^mtd[0-9]'` on .3 and .13
+  after USB boot. ONFI 0 means no parsed ONFI data; required 0/0 means
+  unknown. ECC pairs are correctable bits / bytes. Counters reflect reads
+  since registration, not a full scan or a count of unique damaged cells.
+
+  Keep the boot format unchanged. ID 2cf1809502 is required for RW and
+  suggests optional Micron on-die ECC. Legacy a9397ccf nand_base.c excludes
+  IDL4K from automatic activation. Linux 6.12 nand_micron.c tests by toggling
+  the feature; FLEX does not allow this. U-Boot rev47 booted our Hamming
+  FW2 (1/256, OOB 40..63); stronger format support is unverified.
+  Micron 4/512 uses OOB 8..15 in each 16-byte section, conflicting with
+  the existing JFFS2 marker at 2..9. For a future data-only migration,
+  evaluate software BCH on a disposable image with separate ECC handling
+  (one shared chip today), preserving boot partitions, BBT and bad-block
+  markers. Require backup, restore and rollback tests before hardware use.
 - [ ] Repeat SCR -> JESS -> SCR without reboot on the release candidate.
   Verify lock, transport IDs, CC, PID continuity and concurrent recordings.
   Investigate any midstream loss (earlier Stage 119 SCR ZDF gap at 128 s).

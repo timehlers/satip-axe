@@ -56,6 +56,16 @@ static int get_stats(char *buf, const struct kernel_param *kp)
 static const struct kernel_param_ops stats_ops = { .get = get_stats };
 module_param_cb(data_stats, &stats_ops, NULL, 0400);
 
+/* Snapshot only the scan result. Reporting must not issue NAND commands. */
+static char nand_info[160];
+
+static int get_nand_info(char *buf, const struct kernel_param *kp)
+{
+	return scnprintf(buf, PAGE_SIZE, "%s\n", nand_info);
+}
+static const struct kernel_param_ops info_ops = { .get = get_nand_info };
+module_param_cb(nand_info, &info_ops, NULL, 0400);
+
 /* Master callbacks receive absolute offsets. Never span partition boundaries. */
 static bool allowed_range(u64 start, u64 len)
 {
@@ -372,6 +382,7 @@ static int __init flex_init(void)
 {
 	struct mtd_info *mtd = nand_to_mtd(&flash);
 	struct mtd_oob_region ecc, free;
+	const struct nand_ecc_props *req;
 	int ret;
 
 	if (all_rw)
@@ -410,6 +421,13 @@ static int __init flex_init(void)
 	ret = nand_scan(&flash, 1);
 	if (ret)
 		goto unmap;
+	req = nanddev_get_ecc_requirements(&flash.base);
+	scnprintf(nand_info, sizeof(nand_info),
+		  "id=%*phN onfi=%u bits_per_cell=%u required=%u/%u active=%u/%u",
+		  (int)flash.id.len, flash.id.data,
+		  flash.parameters.onfi ? flash.parameters.onfi->version : 0,
+		  nanddev_bits_per_cell(&flash.base), req->strength, req->step_size,
+		  flash.ecc.strength, flash.ecc.size);
 	pr_info("AXE FLEX BBT pages=%d/%d ECC=%u/%u\n", primary.pages[0],
 		mirror.pages[0], flash.ecc.strength, flash.ecc.size);
 	if (!!(mtd->flags & MTD_WRITEABLE) != data_rw || flash.ecc.size != 256 ||
