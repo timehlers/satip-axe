@@ -11,6 +11,11 @@ gates on the final image, including a cold boot and restart without TTL.
   video on each adapter. Four concurrent streams, 11 retunes, 15 captures,
   270 s, no test warnings or PID exhaustion in the supplied log.
 
+- [x] Stage 119 USB direct1: NAND 20 settings without -u survived sync and
+  reboot. FE1 on LNB1, Astra 19.2 E: six 20 s captures (ARD, ZDF, 3sat,
+  SPORT1, RTL, ARD). All four levels, expected IF and TSID, 692950 packets,
+  no CC, sync, header or SEC errors. ARD to ZDF kept sent=4.
+
 ## Evidence from .13
 
 - [x] Stage 119 USB boot: CFGVER 15, SSH, static IP, USB and NAND data RW,
@@ -38,8 +43,8 @@ gates on the final image, including a cold boot and restart without TTL.
   Earlier SCR run BPmnIK had an ARD video CC gap at 64 s and a multi-PID
   interruption in tagesschau24-9 at 11-12 s (PCR step 670 ms). Neither
   reproduced with probes; the source of the losses remains unknown.
-- [ ] Hardware validation of 119-direct1 (no -u or -j): verify each input
-  separately, then four independent feeds. Check H/V and low/high tone.
+- [ ] Conventional SAT (no -u or -j): verify FE2-4 separately, then four
+  independent feeds. Check H/V and low/high tone.
   Retune within the same
   band and across bands, close one FE and check CC on all three peers.
   Confirm voltage off at shutdown. Repeat SCR and JESS on the same build.
