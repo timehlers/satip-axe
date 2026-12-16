@@ -75,6 +75,12 @@ Presence below does not establish runtime or command-line compatibility.
   links: dropbear, dbclient, dropbearkey, dropbearconvert and scp.
 - [x] compat1: verified /sbin/{dropbear,senddsq,minisatip}, /usr/bin/{scp,
   dropbearkey,openssl} and all 24 minisatip web assets in the USB image.
+- [x] Port build 25 axe-settings and i2c_mangle gain mapping to STV6120
+  registers 0x01/0x0b. Host tests: `sh debug/test-gain.sh` and
+  `sh debug/test-report.sh`. Previous stage 119 reception tests used
+  fixed 16 dB even when the configuration requested 0 dB.
+- [ ] Run `ssh root@RECEIVER sh < debug/check-userspace.sh` on the next
+  image. Verify .13 at 0 dB, warm module reload and concurrent reception.
 - [ ] Test status.html, satfinder.html, launcher restart, RAM overrides,
   openssl version and legacy custom scripts on SH4.
 - [ ] Review which axehelper
