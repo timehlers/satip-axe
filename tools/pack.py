@@ -17,11 +17,11 @@ def main():
     raw = args.image.read_bytes()
     if len(raw) >= 0x84000000 - 0x81000000:
         parser.error("raw image overlaps USB staging address")
-    for marker in (b"AXE STAGE 118: /init running", b"AXE STx7108: CPU idle polling",
+    for marker in (b"AXE STAGE 119: /init running", b"AXE STx7108: CPU idle polling",
                    b"idl4k-nim.ko\0", b"stv0900.ko\0", b"minisatip.gz\0", b"oscamd\0"):
         if marker not in raw:
             parser.error(f"missing image marker: {marker!r}")
-    name = b"AXE Linux 6.12.122 IDL4K 118"
+    name = b"AXE Linux 6.12.122 IDL4K 119"
     payload = gzip.compress(raw, compresslevel=9, mtime=0)
     header = bytearray(struct.pack(
         ">7I4B32s", 0x27051956, 0, 0, len(payload), 0x81000000, 0x81001000,

@@ -743,7 +743,7 @@ static void __exit idl4k_nim_exit(void)
 module_init(idl4k_nim_init);
 module_exit(idl4k_nim_exit);
 MODULE_LICENSE("GPL");
-MODULE_VERSION("118-jess-" __stringify(AXE_SIZE));
+MODULE_VERSION("119-jess-" __stringify(AXE_SIZE));
 #else
 static ssize_t start_dvb(struct file *file, const char __user *buf,
 			 size_t len, loff_t *pos)
