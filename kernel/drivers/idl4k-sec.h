@@ -13,8 +13,10 @@ static DEFINE_MUTEX(delivery_lock);
 static u8 slots[4], commanded, locked;
 static unsigned int sent;
 static unsigned int send_errors;
+static unsigned int b0_completions;
 static int last_send_rc, last_send_adapter = -1;
 module_param_named(sec_send_errors, send_errors, uint, 0444);
+module_param_named(sec_b0_completions, b0_completions, uint, 0444);
 module_param_named(sec_last_adapter, last_send_adapter, int, 0444);
 module_param_named(sec_last_send_rc, last_send_rc, int, 0444);
 /* Only a successful search qualifies a command for status-only recovery. */
@@ -150,12 +152,24 @@ static int sec_burst(int adapter, const u8 *bytes, u8 len)
 	}
 	pr_notice("AXE SEC trace adapter=%d before=%02x samples=%*ph\n",
 		  adapter, before, polls, samples);
-	/* Keep busy-phase flags in the trace, judge the completed burst. */
 	if (tx & F0900_P1_TX_IDLE) {
-		if (!(tx & (F0900_P1_TX_FAIL | F0900_P1_TXFIFO_BYTES)))
-			return 0;
-		step = (tx & F0900_P1_TX_FAIL) ? "tx-fail" : "tx-not-empty";
-		goto failed;
+		if (tx & (F0900_P1_FIFO_FULL | F0900_P1_TXFIFO_BYTES)) {
+			step = "tx-not-empty";
+			goto failed;
+		}
+		if (tx & F0900_P1_TX_FAIL) {
+			if (!(tx & F0900_P1_GAP_BURST)) {
+				step = "tx-fail";
+				goto failed;
+			}
+			/* 0xb0 also occurs on verified transponder changes.
+			 * Allow the normal demod search, without assuming lock.
+			 */
+			b0_completions++;
+			pr_notice("AXE SEC B0 adapter=%d epoch=%u count=%u\n",
+				  adapter, tune_epoch[adapter], b0_completions);
+		}
+		return 0;
 	}
 	step = "tx-timeout";
 	ret = -ETIMEDOUT;
