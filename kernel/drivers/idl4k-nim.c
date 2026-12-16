@@ -743,7 +743,7 @@ static void __exit idl4k_nim_exit(void)
 module_init(idl4k_nim_init);
 module_exit(idl4k_nim_exit);
 MODULE_LICENSE("GPL");
-MODULE_VERSION("119-sec7-" __stringify(AXE_SIZE));
+MODULE_VERSION("119-cpu9-" __stringify(AXE_SIZE));
 #else
 static ssize_t start_dvb(struct file *file, const char __user *buf,
 			 size_t len, loff_t *pos)
@@ -806,6 +806,7 @@ static u32 transport_clock(void __iomem *a, unsigned int id)
 
 enum { TP_RECORDS = 64, TP_STRIDE = 200, TP_INPUT = TP_RECORDS * TP_STRIDE };
 enum { GUARD_BYTES = 64, OUTPUT_OFFSET = TP_INPUT + GUARD_BYTES };
+enum { PID_OFFSET = ALIGN(OUTPUT_OFFSET, 4096), RING_SIZE = TP_OUTPUT + GUARD_BYTES };
 
 #include "quad-combo.h"
 
@@ -817,6 +818,8 @@ struct stfe_test {
 	void __iomem *s, *nodes;
 	bool unsafe;
 	u8 *output[4];
+	struct device *dma_dev;
+	dma_addr_t out_bus[4];
 	u32 consumed[4];
 	u32 peak[4], offset[4], skipped[4], full[4];
 };
@@ -831,7 +834,7 @@ static int quad_test(struct stfe_test *st)
 		.id = PLATFORM_DEVID_NONE,
 		.dma_mask = DMA_BIT_MASK(32),
 	};
-	enum { TABLE = ALIGN(OUTPUT_OFFSET + TP_OUTPUT + GUARD_BYTES, 4096),
+	enum { TABLE = PID_OFFSET,
 	       SIZE = TABLE + 4096 };
 	bool retain = false;
 	struct platform_device *pdev;
@@ -845,6 +848,7 @@ static int quad_test(struct stfe_test *st)
 	ret = dma_set_mask_and_coherent(&pdev->dev, DMA_BIT_MASK(32));
 	if (ret)
 		goto out;
+	st->dma_dev = &pdev->dev;
 	for (i = 0; i < 4; i++) {
 		u32 start, end;
 
@@ -860,7 +864,21 @@ static int quad_test(struct stfe_test *st)
 			goto out;
 		}
 		st->admit[i] = cpu[i] + TABLE;
-		st->output[i] = cpu[i] + OUTPUT_OFFSET;
+		st->output[i] = dma_alloc_noncoherent(st->dma_dev, RING_SIZE,
+				&st->out_bus[i], DMA_BIDIRECTIONAL, GFP_KERNEL);
+		if (!st->output[i]) {
+			ret = -ENOMEM;
+			goto out;
+		}
+		if (!IS_ALIGNED(st->out_bus[i], 64) || st->out_bus[i] < 0x70000000 ||
+		    st->out_bus[i] > 0x80000000U - RING_SIZE ||
+		    !dma_need_sync(st->dma_dev, st->out_bus[i])) {
+			ret = -ERANGE;
+			goto out;
+		}
+		memset(st->output[i], 0xa0 + i, RING_SIZE);
+		dma_sync_single_for_device(st->dma_dev, st->out_bus[i], RING_SIZE,
+					   DMA_BIDIRECTIONAL);
 		start = bus[i];
 		end = start + SIZE - 1;
 		for (j = 0; j < i; j++)
@@ -877,7 +895,7 @@ static int quad_test(struct stfe_test *st)
 			goto out;
 		}
 		pr_notice("AXE DMA channel=%d in=%08x out=%08x\n", i,
-			  (u32)bus[i], (u32)bus[i] + OUTPUT_OFFSET);
+			  (u32)bus[i], (u32)st->out_bus[i]);
 	}
 	for (i = 0; i < 4; i++)
 		memset(st->admit[i], 0, 4096);
@@ -889,12 +907,19 @@ static int quad_test(struct stfe_test *st)
 	}
 	mb();
 	for (i = 0; i < 4; i++)
+		dma_sync_single_for_cpu(st->dma_dev, st->out_bus[i], RING_SIZE,
+					DMA_BIDIRECTIONAL);
+	for (i = 0; i < 4; i++)
 		if (memchr_inv(cpu[i] + TP_INPUT, 0xa0 + i, GUARD_BYTES) ||
 		    memchr_inv(st->output[i] + TP_OUTPUT, 0xa0 + i, GUARD_BYTES)) {
 			pr_err("AXE DMA guard damaged channel=%d\n", i);
 			ret = -EIO;
 		}
 out:
+	for (i = 0; i < 4; i++)
+		if (st->output[i])
+			dma_free_noncoherent(st->dma_dev, RING_SIZE, st->output[i],
+					     st->out_bus[i], DMA_BIDIRECTIONAL);
 	for (i = 0; i < 4; i++)
 		if (cpu[i])
 			dma_free_coherent(&pdev->dev, SIZE, cpu[i], bus[i]);
@@ -1164,6 +1189,26 @@ static void check_dreq(struct stfe_test *st, void __iomem *r, int ch,
 #include "quad-runs.h"
 #include "quad-batch.h"
 
+/* XP70 is the sole writer. SH4 purges L1/L2 when returning the range
+ * to the device. Include both partial lines on every handoff.
+ */
+static void cached_batch(struct stfe_test *st, int ch, u32 off, int count)
+{
+	while (count) {
+		int n = min_t(int, count, (TP_OUTPUT - off) / TS_BYTES);
+		u32 start = round_down(off, 32U);
+		u32 len = ALIGN(off + n * TS_BYTES, 32) - start;
+
+		dma_sync_single_range_for_cpu(st->dma_dev, st->out_bus[ch],
+					      start, len, DMA_BIDIRECTIONAL);
+		quad_batch(ch, st->output[ch], off, n);
+		dma_sync_single_range_for_device(st->dma_dev, st->out_bus[ch],
+						 start, len, DMA_BIDIRECTIONAL);
+		count -= n;
+		off = 0;
+	}
+}
+
 static int drain_channel(struct stfe_test *st, void __iomem *r, int ch, bool final)
 {
 	void __iomem *b = r + 0x9020 + 32 * ch;
@@ -1190,7 +1235,7 @@ static int drain_channel(struct stfe_test *st, void __iomem *r, int ch, bool fin
 			      !(READ_ONCE(stream_locks) & BIT(a))))
 			g->discarded += n;
 		else
-			quad_batch(ch, st->output[ch], off, n);
+			cached_batch(st, ch, off, n);
 		mutex_unlock(&delivery_lock);
 		mb();
 		writel(qwp, b + 8);
@@ -1475,7 +1520,7 @@ static int tp_cycle(struct tp_test *t, int irq, const dma_addr_t *bus,
 	for (ch = 0; ch < 4; ch++) {
 		void __iomem *base = s + 0x800 + 4 * ch;
 		void __iomem *setup = s + 0x40 * ch + 0xc;
-		u32 addr = bus[ch] + ALIGN(OUTPUT_OFFSET + TP_OUTPUT + GUARD_BYTES, 4096);
+		u32 addr = bus[ch] + PID_OFFSET;
 
 		ret = axe_dreq(s, ch);
 		if (ret)
@@ -1707,7 +1752,7 @@ static int tp_quad(struct tp_test *t, int irq, const dma_addr_t *bus,
 	    readl(r + 0x38) != 32 || readl(r + 0x94) != 0x18c0)
 		return -EINVAL;
 	for (ch = 0; ch < 4; ch++) {
-		ret = tp_bind(r, ch, bus[ch] + OUTPUT_OFFSET);
+		ret = tp_bind(r, ch, st->out_bus[ch]);
 		if (ret) {
 			pr_err("AXE LIVE bind failed ch=%d\n", ch);
 			return ret;
