@@ -39,7 +39,7 @@ out/pkg/%.done: packages/%.sh packages/build.sh packages/sources
 
 out/pkg/base.done: configs/busybox.config $(wildcard patches/busybox*.patch)
 out/pkg/tools.done: configs/dropbear.h
-out/pkg/minisatip.done: patches/minisatip-pid-lookup.patch patches/minisatip-stream-batching.patch
+out/pkg/minisatip.done: patches/minisatip-pid-lookup.patch patches/minisatip-stream-batching.patch patches/minisatip-pmt-index.patch
 out/pkg/nfs.done: patches/nfs-utils-musl.patch
 
 out/userspace/bin/%: tools/target/%.c | prepare

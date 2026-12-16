@@ -1,0 +1,69 @@
+--- a/src/pmt.cpp
++++ b/src/pmt.cpp
+@@ -1129,8 +1129,26 @@
+     return 0;
+ }
+
++// Snapshot slot indices, not pointers. Zero means absent; PID 8192 is valid.
++class ActivePidIndex {
++    static_assert(MAX_PIDS <= 255);
++    SPid *base;
++    uint8_t slots[8193] = {};
++
++  public:
++    explicit ActivePidIndex(adapter *ad) : base(ad->pids) {
++        for (int i = 0; i < MAX_PIDS; ++i)
++            if (base[i].flags == PID_STATE_ACTIVE && unsigned(base[i].pid) <= 8192)
++                slots[base[i].pid] = static_cast<uint8_t>(i + 1);
++    }
++
++    SPid *operator[](unsigned pid) const {
++        return pid <= 8192 && slots[pid] ? &base[slots[pid] - 1] : nullptr;
++    }
++};
++
+ // Start needs own pid + AV; a running PMT stays candidate on AV alone.
+-static int is_start_candidate(adapter *ad, SPid **pids, SPMT *pmt) {
++static int is_start_candidate(adapter *ad, const ActivePidIndex &pids, SPMT *pmt) {
+     SPid *pp = pids[pmt->pid];
+     if (pmt->state != PMT_RUNNING && !pid_subscribed(ad, pp))
+         return 0;
+@@ -1141,7 +1159,7 @@
+ }
+
+ // True when the PMT owns at least one subscribed audio/video pid.
+-static int holds_av_claim(adapter *ad, SPid **pids, SPMT *pmt) {
++static int holds_av_claim(adapter *ad, const ActivePidIndex &pids, SPMT *pmt) {
+     for (const auto &sp : pmt->stream_pids) {
+         if (!sp.is_audio && !sp.is_video)
+             continue;
+@@ -1264,16 +1282,12 @@
+ // Earliest subscriber wins each pid, highest completeness breaks
+ // order ties; full ties keep the holder (#1515).
+ void pmt_pid_updated_pids(adapter *ad) {
++    if (!ad->active_pmts)
++        return;
+     int i;
+-    SPid *pids[8193];
++    const ActivePidIndex pids(ad);
+     SPmtChoice ch[MAX_PMT_FOR_ADAPTER];
+     int nch = 0;
+-    memset(pids, 0, sizeof(pids));
+-
+-    for (i = 0; i < MAX_PIDS; i++)
+-        if (ad->pids[i].flags == PID_STATE_ACTIVE) {
+-            pids[ad->pids[i].pid] = ad->pids + i;
+-        }
+     for (i = 0; i < ad->active_pmts; i++) {
+         SPMT *pmt = get_pmt(ad->active_pmt[i]);
+         if (pmt)
+@@ -1298,7 +1312,8 @@
+     };
+     // Sort by order, then completeness, then drop later members
+     // duplicating an earlier stream set (stable keeps ties listed).
+-    std::stable_sort(ch, ch + nch,
++    if (nch > 1)
++        std::stable_sort(ch, ch + nch,
+                      [&](const SPmtChoice &lhs, const SPmtChoice &rhs) {
+                          return choice_outranks(lhs.order, pct_of(lhs.pmt),
+                                                 rhs.order, pct_of(rhs.pmt));
