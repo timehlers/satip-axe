@@ -118,7 +118,7 @@ struct nim_chip {
 	struct i2c_adapter *bus;
 	int index;
 	u8 addr, saved;
-	bool powered, ready;
+	bool powered, ready, direct;
 	u32 khz[2], bw[2];
 	int error[2];
 	int (*sleep)(struct dvb_frontend *);
@@ -131,6 +131,30 @@ static struct nim_chip tuners[2];
 /* Both P1 gates share SSC1. Never leave them open concurrently. */
 static DEFINE_MUTEX(nim_lock);
 static bool gate_fault;
+static bool sec_direct;
+
+/* STV6120 channel 1 is P1, channel 0 is P2. Both selectors share
+ * register 9, so program the complete, fixed pair under nim_lock.
+ */
+static int tuner_route(struct nim_chip *chip)
+{
+	u8 first = sec_direct ? 2 * chip->index : 0;
+	u8 second = sec_direct ? first + 1 : 0;
+	u8 base = chip->index ? (sec_direct ? 3 : 0) : 1;
+	u8 route[] = { 9, base | (first << 4) | (second << 2),
+		       chip->index ? (sec_direct ? 0x33 : chip->saved | 0x37) : 0x0f };
+	u8 check;
+	int ret;
+
+	ret = tuner_write(chip->bus, chip->addr, route, sizeof(route));
+	if (!ret)
+		ret = tuner_read(chip->bus, chip->addr, 9, &check);
+	if (!ret && check != route[1])
+		ret = -EIO;
+	if (!ret)
+		chip->direct = sec_direct;
+	return ret;
+}
 
 static int tuner_start(struct nim_chip *chip)
 {
@@ -147,17 +171,20 @@ static int tuner_start(struct nim_chip *chip)
 	if (ret)
 		return ret;
 	chip->powered = true;
-	ret = tuner_write(bus, addr, board, second ? 2 : sizeof(board));
+	ret = tuner_write(bus, addr, board, second && !sec_direct ? 2 : sizeof(board));
 	if (second) {
-		matrix[1] = 0;
-		matrix[2] = chip->saved | 0x37;
+		matrix[1] = sec_direct ? 0x0b : 0;
+		matrix[2] = sec_direct ? 0x30 : chip->saved | 0x37;
 	}
 	if (!ret)
-		ret = tuner_write(bus, addr, matrix, second ? 3 : sizeof(matrix));
-	if (!ret && !second)
+		ret = tuner_write(bus, addr, matrix, second && !sec_direct ? 3 : sizeof(matrix));
+	if (!ret && (!second || sec_direct))
 		ret = tuner_write(bus, addr, init, sizeof(init));
-	if (!ret && !second)
+	if (!ret && !second && !sec_direct)
 		ret = tuner_write(bus, addr, power, sizeof(power));
+	chip->direct = false;
+	if (!ret && sec_direct)
+		ret = tuner_route(chip);
 	return ret;
 }
 
@@ -293,6 +320,8 @@ static int tuner_access(struct nim_chip *chip, int path, u32 khz, u32 hz)
 			if (ret && chip->powered)
 				tuner_restore(chip);
 		}
+		if (!ret && chip->direct != sec_direct)
+			ret = tuner_route(chip);
 		if (!ret)
 			ret = tuner_program(chip, path, khz, hz);
 	}
@@ -743,7 +772,7 @@ static void __exit idl4k_nim_exit(void)
 module_init(idl4k_nim_init);
 module_exit(idl4k_nim_exit);
 MODULE_LICENSE("GPL");
-MODULE_VERSION("119-cpu10-" __stringify(AXE_SIZE));
+MODULE_VERSION("119-direct1-" __stringify(AXE_SIZE));
 #else
 static ssize_t start_dvb(struct file *file, const char __user *buf,
 			 size_t len, loff_t *pos)

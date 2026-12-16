@@ -1,9 +1,11 @@
 /* SPDX-License-Identifier: GPL-2.0 */
-/* IDL4K: the four logical frontends share the first P1 SEC output. */
+/* SCR/JESS share P1. Conventional cables each have their own SEC path. */
 #include "lnbh24.h"
 
 static DEFINE_MUTEX(sec_lock);
-static struct dvb_frontend supply;
+static struct dvb_frontend supply[4];
+static const u8 lnb_addr[] = { 0x08, 0x0a, 0x09, 0x0b };
+static u8 direct_volts[4], high_band, direct_failed;
 static bool sec_enabled, sec_jess;
 /* Worker must not block draining other tuners on a long demod search. */
 static u8 stream_locks;
@@ -28,9 +30,47 @@ static enum dvbfe_search (*search_orig)(struct dvb_frontend *);
 static int (*status_orig)(struct dvb_frontend *, enum fe_status *);
 static int (*tone_orig)(struct dvb_frontend *, enum fe_sec_tone_mode);
 
+static int sec_index(struct dvb_frontend *fe)
+{
+	struct nim_chip *chip = fe->tuner_priv;
+	int i = chip->index * 2;
+
+	return i + (fe != frontends[i]);
+}
+
+static void direct_mute(int i)
+{
+	commanded &= ~BIT(i);
+	searched &= ~BIT(i);
+	locked &= ~BIT(i);
+	WRITE_ONCE(stream_locks, commanded & locked);
+}
+
+static int direct_voltage(int i, enum fe_sec_voltage v)
+{
+	int ret;
+
+	direct_mute(i);
+	direct_failed &= ~BIT(i);
+	if (v == SEC_VOLTAGE_OFF)
+		high_band &= ~BIT(i);
+	ret = supply[i].ops.set_voltage(&supply[i], v);
+	if (ret) {
+		direct_failed |= BIT(i);
+		sec_error = ret;
+		if (supply[i].ops.set_voltage(&supply[i], SEC_VOLTAGE_OFF))
+			return ret;
+		v = SEC_VOLTAGE_OFF;
+	}
+	direct_volts[i] = v == SEC_VOLTAGE_OFF ? 0 : v == SEC_VOLTAGE_13 ? 13 : 18;
+	if (i == 0)
+		volts = v;
+	return ret;
+}
+
 static int sec_power(enum fe_sec_voltage v)
 {
-	int ret = supply.ops.set_voltage(&supply, v);
+	int ret = supply[0].ops.set_voltage(&supply[0], v);
 
 	if (!ret)
 		volts = v;
@@ -44,9 +84,18 @@ static int sec_power(enum fe_sec_voltage v)
 
 static int sec_voltage(struct dvb_frontend *fe, enum fe_sec_voltage v)
 {
-	int ret;
+	int i = sec_index(fe), ret;
 
 	mutex_lock(&sec_lock);
+	if (sec_enabled && sec_direct) {
+		ret = direct_voltage(i, v);
+		mutex_unlock(&sec_lock);
+		return ret;
+	}
+	if (i) {
+		mutex_unlock(&sec_lock);
+		return v == SEC_VOLTAGE_OFF ? 0 : -EACCES;
+	}
 	ret = sec_enabled ? sec_power(v) : (v == SEC_VOLTAGE_OFF ? 0 : -EACCES);
 	if (ret && sec_enabled) {
 		sec_error = ret;
@@ -60,10 +109,25 @@ static int sec_tone(struct dvb_frontend *fe, enum fe_sec_tone_mode tone)
 {
 	int ret;
 
-	if (tone != SEC_TONE_OFF)
-		return -EOPNOTSUPP;
 	mutex_lock(&sec_lock);
-	ret = tone_orig(fe, tone);
+	if (sec_enabled && sec_direct) {
+		int i = sec_index(fe);
+
+		direct_mute(i);
+		ret = tone_orig(fe, tone);
+		if (ret) {
+			direct_failed |= BIT(i);
+			sec_error = ret;
+		} else {
+			high_band &= ~BIT(i);
+			if (tone == SEC_TONE_ON)
+				high_band |= BIT(i);
+		}
+	} else if (tone != SEC_TONE_OFF) {
+		ret = -EOPNOTSUPP;
+	} else {
+		ret = sec_index(fe) ? 0 : tone_orig(fe, tone);
+	}
 	mutex_unlock(&sec_lock);
 	return ret;
 }
@@ -83,15 +147,19 @@ static int sec_write(u8 addr, u16 reg, const u8 *buf, int n)
 
 /* Equivalent to the legacy NOREPSTART sequence: STOP between writes,
  * with no other I2C client allowed to observe FIFO addressing mode. */
-static int sec_burst(int adapter, const u8 *bytes, u8 len)
+static int sec_burst(int adapter, const u8 *bytes, u8 len, u8 mode)
 {
 	struct i2c_adapter *bus = tuners[0].bus;
+	int port = sec_direct ? adapter : 0;
+	u8 addr = 0x68 + port / 2;
+	u16 control = port & 1 ? R0900_P2_DISTXCTL : R0900_P1_DISTXCTL;
+	u16 status = port & 1 ? R0900_P2_DISTXSTATUS : R0900_P1_DISTXSTATUS;
 	u8 select[] = { 0xf1, 0x29, 9 }, restore[] = { 0xf1, 0x29, 8 };
-	u8 fifo[7] = { 0xf1, 0xa7 };
+	u8 fifo[7] = { 0xf1, port & 1 ? 0x97 : 0xa7 };
 	struct i2c_msg msg[] = {
-		{ .addr = 0x68, .buf = select, .len = sizeof(select) },
-		{ .addr = 0x68, .buf = fifo, .len = 2 + len },
-		{ .addr = 0x68, .buf = restore, .len = sizeof(restore) },
+		{ .addr = addr, .buf = select, .len = sizeof(select) },
+		{ .addr = addr, .buf = fifo, .len = 2 + len },
+		{ .addr = addr, .buf = restore, .len = sizeof(restore) },
 	};
 	u8 cfg = 0, tx = 0, ctl = 0;
 	u8 before, samples[20];
@@ -99,26 +167,26 @@ static int sec_burst(int adapter, const u8 *bytes, u8 len)
 	const u8 mask = (F0900_P1_DISTX_MODE | F0900_P1_DISEQC_RESET) & 255;
 	int ret, back, select_rc, fifo_rc = 0, polls = 0;
 
-	ret = nim_read(bus, 0x68, R0900_I2CCFG, &cfg);
+	ret = nim_read(bus, addr, R0900_I2CCFG, &cfg);
 	if (ret || cfg != 8)
 		goto failed;
 	step = "ctl-read";
-	ret = nim_read(bus, 0x68, R0900_P1_DISTXCTL, &ctl);
+	ret = nim_read(bus, addr, control, &ctl);
 	if (ret)
 		goto failed;
-	if ((ctl & mask) != STV0900_DISEQC_2_3_PWM) {
-		ctl = (ctl & ~mask) | STV0900_DISEQC_2_3_PWM;
+	if ((ctl & mask) != mode) {
+		ctl = (ctl & ~mask) | mode;
 		step = "ctl-write";
-		ret = sec_write(0x68, R0900_P1_DISTXCTL, &ctl, 1);
+		ret = sec_write(addr, control, &ctl, 1);
 		if (ret)
 			goto failed;
 		step = "ctl-verify";
-		ret = nim_read(bus, 0x68, R0900_P1_DISTXCTL, &ctl);
-		if (ret || (ctl & mask) != STV0900_DISEQC_2_3_PWM)
+		ret = nim_read(bus, addr, control, &ctl);
+		if (ret || (ctl & mask) != mode)
 			goto failed;
 	}
 	step = "tx-before";
-	ret = nim_read(bus, 0x68, R0900_P1_DISTXSTATUS, &before);
+	ret = nim_read(bus, addr, status, &before);
 	if (ret)
 		goto failed;
 	memcpy(fifo + 2, bytes, len);
@@ -136,12 +204,12 @@ static int sec_burst(int adapter, const u8 *bytes, u8 len)
 		return -EIO;
 	}
 	step = "cfg-after";
-	ret = nim_read(bus, 0x68, R0900_I2CCFG, &cfg);
+	ret = nim_read(bus, addr, R0900_I2CCFG, &cfg);
 	if (ret || cfg != 8)
 		goto failed;
 	while (polls < ARRAY_SIZE(samples)) {
 		msleep(5);
-		ret = nim_read(bus, 0x68, R0900_P1_DISTXSTATUS, &tx);
+		ret = nim_read(bus, addr, status, &tx);
 		if (ret) {
 			step = "tx-read";
 			goto failed;
@@ -179,6 +247,38 @@ failed:
 	return ret ?: -EIO;
 }
 
+static int direct_send(int i, const u8 *bytes, u8 len, u8 mode)
+{
+	int ret;
+
+	if (!sec_enabled || !sec_direct || !direct_volts[i])
+		return -EACCES;
+	direct_mute(i);
+	ret = sec_burst(i, bytes, len, mode);
+	if (ret) {
+		direct_failed |= BIT(i);
+		sec_error = last_send_rc = ret;
+		last_send_adapter = i;
+		send_errors++;
+	} else {
+		sent++;
+	}
+	return ret;
+}
+
+static int sec_mini(struct dvb_frontend *fe, enum fe_sec_mini_cmd burst)
+{
+	u8 byte = burst == SEC_MINI_A ? 0 : 0xff;
+	int ret;
+
+	if (burst != SEC_MINI_A && burst != SEC_MINI_B)
+		return -EINVAL;
+	mutex_lock(&sec_lock);
+	ret = direct_send(sec_index(fe), &byte, 1, burst == SEC_MINI_A ? 3 : 2);
+	mutex_unlock(&sec_lock);
+	return ret;
+}
+
 static int sec_send(struct dvb_frontend *fe, struct dvb_diseqc_master_cmd *cmd)
 {
 	int i = -1, ret = -EACCES;
@@ -186,6 +286,13 @@ static int sec_send(struct dvb_frontend *fe, struct dvb_diseqc_master_cmd *cmd)
 		    (cmd->msg_len == 5 && cmd->msg[0] == 0x71);
 	u8 slot;
 
+	if (cmd->msg_len == 4 && (cmd->msg[0] & 0xfe) == 0xe0 &&
+	    (cmd->msg[2] == 0x38 || cmd->msg[2] == 0x39)) {
+		mutex_lock(&sec_lock);
+		ret = direct_send(sec_index(fe), cmd->msg, 4, STV0900_DISEQC_2_3_PWM);
+		mutex_unlock(&sec_lock);
+		return ret;
+	}
 	if (jess)
 		slot = cmd->msg[1] >> 3;
 	else if (cmd->msg_len == 5 && cmd->msg[0] == 0xe0 &&
@@ -194,7 +301,8 @@ static int sec_send(struct dvb_frontend *fe, struct dvb_diseqc_master_cmd *cmd)
 	else
 		return -EOPNOTSUPP;
 	mutex_lock(&sec_lock);
-	if (!sec_enabled || jess != sec_jess || volts != SEC_VOLTAGE_18)
+	if (!sec_enabled || sec_direct || sec_index(fe) || jess != sec_jess ||
+	    volts != SEC_VOLTAGE_18)
 		goto out;
 	for (i = 0; i < 4; i++)
 		if (slots[i] == slot)
@@ -217,14 +325,14 @@ static int sec_send(struct dvb_frontend *fe, struct dvb_diseqc_master_cmd *cmd)
 		  cmd->msg[jess ? 2 : 3], cmd->msg[jess ? 3 : 4]);
 	axe_dvr_cut(i, tune_epoch[i]);
 	mutex_unlock(&delivery_lock);
-	ret = sec_burst(i, cmd->msg, cmd->msg_len);
+	ret = sec_burst(i, cmd->msg, cmd->msg_len, STV0900_DISEQC_2_3_PWM);
 	if (!ret) {
 		current_cmd[i] = *cmd;
 		commanded |= BIT(i);
 		sent++;
 	}
 out:
-	if (ret && sec_enabled) {
+	if (ret && sec_enabled && !sec_direct && !sec_index(fe)) {
 		int power_rc = 0;
 
 		sec_error = ret;
@@ -242,14 +350,6 @@ out:
 	}
 	mutex_unlock(&sec_lock);
 	return ret;
-}
-
-static int sec_index(struct dvb_frontend *fe)
-{
-	struct nim_chip *chip = fe->tuner_priv;
-	int i = chip->index * 2;
-
-	return i + (fe != frontends[i]);
 }
 
 static int sec_prepare(int i)
@@ -293,6 +393,16 @@ static enum dvbfe_search sec_search(struct dvb_frontend *fe)
 	WRITE_ONCE(stream_locks, commanded & locked);
 	/* With SEC disabled keep the disconnected IF and retune tests usable. */
 	if (sec_enabled) {
+		/* Same-band retunes need not send any switch command. */
+		if (sec_direct) {
+			mutex_lock(&delivery_lock);
+			direct_mute(i);
+			WRITE_ONCE(tune_epoch[i], tune_epoch[i] + 1);
+			axe_dvr_cut(i, tune_epoch[i]);
+			mutex_unlock(&delivery_lock);
+			if (direct_volts[i] && !(direct_failed & BIT(i)))
+				commanded |= BIT(i);
+		}
 		if (!(commanded & BIT(i)))
 			goto out;
 		sec_error = sec_prepare(i);
@@ -341,10 +451,10 @@ static void sec_install(struct dvb_frontend *fe, int i)
 	}
 	fe->ops.search = sec_search;
 	fe->ops.read_status = sec_status;
-	fe->ops.set_voltage = i ? NULL : sec_voltage;
-	fe->ops.set_tone = i ? NULL : sec_tone;
-	fe->ops.diseqc_send_master_cmd = i ? NULL : sec_send;
-	fe->ops.diseqc_send_burst = NULL;
+	fe->ops.set_voltage = sec_voltage;
+	fe->ops.set_tone = sec_tone;
+	fe->ops.diseqc_send_master_cmd = sec_send;
+	fe->ops.diseqc_send_burst = sec_mini;
 	fe->ops.diseqc_recv_slave_reply = NULL;
 }
 
@@ -353,8 +463,22 @@ static int sec_off_locked(void)
 	int ret = 0;
 
 	if (sec_enabled) {
-		ret = sec_power(SEC_VOLTAGE_OFF);
-		supply.ops.release_sec(&supply);
+		if (sec_direct) {
+			for (int i = 0; i < 4; i++) {
+				int rc = direct_voltage(i, SEC_VOLTAGE_OFF);
+
+				if (rc && !ret)
+					ret = rc;
+				supply[i].ops.release_sec(&supply[i]);
+			}
+			high_band = direct_failed = 0;
+			mutex_lock(&nim_lock);
+			sec_direct = false;
+			mutex_unlock(&nim_lock);
+		} else {
+			ret = sec_power(SEC_VOLTAGE_OFF);
+			supply[0].ops.release_sec(&supply[0]);
+		}
 		sec_enabled = false;
 		if (ret)
 			sec_error = ret;
@@ -373,8 +497,8 @@ static ssize_t sec_control(struct file *file, const char __user *buf,
 			   size_t len, loff_t *pos)
 {
 	char cmd[20], *cursor;
-	u8 selected[4];
-	bool jess;
+	u8 selected[4] = {};
+	bool jess, direct;
 	unsigned int seen = 0;
 	int ret = 0;
 
@@ -391,9 +515,10 @@ static ssize_t sec_control(struct file *file, const char __user *buf,
 		mutex_unlock(&sec_lock);
 		return ret ? ret : len;
 	}
+	direct = sysfs_streq(cmd, "direct");
 	jess = !strncmp(cmd, "jess:", 5);
 	cursor = cmd + (jess ? 5 : 0);
-	for (int i = 0; i < 4; i++) {
+	for (int i = 0; !direct && i < 4; i++) {
 		char *field = strsep(&cursor, ",");
 
 		if (!field || kstrtou8(field, 10, &selected[i]) ||
@@ -401,15 +526,27 @@ static ssize_t sec_control(struct file *file, const char __user *buf,
 			return -EINVAL;
 		seen |= BIT(selected[i]);
 	}
-	if (cursor)
+	if (!direct && cursor)
 		return -EINVAL;
 	mutex_lock(&sec_lock);
 	if (sec_enabled) {
 		ret = -EBUSY;
-	} else if (!lnbh24_attach(&supply, tuners[0].bus, 0,
-				  LNBH24_TEN | LNBH24_LLC, 0x08)) {
-		ret = -ENODEV;
 	} else {
+		for (int i = 0; i < (direct ? 4 : 1); i++) {
+			if (lnbh24_attach(&supply[i], tuners[0].bus, 0,
+					  LNBH24_TEN | LNBH24_LLC, lnb_addr[i]))
+				continue;
+			while (i) {
+				i--;
+				supply[i].ops.release_sec(&supply[i]);
+			}
+			mutex_unlock(&sec_lock);
+			return -ENODEV;
+		}
+		mutex_lock(&nim_lock);
+		sec_direct = direct;
+		mutex_unlock(&nim_lock);
+		memset(direct_volts, 0, sizeof(direct_volts));
 		memcpy(slots, selected, sizeof(slots));
 		sec_jess = jess;
 		volts = SEC_VOLTAGE_OFF;
@@ -424,6 +561,13 @@ static ssize_t sec_control(struct file *file, const char __user *buf,
 static int sec_show(struct seq_file *m, void *unused)
 {
 	mutex_lock(&sec_lock);
+	if (sec_direct) {
+		seq_printf(m, "enabled=1 mode=direct volts=%u,%u,%u,%u high=%x sent=%u commanded=%x lock=%x rc=%d\n",
+			   direct_volts[0], direct_volts[1], direct_volts[2], direct_volts[3],
+			   high_band, sent, commanded, locked, sec_error);
+		mutex_unlock(&sec_lock);
+		return 0;
+	}
 	seq_printf(m, "enabled=%d slots=%u,%u,%u,%u volts=%d sent=%u commanded=%x lock=%x rc=%d\n",
 		   sec_enabled, slots[0], slots[1], slots[2], slots[3],
 		   volts == SEC_VOLTAGE_OFF ? 0 : volts == SEC_VOLTAGE_13 ? 13 : 18,
