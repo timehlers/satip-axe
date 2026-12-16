@@ -20,12 +20,12 @@ static void quad_batch(int ch, const u8 *ring, u32 off, int pending)
 #ifndef AXE_SKIP_CC_PROBES
 		const u8 *last[4] = {};
 #endif
+		const u8 *src = ring + off, *data = src;
 		int valid = 0, n = min(pending, 32);
 
 		n = min_t(int, n, (TP_OUTPUT - off) / TS_BYTES);
-		memcpy(batch, ring + off, n * TS_BYTES);
 		for (int j = 0; j < n; j++) {
-			u8 *ts = batch + j * TS_BYTES;
+			const u8 *ts = src + j * TS_BYTES;
 #if defined(AXE_PAT_TRACE) || !defined(AXE_SKIP_CC_PROBES)
 			u16 pid = ((ts[1] & 31) << 8) | ts[2];
 #endif
@@ -35,8 +35,14 @@ static void quad_batch(int ch, const u8 *ring, u32 off, int pending)
 				continue;
 			}
 			if (valid != j) {
+				/* Compact only if a gap precedes a valid packet.
+				 * XP70 cannot reuse src until drain_channel acks it.
+				 */
+				if (data == src) {
+					memcpy(batch, src, valid * TS_BYTES);
+					data = batch;
+				}
 				memcpy(batch + valid * TS_BYTES, ts, TS_BYTES);
-				ts = batch + valid * TS_BYTES;
 			}
 			valid++;
 #ifdef AXE_PAT_TRACE
@@ -71,9 +77,9 @@ static void quad_batch(int ch, const u8 *ring, u32 off, int pending)
 #endif
 		if (valid) {
 #ifdef AXE_PID_RUNS
-			quad_runs(ch ^ 1, batch, valid);
+			quad_runs(ch ^ 1, data, valid);
 #else
-			dvb_dmx_swfilter_packets(&streams[ch ^ 1].demux, batch, valid);
+			dvb_dmx_swfilter_packets(&streams[ch ^ 1].demux, data, valid);
 #endif
 		}
 		off = (off + n * TS_BYTES) % TP_OUTPUT;

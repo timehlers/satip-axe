@@ -5,7 +5,7 @@ static struct run_stats run_stats[4];
 /* Only ordinary DVR feeds share this path. Keep feed lifetime and duplicate
  * PID handling identical to swfilter; fall back before delivering any data.
  */
-static void quad_runs(int a, u8 *ts, int count)
+static void quad_runs(int a, const u8 *ts, int count)
 {
 	struct axe_dmx *s = &streams[a];
 	struct dvb_demux *d = &s->demux;
@@ -52,7 +52,7 @@ static void quad_runs(int a, u8 *ts, int count)
 	}
 	for (int i = 0; i <= count; i++) {
 		if (i < count) {
-			u8 *p = ts + i * TS_BYTES;
+			const u8 *p = ts + i * TS_BYTES;
 			u16 pid = ((p[1] & 31) << 8) | p[2];
 
 			if (accepted[pid >> 5] & (1U << (pid & 31)))
