@@ -12,6 +12,7 @@ cmake -S srt -B transport -DCMAKE_SYSTEM_NAME=Linux -DCMAKE_SYSTEM_PROCESSOR=sh4
     -DENABLE_APPS=OFF -DENABLE_SHARED=OFF -DENABLE_ENCRYPTION=OFF
 cmake --build transport -j "$jobs" --target install
 checkout minisatip https://github.com/catalinii/minisatip.git c810d6f21b7e4d26d73037af610532d0d29b42d0
+patch -d minisatip -p1 -F0 < "$root/patches/minisatip-pid-lookup.patch"
 cmake -S minisatip -B build -DCMAKE_SYSTEM_NAME=Linux -DCMAKE_SYSTEM_PROCESSOR=sh4 \
     -DCMAKE_C_COMPILER=sh4-linux-gcc -DCMAKE_CXX_COMPILER=sh4-linux-g++ \
     -DCMAKE_BUILD_TYPE=MinSizeRel -DCMAKE_PREFIX_PATH="$prefix" -DCMAKE_CXX_FLAGS="-I$prefix/include" -DSTATIC=ON -DLINUXDVB=ON -DSRT=ON \

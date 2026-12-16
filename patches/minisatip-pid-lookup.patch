@@ -1,0 +1,64 @@
+diff --git a/src/pmt.cpp b/src/pmt.cpp
+index f5956bd..49b4493 100644
+--- a/src/pmt.cpp
++++ b/src/pmt.cpp
+@@ -1584,7 +1584,7 @@ inline void print_stream_statistics(SPMT *) {}
+ #endif
+
+ int pmt_process_stream(adapter *ad) {
+-    SPid *p;
++    SPid *p = nullptr;
+     int i, pid;
+     uint8_t *b;
+
+@@ -1598,14 +1598,17 @@ int pmt_process_stream(adapter *ad) {
+             continue;
+         }
+         pid = PID_FROM_TS(b);
+-        p = find_pid(ad->id, pid);
++        if (!p || p->pid != pid || p->flags <= PID_STATE_INACTIVE)
++            p = find_pid(ad->id, pid);
+         if (p && (p->filter != -1)) {
+             process_filters(ad, b, p);
++            p = nullptr; // Filters may change or reorder the PID table.
+         }
+         if (opts.emulate_pids_all && pid == 0) {
+             p = find_pid(ad->id, 8192);
+             if (p)
+                 process_filters(ad, b, p);
++            p = nullptr;
+         }
+     }
+ #ifndef DISABLE_TABLES
+diff --git a/src/stream.cpp b/src/stream.cpp
+index ec92091..402699c 100644
+--- a/src/stream.cpp
++++ b/src/stream.cpp
+@@ -934,7 +934,7 @@ int check_new_transponder(adapter *ad, int rlen) {
+ int check_cc(adapter *ad) {
+     int i;
+     int cc, cc_before;
+-    SPid *p;
++    SPid *p = nullptr;
+     int pid;
+     int packet_no_sid = 0;
+     unsigned char *b;
+@@ -954,7 +954,8 @@ int check_cc(adapter *ad) {
+         if ((opts.debug & LOG_DMX) == LOG_DMX)
+             _dump_packets("check_cc -> ", b, 188, i);
+
+-        p = find_pid(ad->id, pid);
++        if (!p || p->pid != pid || p->flags <= PID_STATE_INACTIVE)
++            p = find_pid(ad->id, pid);
+
+         if ((!p)) {
+             LOGM("%s: pid %03d not found", __FUNCTION__, pid);
+@@ -1035,7 +1036,8 @@ void check_cc2(adapter *ad) {
+         if ((opts.debug & LOG_DMX) == LOG_DMX)
+             _dump_packets("check_cc2 -> ", b, 188, i);
+
+-        p = find_pid(ad->id, pid);
++        if (!p || p->pid != pid || p->flags <= PID_STATE_INACTIVE)
++            p = find_pid(ad->id, pid);
+         if (!p)
+             continue;
