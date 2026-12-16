@@ -14,7 +14,7 @@ remote 'set -e
     grep " /mnt/data jffs2 ro," /proc/mounts'
 dir=$(remote 'mktemp -d /var/run/axe-q.XXXXXX')
 case "$dir" in /var/run/axe-q.??????) ;; *) exit 1 ;; esac
-tar cf - matrix1.ko idl4k-nim.ko axe-satip axe-unicable SHA256SUMS axe-direct-quad.py |
+tar cf - matrix1.ko idl4k-nim.ko SHA256SUMS axe-direct-quad.py |
     remote "cd $dir && tar xf - && sha256sum -c SHA256SUMS"
 old=$(sha256sum matrix1.ko)
 new=$(sha256sum idl4k-nim.ko)
@@ -27,16 +27,19 @@ restore() {
         axe-satip live
         grep '^enabled=1 mode=direct ' /proc/axe_sec
         cd $dir
-        rm -f matrix1.ko idl4k-nim.ko axe-satip axe-unicable SHA256SUMS axe-direct-quad.py launcher
+        rm -f matrix1.ko idl4k-nim.ko SHA256SUMS axe-direct-quad.py launcher
         rmdir $dir" || { echo "Restore failed; keep $dir for recovery" >&2; exit 1; }
 }
 echo "RAM test: $dir"
-remote "set -e
-    cd $dir
-    sed 's@/bin/axe-unicable@$dir/axe-unicable@g; /MINISATIP_OPTS=\$(setting MINISATIP_OPTS)/a\\
-    MINISATIP_OPTS=\"\$MINISATIP_OPTS -Q\"' axe-satip > launcher
-    chmod 700 launcher
-    ./launcher check"
+# Keep the image's binary extraction, PID checks and web root together.
+# Direct and Quattro use identical minisatip arguments; only SEC differs.
+remote "cd $dir && sh -eu" <<'PREPARE'
+sed 's@echo "$quad_slots" > /proc/axe_sec@echo quattro > /proc/axe_sec@' \
+    "$(command -v axe-satip)" > launcher
+test "$(grep -Fc 'echo quattro > /proc/axe_sec' launcher)" = 1
+chmod 700 launcher
+./launcher check
+PREPARE
 trap restore EXIT
 trap 'exit 1' INT TERM
 remote "set -e
