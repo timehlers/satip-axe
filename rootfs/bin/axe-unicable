@@ -7,6 +7,7 @@ read_quad_unicable() {
     quad_multiplier=
     quad_timing='*:30-108-30-30-30-500'
     quad_mode=direct
+    quad_satip_tcp=no
     quad_has_pin=no
     quad_unicable=
     quad_slots=
@@ -18,6 +19,9 @@ read_quad_unicable() {
         *) set -f; set -- ${MINISATIP_OPTS:-}; set +f ;;
     esac
     while [ "$#" -gt 0 ]; do
+        case "$1" in
+            --satip-tcp|-O) quad_satip_tcp=yes; shift; continue ;;
+        esac
         [ "$#" -ge 2 ] || { echo "Missing value for $1" >&2; return 1; }
         case "$2" in ''|-*) echo "Missing value for $1" >&2; return 1 ;; esac
         case "$1" in

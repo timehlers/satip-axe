@@ -18,8 +18,12 @@ timing='-q *:30-108-30-30-30-500'
 bands='0:0-975,1:1-1025,2:2-1075,3:3-1125'
 test "$(check '')" = "$base $timing"
 test "$(check '-H 5:50')" = "$base -H 5:50 $timing"
+opts='-H 5:50 --satip-tcp -M 40 -b 50008:11550720 -q *:30-108-30-30-30-15'
+test "$(check "$opts")" = "$base --satip-tcp -H 5:50 -b 50008:11550720 -q *:30-108-30-30-30-15"
+test "$(check '-O')" = "$base --satip-tcp $timing"
 for mode in -u -j; do
     test "$(check "$mode $bands")" = "$base -S 1-3:0 $mode $bands $timing"
+    test "$(check "$mode $bands --satip-tcp")" = "$base -S 1-3:0 --satip-tcp $mode $bands $timing"
 done
 for bad in '-u' '-j' "-u $bands -j $bands" '-u 0:0-975,1:0-1025,2:2-1075,3:3-1125'; do
     if check "$bad" 2>/dev/null; then exit 1; fi

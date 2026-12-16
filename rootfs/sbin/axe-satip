@@ -180,6 +180,7 @@ run|check)
     read_quad_unicable || { echo 'Invalid quad configuration'; exit 1; }
     set -- "$1" -f -g -G -1 0 -e 0-3
     [ "$quad_mode" = direct ] || set -- "$@" -S 1-3:0
+    [ "$quad_satip_tcp" = no ] || set -- "$@" --satip-tcp
     [ -z "$quad_dvbapi" ] || set -- "$@" -o "$quad_dvbapi"
     [ -z "$quad_playlist" ] || set -- "$@" -p "$quad_playlist"
     [ -z "$quad_threshold" ] || set -- "$@" -H "$quad_threshold"
