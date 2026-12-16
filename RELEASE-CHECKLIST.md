@@ -105,6 +105,11 @@ Presence below does not establish runtime or command-line compatibility.
   syslog warnings, persistence across reboot and no scan on a read-only
   mount. Coordinate the flash updater with /var/run/axe-nand.lock.
   Host fixtures: `sh debug/test-nand-health.sh`.
+- [ ] Validate manual NAND refresh on expendable hardware with backup:
+  firmware CRCs, data RO remount (no unmount), cleanmarker preservation,
+  refusal on uncorrectable errors, reboot and compare files and ECC.
+  Host simulation: gcc -O2 debug/test-nand-repair.c -o out/test-nand-repair
+  then run out/test-nand-repair.
 
 - [ ] .13: verify OSCam and USB serial aliases. Check both boards' BBT and ECC.
 - [ ] Compare `axe-report | grep -E 'nand_info=|^mtd[0-9]'` on .3 and .13

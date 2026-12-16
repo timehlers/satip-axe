@@ -11,6 +11,7 @@ value() {
 
 echo "AXE stage=$(value /etc/axe-stage) kernel=$(uname -r) config=$(value /tmp/axe-config-source)"
 awk '{print "uptime=" int($1) "s"}' /proc/uptime
+[ ! -x /bin/axe-nand-health ] || /bin/axe-nand-health --show
 if [ -x /bin/axe-time ]; then
     clock=disabled
     if [ -d /var/run/axe-time ]; then

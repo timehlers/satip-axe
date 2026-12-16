@@ -12,23 +12,34 @@ cd "$t"
 mkdir run data
 touch profile config scans
 echo 'mtd:nand-data /mnt/data jffs2 rw,nosuid' > mounts
-printf 'mtd2: 02000000 00020000 "nand-fw1"\nmtd3: 02000000 00020000 "nand-fw2"\n' > mtd
+printf 'mtd2: 02000000 00020000 "nand-fw1"\nmtd3: 02000000 00020000 "nand-fw2"\nmtd4: 03b60000 00020000 "nand-data"\n' > mtd
 date() { echo "$now"; }
 logger() { echo "$*" >> messages; }
 scan() {
     echo x >> scans
-    echo "/dev/mtd2ro bad_blocks=0 corrected=$bits failed=0 header=OK payload=OK"
+    level=OK
+    [ "$bits" = 0 ] || level=WARNING
+    echo "/dev/mtd2ro bad_blocks=0 corrected=$bits failed=0 header=OK payload=OK status=$level"
     [ "$status" != 2 ] || return 2
-    echo "/dev/mtd3ro bad_blocks=0 corrected=0 failed=$status header=OK payload=OK"
+    level=TAIL
+    [ "$status" = 0 ] || level=CRITICAL
+    echo "/dev/mtd3ro bad_blocks=0 corrected=1 failed=$status header=OK payload=OK status=$level"
+    echo "/dev/mtd4ro bad_blocks=0 corrected=8 failed=0 blocks=1 status=WARNING"
     return "$status"
 }
-check() ( . ./script )
+check() ( set --; . ./script )
 now=1728000000 bits=0 status=0
 check
 test ! -s scans
 mkdir run/ready
 check
 test "$(head -1 data/nand-health)" = "$now"
+grep -q 'daemon.warning.*mtd4ro.*corrected=8' messages
+sh script --alerts > alerts
+grep -q 'Back up /mnt/data' alerts
+grep -q 'Outside image' alerts
+grep -q 'axe-nand repair data (reboot required)' alerts
+if grep -q 'axe-nand repair fw' alerts; then exit 1; fi
 check
 now=$((now + 29 * 86400))
 check
@@ -37,6 +48,7 @@ now=$((now + 86400))
 bits=3
 check
 grep -q 'daemon.warning.*corrected=3(+3)' messages
+sh script --alerts | grep -q 'axe-nand repair fw1'
 cp data/nand-health old
 echo 'NAND_CHECK_DAYS="1"' > config
 now=$((now + 2 * 86400))
@@ -54,4 +66,13 @@ echo 'NAND_CHECK_DAYS="1"' > config
 echo 'mtd:nand-data /mnt/data jffs2 ro,nosuid' > mounts
 check
 test "$(wc -l < scans)" = 4
+rm run/health-day
+echo 'mtd:nand-data /mnt/data jffs2 rw,nosuid' > mounts
+echo 'NAND_CHECK_DAYS="30"' > config
+check
+test "$(wc -l < scans)" = 5
+sed -i '4s/status=WARNING/status=CRITICAL/' data/nand-health
+sh script --alerts > alerts
+grep -q 'Do not refresh' alerts
+if grep -q 'axe-nand repair data' alerts; then exit 1; fi
 echo 'PASS NTP gate, due dates, ECC trends, incomplete scan, disable and RO'

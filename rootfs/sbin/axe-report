@@ -16,6 +16,7 @@ value() {
 }
 
 echo 'AXE support report v1'
+[ ! -x /bin/axe-nand-health ] || /bin/axe-nand-health --show
 boot=normal
 [ ! -f /etc/axe-usb-test ] || boot=usb-test
 echo "UTC=$(date -u +%Y-%m-%dT%H:%M:%SZ) kernel=$(uname -r) boot=$boot"

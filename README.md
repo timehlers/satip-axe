@@ -13,21 +13,42 @@ or uncommitted DiSEqC commands or Mini-DiSEqC (ToneBurst A/B).
 ## NAND health
 
 After NTP synchronization the receiver checks once per UTC day whether
-a firmware scan is due. No cron service or external host is required.
+a firmware and data scan is due. No cron service or external host is required.
 Set `NAND_CHECK_DAYS="30"` in the boot configuration (default 30 days,
 1..999, 0 disables automatic checks). Missed scans run in the background
 after synchronization. Automatic scans require writable JFFS2 data and
 are skipped in recovery mode. Both firmware slots are read only.
 
 `cat /mnt/data/satip-axe/nand-health` shows the last complete scan
-(Unix timestamp, then FW1 and FW2). Check `logread | grep axe-nand` for
+(Unix timestamp, then FW1, FW2 and data). Check `logread | grep axe-nand` for
 ECC and bad-block changes and CRC errors. ECC counts cover the entire
 slot, including unused space. The scan does not identify the active slot
-or repair firmware. An invalid unused slot can also trigger an alert.
+or perform repairs. An invalid unused slot can also trigger an alert.
+Login, `axe-status` and `axe-report` show alerts from the last scan.
+After a data warning the next boot rechecks at NTP sync if checks are enabled.
 
 Manual `axe-nand check` or `axe-nand pages` (page diagnostics) does not
-update the automatic schedule. Exit codes: 0 clean, 1 complete with
+update the automatic schedule. Exit codes: 0 no critical errors (check
+for corrected bits), 1 complete with
 uncorrectable ECC or image errors, 2 incomplete or already running.
+
+### Manual NAND refresh (experimental)
+
+Verify an external backup and recovery access first. Stop services using
+the data partition. Do not run other flash tools or remount during repair.
+Power failure during erase or programming can destroy a whole 128 KiB block.
+Only proceed on stable power. Commands require an interactive terminal and
+typing REPAIR. Never schedule these commands.
+
+* `axe-nand repair fw1` or `axe-nand repair fw2`: refresh affected image
+  blocks only after validating both uImage CRCs. Verify again afterwards.
+* `axe-nand repair data`: sync and remount /mnt/data read-only without
+  unmounting. Scan the data area except reserved BBT blocks. Uncorrectable
+  reads abort before erase. Recheck affected blocks, preserve JFFS2 cleanmarkers
+  and verify the rewritten pages. This refreshes ECC, not JFFS2 node CRCs.
+  Readers may see incomplete blocks during refresh. Leave the mount read-only
+  and run `reboot` after success. No automatic reboot. On failure check the
+  backup and recovery access before rebooting.
 
 ## Reporting receiver problems
 
