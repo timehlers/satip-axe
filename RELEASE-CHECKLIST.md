@@ -31,6 +31,11 @@ gates on the final image, including a cold boot and restart without TTL.
   only in high band. ARD to ZDF kept sent=34. Across 772861 packets,
   no CC, sync, header or SEC errors and no trailing bytes.
 
+- [x] Stage 119 USB direct1 negative control: only LNB4 connected, FE3
+  selected. All six 20 s requests returned zero bytes, each snapshot
+  showed lock=0 and sec_send_errors stayed at zero. The positive reception
+  script reported FAIL as expected. No concurrent FE4 stream was tested.
+
 ## Evidence from .13
 
 - [x] Stage 119 USB boot: CFGVER 15, SSH, static IP, USB and NAND data RW,
