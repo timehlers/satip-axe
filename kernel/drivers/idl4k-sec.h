@@ -92,6 +92,7 @@ static int sec_burst(int adapter, const u8 *bytes, u8 len)
 		{ .addr = 0x68, .buf = restore, .len = sizeof(restore) },
 	};
 	u8 cfg = 0, tx = 0, ctl = 0;
+	u8 before, samples[20];
 	const char *step = "cfg-before";
 	const u8 mask = (F0900_P1_DISTX_MODE | F0900_P1_DISEQC_RESET) & 255;
 	int ret, back, select_rc, fifo_rc = 0, polls = 0;
@@ -114,6 +115,10 @@ static int sec_burst(int adapter, const u8 *bytes, u8 len)
 		if (ret || (ctl & mask) != STV0900_DISEQC_2_3_PWM)
 			goto failed;
 	}
+	step = "tx-before";
+	ret = nim_read(bus, 0x68, R0900_P1_DISTXSTATUS, &before);
+	if (ret)
+		goto failed;
 	memcpy(fifo + 2, bytes, len);
 	i2c_lock_bus(bus, I2C_LOCK_SEGMENT);
 	select_rc = __i2c_transfer(bus, &msg[0], 1);
@@ -132,16 +137,25 @@ static int sec_burst(int adapter, const u8 *bytes, u8 len)
 	ret = nim_read(bus, 0x68, R0900_I2CCFG, &cfg);
 	if (ret || cfg != 8)
 		goto failed;
-	while (polls < 20) {
-		polls++;
+	while (polls < ARRAY_SIZE(samples)) {
 		msleep(5);
 		ret = nim_read(bus, 0x68, R0900_P1_DISTXSTATUS, &tx);
-		if (ret || (tx & F0900_P1_TX_FAIL)) {
-			step = ret ? "tx-read" : "tx-fail";
+		if (ret) {
+			step = "tx-read";
 			goto failed;
 		}
+		samples[polls++] = tx;
 		if (tx & F0900_P1_TX_IDLE)
+			break;
+	}
+	pr_notice("AXE SEC trace adapter=%d before=%02x samples=%*ph\n",
+		  adapter, before, polls, samples);
+	/* Keep busy-phase flags in the trace, judge the completed burst. */
+	if (tx & F0900_P1_TX_IDLE) {
+		if (!(tx & (F0900_P1_TX_FAIL | F0900_P1_TXFIFO_BYTES)))
 			return 0;
+		step = (tx & F0900_P1_TX_FAIL) ? "tx-fail" : "tx-not-empty";
+		goto failed;
 	}
 	step = "tx-timeout";
 	ret = -ETIMEDOUT;
