@@ -7,7 +7,7 @@ for existing firmware.
 
 ## Native build
 
-Stage 117 is a test image. It has not yet been boot-tested. Do not use
+Stage 118 is a [test image, not a release](RELEASE-CHECKLIST.md). Do not use
 the legacy flash scripts or assume module compatibility with Stage 116.
 
 Use a Linux host with GNU make, GCC, binutils, flex, bison, bc, Perl,
@@ -21,11 +21,11 @@ No Docker, STLinux installation, root privileges or previous build is required.
 ```sh
 export PATH=/path/to/sh-sh4--musl--stable-2025.08-1/bin:$PATH
 make -j4 release
-sha256sum -c out/stage117.fw.sha256
-python3 tools/check_image.py out/stage117.fw
+sha256sum -c out/stage118.fw.sha256
+python3 tools/check_image.py out/stage118.fw
 ```
 
-The result is `out/stage117.fw`, a gzip uImage with the initramfs embedded.
+The result is `out/stage118.fw`, a gzip uImage with the initramfs embedded.
 These checks cover the image format, not operation on hardware. The build
 never flashes a device. Use `make kernel` for the kernel and modules only,
 or `make kernel-config` to stop after configuration.
@@ -60,9 +60,13 @@ contents of `out/usb/` at its root. Verify with `sha256sum -c SHA256SUMS`
 from the stick. Do not mix in the normal release image of the same name.
 On IDL4K units configured to run updatefw before booting NAND, cold boot
 with the stick in USB0. The script loads the test kernel into RAM, without
-saving the U-Boot environment or programming NAND.
+saving the U-Boot environment or programming either NAND firmware slot.
 
-The USB test image uses the existing NAND settings and SSH keys read-only.
+USB boots use the existing NAND settings and SSH keys. As on NAND boots,
+the data filesystem mounts read/write after successful FLEX and BBT checks.
+Changes under /mnt/data persist across reboots. Firmware, environment and
+system partitions remain protected on the USB image. Check axe-data status
+for data_rw=Y, all_rw=N and a writable mount. Use axe-data ro for backups.
 At boot and on hotplug both USB ports mount supported filesystems read/write
 under /media/LABEL (spaces become underscores). Missing, unsafe or duplicate
 labels fall back to the device name, e.g. /media/sda1. FAT uses umask=0.
@@ -80,7 +84,10 @@ NAND image. The watchdog does not cover the bootloader.
   path. Verify Ethernet throughput and errors on hardware.
 - minisatip 2.0.227 uses Linux DVB, SRT (without encryption) and libdvbcsa.
   Recheck quad reception and retunes before using it for recordings.
-  The launcher still targets quad Unicable. With MINISATIP="yes", autostart and
+  The launcher accepts quad EN50494 (-u) or JESS (-j) without PIN.
+  On a USB test boot with idle LIVE, axe-satip jess-test restarts minisatip
+  with the explicitly configured user bands in JESS mode for this run only.
+  Use axe-satip live to return to the stored configuration. With MINISATIP="yes", autostart and
   restart enable the live transport path as well as the daemon.
 - OSCam is opt-in. Supply your own `/etc/sysconfig/oscam/oscam.conf`,
   set `OSCAMD="yes"` and include the matching DVBAPI endpoint in
