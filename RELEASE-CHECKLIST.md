@@ -17,8 +17,8 @@ gates on the final image, including a cold boot and restart without TTL.
   data RW, all_rw=Y, OSCam and USB serial aliases. Check both boards' BBT and ECC.
 - [ ] .13: first run EN50494 at 975/1025/1075/1125 MHz. Then test EN50607
   separately on supported equipment. Verify real lock, correct transport IDs,
-  CC, PID continuity, concurrent recordings and return to SCR. PIN and
-  13 V-only modes are not implemented. Check high user bands on hardware.
+  CC, PID continuity, concurrent recordings and return to SCR. Check JESS
+  PIN and high user bands on hardware. 13 V-only mode is not implemented.
 - [ ] Implement conventional independent SAT inputs. Verify board routing,
   independent power/off, H/V, low/high band tone, DiSEqC switching and
   peer isolation. An absent -u currently defaults to SCR, not conventional SAT.

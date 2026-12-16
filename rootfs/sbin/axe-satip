@@ -187,7 +187,11 @@ run|check)
     set -- "$@" "$quad_mode" "$quad_unicable" -q "$quad_timing"
     action=$1
     shift
-    echo "Quad: $*"
+    if [ "$quad_has_pin" = yes ]; then
+        echo "Quad: JESS (PIN configured)"
+    else
+        echo "Quad: $*"
+    fi
     [ "$action" != check ] || exit 0
     for i in 0 1 2 3; do
         for node in frontend0 demux0 dvr0; do

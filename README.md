@@ -86,7 +86,10 @@ NAND image. The watchdog does not cover the bootloader.
   path. Verify Ethernet throughput and errors on hardware.
 - minisatip 2.0.227 uses Linux DVB, SRT (without encryption) and libdvbcsa.
   Recheck quad reception and retunes before using it for recordings.
-  The launcher accepts quad EN50494 (-u) or JESS (-j) without PIN.
+  The launcher accepts quad EN50494 (-u) or JESS (-j). JESS entries use
+  adapter:slot-MHz with an optional -PIN (1..255). As with upstream
+  minisatip, the PIN is visible in process arguments and may appear in
+  verbose logs. Omit it for unprotected user bands.
   On a USB test boot with idle LIVE, axe-satip jess-test restarts minisatip
   with the explicitly configured user bands in JESS mode for this run only.
   Use axe-satip live to return to the stored configuration. With MINISATIP="yes", autostart and

@@ -7,6 +7,7 @@ read_quad_unicable() {
     quad_multiplier=
     quad_timing='*:30-108-30-30-30-500'
     quad_mode=-u
+    quad_has_pin=no
     quad_unicable=
     quad_slots=
     quad_variable_if=no
@@ -50,8 +51,20 @@ read_quad_unicable() {
         quad_pair=${quad_rest%%,*}
         case "$quad_pair" in "$quad_adapter":*) ;; *) return 1 ;; esac
         quad_slot_freq=${quad_pair#*:}
-        quad_slot=${quad_slot_freq%-*}
+        quad_slot=${quad_slot_freq%%-*}
         quad_freq=${quad_slot_freq#*-}
+        case "$quad_freq" in
+            *-*)
+                [ "$quad_mode" = -j ] || return 1
+                quad_pin=${quad_freq#*-}
+                case "$quad_pin" in
+                    [1-9]|[1-9][0-9]|[1-9][0-9][0-9]) ;;
+                    *) return 1 ;;
+                esac
+                [ "$quad_pin" -le 255 ] || return 1
+                quad_has_pin=yes
+                quad_freq=${quad_freq%%-*} ;;
+        esac
         case "$quad_mode:$quad_slot" in
             -u:[0-7]|-j:[0-9]|-j:[12][0-9]|-j:3[01]) ;;
             *) return 1 ;;

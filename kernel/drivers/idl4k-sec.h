@@ -127,7 +127,8 @@ static int sec_burst(const u8 *bytes, u8 len)
 static int sec_send(struct dvb_frontend *fe, struct dvb_diseqc_master_cmd *cmd)
 {
 	int i, ret = -EACCES;
-	bool jess = cmd->msg_len == 4 && cmd->msg[0] == 0x70;
+	bool jess = (cmd->msg_len == 4 && cmd->msg[0] == 0x70) ||
+		    (cmd->msg_len == 5 && cmd->msg[0] == 0x71);
 	u8 slot;
 
 	if (jess)
@@ -154,7 +155,7 @@ static int sec_send(struct dvb_frontend *fe, struct dvb_diseqc_master_cmd *cmd)
 	WRITE_ONCE(tune_epoch[i], tune_epoch[i] + 1);
 	pr_notice("AXE PAT command adapter=%d epoch=%u dvr_bytes=%zd cmd=%02x%02x\n",
 		  i, tune_epoch[i], (ssize_t)dvb_ringbuffer_avail(&streams[i].dev.dvr_buffer),
-		  cmd->msg[cmd->msg_len - 2], cmd->msg[cmd->msg_len - 1]);
+		  cmd->msg[jess ? 2 : 3], cmd->msg[jess ? 3 : 4]);
 	axe_dvr_cut(i, tune_epoch[i]);
 	mutex_unlock(&delivery_lock);
 	ret = sec_burst(cmd->msg, cmd->msg_len);
