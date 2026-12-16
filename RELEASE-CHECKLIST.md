@@ -21,6 +21,11 @@ gates on the final image, including a cold boot and restart without TTL.
   high=2 only in high band. ARD to ZDF kept sent=14. No CC, sync, header
   or SEC errors in 768137 complete packets; 3sat ended with 64 extra bytes.
 
+- [x] Stage 119 USB direct1: FE3 on LNB3 passed all six captures across
+  all four Astra levels. Expected IF and TSID, commanded=lock=4, high=4
+  only in high band. ARD to ZDF kept sent=24. Across 772860 packets,
+  no CC, sync, header or SEC errors and no trailing bytes.
+
 ## Evidence from .13
 
 - [x] Stage 119 USB boot: CFGVER 15, SSH, static IP, USB and NAND data RW,
@@ -48,7 +53,7 @@ gates on the final image, including a cold boot and restart without TTL.
   Earlier SCR run BPmnIK had an ARD video CC gap at 64 s and a multi-PID
   interruption in tagesschau24-9 at 11-12 s (PCR step 670 ms). Neither
   reproduced with probes; the source of the losses remains unknown.
-- [ ] Conventional SAT (no -u or -j): verify FE3-4 separately, then four
+- [ ] Conventional SAT (no -u or -j): verify FE4 separately, then four
   independent feeds. Check H/V and low/high tone.
   Retune within the same
   band and across bands, close one FE and check CC on all three peers.
