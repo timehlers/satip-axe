@@ -1,5 +1,6 @@
 """Astra 19.2 E direct-input test. Run on a LAN host with Python 3."""
 import argparse
+import subprocess
 import time
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
@@ -87,7 +88,31 @@ def capture(host, fe, station, ready, stop, hold):
     return gaps
 
 
-def run(host, fixed, switched, stations, hold=15):
+def snapshot(host):
+    result = subprocess.run(
+        ["ssh", "-nT", "-oBatchMode=yes", "-oConnectTimeout=5", "--",
+         "root@" + host, "cat /proc/axe_sec /proc/axe_live"],
+        stdout=subprocess.PIPE, universal_newlines=True, timeout=10)
+    lines = result.stdout.splitlines()
+    if result.returncode or len(lines) != 2 or "enabled=1 mode=direct " not in lines[0]:
+        raise RuntimeError("Need SSH access and active direct mode")
+    print(*lines, sep=" | ", flush=True)
+    return dict(item.split("=", 1) for item in lines[0].split()), lines[1].split()
+
+
+def wait_idle(host):
+    deadline = time.monotonic() + 90
+    while True:
+        sec, live = snapshot(host)
+        if (live[:3] == ["1", "0", "0"] and sec.get("volts") == "0,0,0,0"
+                and sec.get("commanded") == sec.get("lock") == "0"):
+            return
+        if time.monotonic() >= deadline:
+            raise RuntimeError("Inputs not idle after 90s; check for other viewers")
+        time.sleep(5)
+
+
+def run(host, fixed, switched, stations, hold=15, isolate=False):
     stop = Event()
     peers = []
     gaps = 0
@@ -101,9 +126,18 @@ def run(host, fixed, switched, stations, hold=15):
                     for peer in peers:
                         if peer.done():
                             peer.result()
+                if isolate:
+                    time.sleep(4)
+                    snapshot(host)
+                    if job.done():
+                        job.result()
             for station in stations:
                 job = pool.submit(stream, host, switched, station, Event(), None, hold)
+                sample_at = time.monotonic() + 2
                 while not job.done():
+                    if isolate and time.monotonic() >= sample_at:
+                        snapshot(host)
+                        sample_at = time.monotonic() + 3
                     for peer in peers:
                         if peer.done():
                             peer.result()
@@ -121,9 +155,9 @@ def run(host, fixed, switched, stations, hold=15):
         raise ValueError(f"{gaps} total CC gaps")
 
 
-def diagnose(host):
+def diagnose(host, isolate=False):
     failures = 0
-    for label, fixed, fe, station in (
+    cases = (
         ("single", [], 1, ARD),
         ("single", [], 2, SAT3),
         ("single low", [], 3, ARD),
@@ -131,29 +165,40 @@ def diagnose(host):
         ("single", [], 4, RTL),
         ("pair H/H", [(1, ARD)], 2, ZDF),
         ("pair H/V", [(1, ARD)], 2, SAT3),
-    ):
+    )
+    if isolate:
+        cases = cases[2:4] + cases[5:] + (
+            ("reverse V/H", [(2, SAT3)], 1, ARD),
+            ("cross-chip H/V", [(1, ARD)], 3, SAT3),
+            ("pair high V/H", [(3, SPORT)], 4, RTL),
+        )
+    for label, fixed, fe, station in cases:
+        if isolate:
+            wait_idle(host)
         print(f"--- {label}: FE{fe} {station[0]}", flush=True)
         try:
-            run(host, fixed, fe, [station], hold=8)
+            run(host, fixed, fe, [station], hold=8, isolate=isolate)
             print("PASS", flush=True)
         except ValueError as exc:
             print(f"FAIL: {exc}", flush=True)
             failures += 1
-        time.sleep(6)
+        if not isolate:
+            time.sleep(6)
     if failures:
-        raise ValueError(f"{failures}/7 diagnostic cases failed")
+        raise ValueError(f"{failures}/{len(cases)} diagnostic cases failed")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("host")
-    parser.add_argument("--diagnose", action="store_true", help="Run single-input and FE1/FE2 isolation tests")
+    parser.add_argument("--diagnose", action="store_true", help="Quick HTTP tests without waiting for power-off")
+    parser.add_argument("--isolate", action="store_true", help="Wait for idle inputs via SSH and compare tuner pairs")
     args = parser.parse_args()
     try:
-        if args.diagnose:
-            diagnose(args.host)
+        if args.diagnose or args.isolate:
+            diagnose(args.host, args.isolate)
         else:
             run(args.host, [(1, ARD), (2, SAT3), (3, SPORT)], 4, (RTL, SAT3, ARD, SPORT, RTL))
             print("PASS four direct inputs, FE4 retunes and peer continuity")
-    except (OSError, ValueError) as error:
+    except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired) as error:
         raise SystemExit(f"FAIL: {error}")
