@@ -1,0 +1,69 @@
+diff --git a/src/pmt.cpp b/src/pmt.cpp
+index 49b4493..0f10852 100644
+--- a/src/pmt.cpp
++++ b/src/pmt.cpp
+@@ -604,6 +604,13 @@ void clear_cw_for_pmt(int pmt_id, int parity) {
+ #define PID_SET 2
+ #define PID_PARITY_CHANGE 0x80
+ int wait_pusi(adapter *ad, int len) {
++    // Clear packets cannot affect parity or pending PUSI state in this pass.
++    int start = 0;
++    while (start < len && !(ad->buf[start + 3] & 0x80))
++        start += DVB_FRAME;
++    if (start >= len)
++        return 0;
++
+     uint8_t pids[8192], parity[8192];
+     int i;
+     uint8_t cp, op;
+@@ -613,7 +620,7 @@ int wait_pusi(adapter *ad, int len) {
+         if (ad->pids[i].flags == PID_STATE_ACTIVE && (ad->pids[i].pmt >= 0) &&
+             ad->pids[i].pid < 8192)
+             pids[ad->pids[i].pid] = PID_INIT;
+-    for (i = 0; i < len; i += DVB_FRAME) {
++    for (i = start; i < len; i += DVB_FRAME) {
+         uint8_t *b = ad->buf + i;
+         int pid = PID_FROM_TS(b);
+         if ((b[3] & 0x80) && pids[pid]) {
+diff --git a/src/stream.cpp b/src/stream.cpp
+index 402699c..ca5354b 100644
+--- a/src/stream.cpp
++++ b/src/stream.cpp
+@@ -1071,7 +1071,7 @@ int process_packets_for_stream(streams *sid, adapter *ad) {
+     SPid *p;
+     uint8_t *b;
+     constexpr int max_iov = TCP_MAX_IOV;
+-    char pids[8193];
++    uint32_t pids[257] = {};
+     struct iovec iov[max_iov + 1];
+     char rtp_buf[16 * (max_iov + 1)];
+     size_t rtp_pos = 0;
+@@ -1104,15 +1104,16 @@ int process_packets_for_stream(streams *sid, adapter *ad) {
+     if (!ad->enabled)
+         return 0;
+
+-    memset(iov, 0, sizeof(iov));
+-    memset(pids, 0, sizeof(pids));
++    // HTTP and SRT append fully initialized spans without RTP placeholders.
++    if (sid->type != STREAM_HTTP && sid->type != STREAM_RTSP_SRT)
++        memset(iov, 0, sizeof(iov));
+
+     // cache the pids for this stream
+     for (i = 0; i < MAX_PIDS; i++)
+         if (ad->pids[i].flags == PID_STATE_ACTIVE) {
+             p = &ad->pids[i];
+             if (p->has_stream(st_id))
+-                pids[p->pid] = 1;
++                pids[p->pid >> 5] |= 1U << (p->pid & 31);
+         }
+
+     if (sid->type == STREAM_RTSP_UDP) {
+@@ -1138,7 +1139,7 @@ int process_packets_for_stream(streams *sid, adapter *ad) {
+             continue;
+         }
+         int _pid = PID_FROM_TS(b);
+-        if (!pids[_pid] && !pids[8192])
++        if (!(pids[_pid >> 5] & (1U << (_pid & 31))) && !(pids[256] & 1U))
+             continue;
+
+         if (total_len && max_pack && (total_len / DVB_FRAME % max_pack == 0)) {
