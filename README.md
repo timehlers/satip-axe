@@ -117,8 +117,12 @@ NAND image. The watchdog does not cover the bootloader.
   path. Verify Ethernet throughput and errors on hardware.
 - minisatip 2.0.227 uses Linux DVB, SRT (without encryption) and libdvbcsa.
   Recheck quad reception and retunes before using it for recordings.
-  Without `-u` or `-j` in `MINISATIP_OPTS`, the launcher now assumes four
-  independent universal LNB feeds (experimental, not a fixed quattro trunk).
+  Without `-u`, `-j` or `-Q` in `MINISATIP_OPTS`, the launcher assumes four
+  independent universal LNB feeds. Experimental `-Q` / `--quattro` fixes
+  inputs 1..4 to HH, VH, HL, VL respectively (18/13/18/13 V, tone on
+  inputs 1 and 2). All four stay powered while the service is active.
+  The launcher consumes this option; the driver routes each tuner to the
+  requested plane. Only one satellite position is supported in this mode.
   SAT>IP fe=1..4 maps to adapter 0..3. Check `axe-satip check` and
   `cat /proc/axe_sec`: direct mode reports four requested voltages and a
   high-band mask (bit 0 = adapter 0). These are not electrical measurements.

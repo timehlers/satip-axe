@@ -20,6 +20,10 @@ read_quad_unicable() {
     esac
     while [ "$#" -gt 0 ]; do
         case "$1" in
+            -Q|--quattro)
+                [ "$quad_mode" = direct ] || return 1
+                quad_mode=quattro
+                shift; continue ;;
             --satip-tcp|-O) quad_satip_tcp=yes; shift; continue ;;
         esac
         [ "$#" -ge 2 ] || { echo "Missing value for $1" >&2; return 1; }
@@ -37,7 +41,7 @@ read_quad_unicable() {
                     *) echo "Unsupported -M value: $2" >&2; return 1 ;;
                 esac ;;
             -u|-j)
-                [ -z "$quad_unicable" ] || { echo 'Duplicate SCR/JESS option' >&2; return 1; }
+                [ "$quad_mode" = direct ] || { echo 'Conflicting SAT input modes' >&2; return 1; }
                 quad_mode=$1
                 quad_unicable=$2 ;;
             *) echo "Unsupported quad minisatip option: $1" >&2; return 1 ;;
@@ -48,8 +52,8 @@ read_quad_unicable() {
         [ -f /etc/axe-usb-test ] && [ -n "$quad_unicable" ] || return 1
         quad_mode=-j
     fi
-    if [ "$quad_mode" = direct ]; then
-        quad_slots=direct
+    if [ -z "$quad_unicable" ]; then
+        quad_slots=$quad_mode
         return 0
     fi
     quad_rest=$quad_unicable

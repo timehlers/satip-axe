@@ -25,7 +25,14 @@ for mode in -u -j; do
     test "$(check "$mode $bands")" = "$base -S 1-3:0 $mode $bands $timing"
     test "$(check "$mode $bands --satip-tcp")" = "$base -S 1-3:0 --satip-tcp $mode $bands $timing"
 done
-for bad in '-u' '-j' "-u $bands -j $bands" '-u 0:0-975,1:0-1025,2:2-1075,3:3-1125'; do
+for flag in -Q --quattro; do
+    test "$(check "$flag --satip-tcp")" = "$base --satip-tcp $timing"
+    . ./rootfs/bin/axe-unicable
+    MINISATIP_OPTS=$flag
+    read_quad_unicable
+    test "$quad_slots" = quattro
+done
+for bad in '-Q -Q' "-Q -u $bands" "-j $bands --quattro" '-u' '-j' "-u $bands -j $bands" '-u 0:0-975,1:0-1025,2:2-1075,3:3-1125'; do
     if check "$bad" 2>/dev/null; then exit 1; fi
 done
-echo 'PASS direct, SCR, JESS and invalid options'
+echo 'PASS direct, quattro, SCR, JESS and invalid options'

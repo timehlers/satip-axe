@@ -198,16 +198,29 @@ def diagnose(host, isolate=False, compare=False):
         raise ValueError(f"{failures}/{len(cases)} diagnostic cases failed")
 
 
+def quattro(host):
+    for fe in range(1, 5):
+        peer = fe % 4 + 1
+        # ZDF and ARD share HL but use different transponders.
+        print(f"--- FE{peer} fixed ZDF, FE{fe} HH/VH/HL/VL", flush=True)
+        run(host, [(peer, ZDF)], fe, (RTL, SPORT, ARD, SAT3), hold=6)
+    run(host, [(1, ARD), (2, SAT3), (3, SPORT)], 4, (RTL, ZDF, RTL), hold=8)
+    print("PASS 16 routes, shared HL, four simultaneous planes and peer continuity")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("host")
     modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--quattro", action="store_true", help="Exercise all 16 tuner/plane routes")
     modes.add_argument("--diagnose", action="store_true", help="Quick HTTP tests without waiting for power-off")
     modes.add_argument("--isolate", action="store_true", help="Wait for idle inputs via SSH and compare tuner pairs")
     modes.add_argument("--compare", action="store_true", help="HTTP only: swap polarizations and check FE3 on stock or USB firmware")
     args = parser.parse_args()
     try:
-        if args.diagnose or args.isolate or args.compare:
+        if args.quattro:
+            quattro(args.host)
+        elif args.diagnose or args.isolate or args.compare:
             diagnose(args.host, args.isolate, args.compare)
         else:
             run(args.host, [(1, ARD), (2, SAT3), (3, SPORT)], 4, (RTL, SAT3, ARD, SPORT, RTL))
