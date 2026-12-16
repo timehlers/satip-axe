@@ -4,7 +4,7 @@
 
 static DEFINE_MUTEX(sec_lock);
 static struct dvb_frontend supply;
-static bool sec_enabled;
+static bool sec_enabled, sec_jess;
 /* Worker must not block draining other tuners on a long demod search. */
 static u8 stream_locks;
 static u32 tune_epoch[4];
@@ -71,14 +71,14 @@ static int sec_write(u8 addr, u16 reg, const u8 *buf, int n)
 
 /* Equivalent to the legacy NOREPSTART sequence: STOP between writes,
  * with no other I2C client allowed to observe FIFO addressing mode. */
-static int sec_burst(const u8 *bytes)
+static int sec_burst(const u8 *bytes, u8 len)
 {
 	struct i2c_adapter *bus = tuners[0].bus;
 	u8 select[] = { 0xf1, 0x29, 9 }, restore[] = { 0xf1, 0x29, 8 };
 	u8 fifo[7] = { 0xf1, 0xa7 };
 	struct i2c_msg msg[] = {
 		{ .addr = 0x68, .buf = select, .len = sizeof(select) },
-		{ .addr = 0x68, .buf = fifo, .len = sizeof(fifo) },
+		{ .addr = 0x68, .buf = fifo, .len = 2 + len },
 		{ .addr = 0x68, .buf = restore, .len = sizeof(restore) },
 	};
 	u8 cfg, tx, ctl;
@@ -99,7 +99,7 @@ static int sec_burst(const u8 *bytes)
 		if (ret || (ctl & mask) != STV0900_DISEQC_2_3_PWM)
 			return ret ?: -EIO;
 	}
-	memcpy(fifo + 2, bytes, 5);
+	memcpy(fifo + 2, bytes, len);
 	i2c_lock_bus(bus, I2C_LOCK_SEGMENT);
 	ret = __i2c_transfer(bus, &msg[0], 1);
 	if (ret == 1)
@@ -127,15 +127,21 @@ static int sec_burst(const u8 *bytes)
 static int sec_send(struct dvb_frontend *fe, struct dvb_diseqc_master_cmd *cmd)
 {
 	int i, ret = -EACCES;
+	bool jess = cmd->msg_len == 4 && cmd->msg[0] == 0x70;
+	u8 slot;
 
-	if (cmd->msg_len != 5 || cmd->msg[0] != 0xe0 ||
-	    cmd->msg[1] != 0x10 || cmd->msg[2] != 0x5a)
+	if (jess)
+		slot = cmd->msg[1] >> 3;
+	else if (cmd->msg_len == 5 && cmd->msg[0] == 0xe0 &&
+		 cmd->msg[1] == 0x10 && cmd->msg[2] == 0x5a)
+		slot = cmd->msg[3] >> 5;
+	else
 		return -EOPNOTSUPP;
 	mutex_lock(&sec_lock);
-	if (!sec_enabled || volts != SEC_VOLTAGE_18)
+	if (!sec_enabled || jess != sec_jess || volts != SEC_VOLTAGE_18)
 		goto out;
 	for (i = 0; i < 4; i++)
-		if (slots[i] == (cmd->msg[3] >> 5))
+		if (slots[i] == slot)
 			break;
 	if (i == 4) {
 		ret = -EINVAL;
@@ -148,10 +154,10 @@ static int sec_send(struct dvb_frontend *fe, struct dvb_diseqc_master_cmd *cmd)
 	WRITE_ONCE(tune_epoch[i], tune_epoch[i] + 1);
 	pr_notice("AXE PAT command adapter=%d epoch=%u dvr_bytes=%zd cmd=%02x%02x\n",
 		  i, tune_epoch[i], (ssize_t)dvb_ringbuffer_avail(&streams[i].dev.dvr_buffer),
-		  cmd->msg[3], cmd->msg[4]);
+		  cmd->msg[cmd->msg_len - 2], cmd->msg[cmd->msg_len - 1]);
 	axe_dvr_cut(i, tune_epoch[i]);
 	mutex_unlock(&delivery_lock);
-	ret = sec_burst(cmd->msg);
+	ret = sec_burst(cmd->msg, cmd->msg_len);
 	if (!ret) {
 		commanded |= BIT(i);
 		sent++;
@@ -286,7 +292,9 @@ static void sec_shutdown(void)
 static ssize_t sec_control(struct file *file, const char __user *buf,
 			   size_t len, loff_t *pos)
 {
-	char cmd[10];
+	char cmd[20], *cursor;
+	u8 selected[4];
+	bool jess;
 	unsigned int seen = 0;
 	int ret = 0;
 
@@ -295,22 +303,26 @@ static ssize_t sec_control(struct file *file, const char __user *buf,
 	if (copy_from_user(cmd, buf, len))
 		return -EFAULT;
 	cmd[len] = 0;
+	if (memchr(cmd, 0, len))
+		return -EINVAL;
 	if (sysfs_streq(cmd, "off")) {
 		mutex_lock(&sec_lock);
 		ret = sec_off_locked();
 		mutex_unlock(&sec_lock);
 		return ret ? ret : len;
 	}
-	if (!(len == 7 || (len == 8 && cmd[7] == '\n')))
-		return -EINVAL;
+	jess = !strncmp(cmd, "jess:", 5);
+	cursor = cmd + (jess ? 5 : 0);
 	for (int i = 0; i < 4; i++) {
-		int slot = cmd[2 * i] - '0';
+		char *field = strsep(&cursor, ",");
 
-		if (slot < 0 || slot > 7 || (seen & BIT(slot)) ||
-		    (i < 3 && cmd[2 * i + 1] != ','))
+		if (!field || kstrtou8(field, 10, &selected[i]) ||
+		    selected[i] > (jess ? 31 : 7) || (seen & BIT(selected[i])))
 			return -EINVAL;
-		seen |= BIT(slot);
+		seen |= BIT(selected[i]);
 	}
+	if (cursor)
+		return -EINVAL;
 	mutex_lock(&sec_lock);
 	if (sec_enabled) {
 		ret = -EBUSY;
@@ -318,8 +330,8 @@ static ssize_t sec_control(struct file *file, const char __user *buf,
 				  LNBH24_TEN | LNBH24_LLC, 0x08)) {
 		ret = -ENODEV;
 	} else {
-		for (int i = 0; i < 4; i++)
-			slots[i] = cmd[i * 2] - '0';
+		memcpy(slots, selected, sizeof(slots));
+		sec_jess = jess;
 		volts = SEC_VOLTAGE_OFF;
 		sent = commanded = locked = sec_error = 0;
 		WRITE_ONCE(stream_locks, 0);

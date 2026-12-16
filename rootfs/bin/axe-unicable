@@ -6,6 +6,7 @@ read_quad_unicable() {
     quad_buffer=
     quad_multiplier=
     quad_timing='*:30-108-30-30-30-500'
+    quad_mode=-u
     quad_unicable=
     quad_slots=
     quad_variable_if=no
@@ -30,13 +31,18 @@ read_quad_unicable() {
                     40) echo 'Ignoring legacy -M 40; use Adapter:strength-SNR for DVB' >&2 ;;
                     *) echo "Unsupported -M value: $2" >&2; return 1 ;;
                 esac ;;
-            -u)
-                [ -z "$quad_unicable" ] || { echo 'Duplicate -u' >&2; return 1; }
+            -u|-j)
+                [ -z "$quad_unicable" ] || { echo 'Duplicate SCR/JESS option' >&2; return 1; }
+                quad_mode=$1
                 quad_unicable=$2 ;;
             *) echo "Unsupported quad minisatip option: $1" >&2; return 1 ;;
         esac
         shift 2
     done
+    if [ "${AXE_TEST_JESS:-}" = 1 ]; then
+        [ -f /etc/axe-usb-test ] && [ -n "$quad_unicable" ] || return 1
+        quad_mode=-j
+    fi
     quad_unicable=${quad_unicable:-0:0-1210,1:1-1420,2:2-1680,3:3-2040}
     quad_rest=$quad_unicable
     quad_seen=' '
@@ -44,12 +50,16 @@ read_quad_unicable() {
         quad_pair=${quad_rest%%,*}
         case "$quad_pair" in "$quad_adapter":*) ;; *) return 1 ;; esac
         quad_slot_freq=${quad_pair#*:}
-        case "$quad_slot_freq" in
-            [0-7]-[1-9][0-9][0-9]|[0-7]-[1-9][0-9][0-9][0-9]) ;;
-            *) return 1 ;;
-        esac
         quad_slot=${quad_slot_freq%-*}
         quad_freq=${quad_slot_freq#*-}
+        case "$quad_mode:$quad_slot" in
+            -u:[0-7]|-j:[0-9]|-j:[12][0-9]|-j:3[01]) ;;
+            *) return 1 ;;
+        esac
+        case "$quad_freq" in
+            [1-9][0-9][0-9]|[1-9][0-9][0-9][0-9]) ;;
+            *) return 1 ;;
+        esac
         [ "$quad_freq" -ge 950 ] && [ "$quad_freq" -le 2150 ] || return 1
         case "$quad_seen" in *" $quad_slot "*) return 1 ;; esac
         quad_seen="$quad_seen$quad_slot "
@@ -61,6 +71,7 @@ read_quad_unicable() {
             quad_rest=${quad_rest#*,}
         fi
     done
+    if [ "$quad_mode" = -j ]; then quad_slots="jess:$quad_slots"; fi
     if [ "$quad_unicable" != 0:0-1210,1:1-1420,2:2-1680,3:3-2040 ]; then
         quad_variable_if=yes
     fi

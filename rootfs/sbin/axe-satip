@@ -2,6 +2,14 @@
 set -efu
 export PATH=/bin:/sbin:/usr/bin:/usr/sbin
 state=/var/run/axe-satip
+if [ "${1:-}" = jess-test ]; then
+    [ -f /etc/axe-usb-test ] && grep -q '^1 0 0 ' /proc/axe_live || {
+        echo 'Need USB test boot and idle LIVE service' >&2
+        exit 1
+    }
+    export AXE_TEST_JESS=1
+    set -- live
+fi
 cfg=/etc/axe-active.config
 mkdir -p "$state"
 setting() {
@@ -176,7 +184,7 @@ run|check)
     [ -z "$quad_threshold" ] || set -- "$@" -H "$quad_threshold"
     [ -z "$quad_buffer" ] || set -- "$@" -b "$quad_buffer"
     [ -z "$quad_multiplier" ] || set -- "$@" -M "$quad_multiplier"
-    set -- "$@" -u "$quad_unicable" -q "$quad_timing"
+    set -- "$@" "$quad_mode" "$quad_unicable" -q "$quad_timing"
     action=$1
     shift
     echo "Quad: $*"
