@@ -11,13 +11,24 @@ gates on the final image, including a cold boot and restart without TTL.
   video on each adapter. Four concurrent streams, 11 retunes, 15 captures,
   270 s, no test warnings or PID exhaustion in the supplied log.
 
+## Evidence from .13
+
+- [x] Stage 119 USB boot: CFGVER 15, SSH, static IP, USB and NAND data RW,
+  all_rw=Y, four frontends. Runtime watchdog off.
+- [x] EN50494 and EN50607 without PIN on slots 0-3 at 975/1025/1075/1125 MHz.
+  RAM sec5: 270 s JESS repeat passed with 11 retunes after an earlier ARD
+  startup CC warning. Subsequent SCR tests used a fresh boot.
+- [x] RAM cpu10 + mini119b, SCR: 540 s, 23 retunes, 27 captures, four B0
+  completions and no SEC errors. ZDF audio/video CC warnings at second 3;
+  no later gaps reported. CPU busy 52.99%, TX 2925.8 MiB.
+
 ## Still required
 
-- [ ] .13: verify existing SSH key access, CFGVER 15, static IP, USB boot,
-  data RW, all_rw=Y, OSCam and USB serial aliases. Check both boards' BBT and ECC.
-- [ ] .13: first run EN50494 at 975/1025/1075/1125 MHz. Then test EN50607
-  separately on supported equipment. Verify real lock, correct transport IDs,
-  CC, PID continuity, concurrent recordings and return to SCR. Check JESS
+- [ ] .13: verify OSCam and USB serial aliases. Check both boards' BBT and ECC.
+- [ ] Repeat SCR -> JESS -> SCR without reboot on the release candidate.
+  Verify lock, transport IDs, CC, PID continuity and concurrent recordings.
+  Investigate any midstream loss (earlier Stage 119 SCR ZDF gap at 128 s).
+  Check JESS
   PIN and high user bands on hardware. 13 V-only mode is not implemented.
 - [ ] Implement conventional independent SAT inputs. Verify board routing,
   independent power/off, H/V, low/high band tone, DiSEqC switching and
