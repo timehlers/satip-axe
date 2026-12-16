@@ -7,12 +7,23 @@ from threading import Event
 
 
 ARD = ("ARD", 11493, "h", 1019, 5101, 5102)
+ZDF = ("ZDF", 11361, "h", 1011, 6110, 6120)
 SAT3 = ("3sat", 11347, "v", 1010, 6510, 6520)
 SPORT = ("SPORT1", 12480, "v", 33, 1023, 1024)
 RTL = ("RTL", 12188, "h", 1089, 163, 104)
 
 
-def stream(host, fe, station, ready, stop=None):
+def stream(host, fe, station, ready, stop=None, hold=15):
+    start = time.monotonic()
+    print(f"FE{fe} {station[0]} starting", flush=True)
+    try:
+        return capture(host, fe, station, ready, stop, hold)
+    except OSError as exc:
+        phase = "streaming" if ready.is_set() else "startup"
+        raise ValueError(f"FE{fe} {station[0]} {phase} +{time.monotonic()-start:.1f}s: {exc}") from exc
+
+
+def capture(host, fe, station, ready, stop, hold):
     name, freq, pol, tsid, video, audio = station
     tag = f"FE{fe} {name}"
     mode = ("dvbs2&mtype=8psk&sr=22000&fec=23" if freq < 11700
@@ -69,28 +80,29 @@ def stream(host, fe, station, ready, stop=None):
                     print(f"{tag} TSID={tsid} live", flush=True)
             elif now - min(last.values()) > 3 or now - previous > 3:
                 raise TimeoutError(f"{tag}: stalled")
-            elif stop is None and now - since >= 15:
+            elif stop is None and now - since >= hold:
                 break
             previous = now
     print(f"{tag}: packets={counts} gaps={gaps}", flush=True)
     return gaps
 
 
-def main(host):
+def run(host, fixed, switched, stations, hold=15):
     stop = Event()
     peers = []
     gaps = 0
     with ThreadPoolExecutor(4) as pool:
         try:
-            for fe, station in enumerate((ARD, SAT3, SPORT), 1):
+            for fe, station in fixed:
                 ready = Event()
                 job = pool.submit(stream, host, fe, station, ready, stop)
                 peers.append(job)
                 while not ready.wait(0.2):
-                    if job.done():
-                        job.result()
-            for station in (RTL, SAT3, ARD, SPORT, RTL):
-                job = pool.submit(stream, host, 4, station, Event())
+                    for peer in peers:
+                        if peer.done():
+                            peer.result()
+            for station in stations:
+                job = pool.submit(stream, host, switched, station, Event(), None, hold)
                 while not job.done():
                     for peer in peers:
                         if peer.done():
@@ -100,16 +112,48 @@ def main(host):
                 time.sleep(2)
         finally:
             stop.set()
+            for peer in peers:
+                error = peer.exception()
+                if error:
+                    print(f"Peer failure: {error}", flush=True)
         gaps += sum(peer.result() for peer in peers)
     if gaps:
         raise ValueError(f"{gaps} total CC gaps")
-    print("PASS four direct inputs, FE4 retunes and peer continuity")
+
+
+def diagnose(host):
+    failures = 0
+    for label, fixed, fe, station in (
+        ("single", [], 1, ARD),
+        ("single", [], 2, SAT3),
+        ("single low", [], 3, ARD),
+        ("single high", [], 3, SPORT),
+        ("single", [], 4, RTL),
+        ("pair H/H", [(1, ARD)], 2, ZDF),
+        ("pair H/V", [(1, ARD)], 2, SAT3),
+    ):
+        print(f"--- {label}: FE{fe} {station[0]}", flush=True)
+        try:
+            run(host, fixed, fe, [station], hold=8)
+            print("PASS", flush=True)
+        except ValueError as exc:
+            print(f"FAIL: {exc}", flush=True)
+            failures += 1
+        time.sleep(6)
+    if failures:
+        raise ValueError(f"{failures}/7 diagnostic cases failed")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("host")
+    parser.add_argument("--diagnose", action="store_true", help="Run single-input and FE1/FE2 isolation tests")
+    args = parser.parse_args()
     try:
-        main(parser.parse_args().host)
+        if args.diagnose:
+            diagnose(args.host)
+        else:
+            run(args.host, [(1, ARD), (2, SAT3), (3, SPORT)], 4, (RTL, SAT3, ARD, SPORT, RTL))
+            print("PASS four direct inputs, FE4 retunes and peer continuity")
     except (OSError, ValueError) as error:
         raise SystemExit(f"FAIL: {error}")
