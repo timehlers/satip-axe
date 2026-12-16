@@ -47,7 +47,9 @@ convert() {
             print "KMODULES kept: supported USB serial, filesystem and NLS modules only" > report
         else if (key=="DEMUXTS_OLD")
             print "Legacy (kept, inactive): " key > report
-        else if (key ~ /^(TELNETD|INETD|STV6210_BAMP)$/)
+        else if (key=="STV6210_BAMP")
+            print "STV6210_BAMP kept: STV6120 baseband gain" > report
+        else if (key ~ /^(TELNETD|INETD)$/)
             print "Not applied (kept): " key > report
         else if (key !~ /^(OSCAMD|NFS_SHARE|MINISATIP|MINISATIP_OPTS|HOSTNAME|IPV4|IPV4_NETMASK|IPV4_BROADCAST|IPV4_GATEWAY|ETH_MTU|ETH_TXQUEUELEN|NTPD_OPTS|SYSLOGD_OPTS|DROPBEAR|CROND|CUSTOMD|EARLY_CUSTOMD|NFSD|NFSD_HOTPLUG_EXPORT|TTYUSB[0-9]+_(DEV|NAME))$/)
             print "Other setting kept: " key > report

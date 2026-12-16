@@ -11,6 +11,8 @@ ETH_TXQUEUELEN="2000"
 #SYSLOGD_OPTS="-R 192.168.1.1:514"
 
 DROPBEAR="yes"
+# STV6120 baseband gain (legacy spelling, 0..16 dB in 2 dB steps)
+STV6210_BAMP="16dB"
 CROND="no"
 NFSD="no"
 #NFS_SHARE="server:/export"

@@ -29,8 +29,9 @@ for m in idl4k_nim stv0900; do
     echo "$m=$(value /sys/module/$m/version) src=$(value /sys/module/$m/srcversion)"
 done
 echo "known_dvbs2=$(value /sys/module/stv0900/parameters/known_dvbs2) tainted=$(value /proc/sys/kernel/tainted)"
-for m in axe_wdt_reset axe_flex_ro; do
+for m in idl4k_nim axe_wdt_reset axe_flex_ro; do
     case "$m" in
+        idl4k_nim) set -- bamp_db ;;
         axe_wdt_reset) set -- armed runtime pings ;;
         axe_flex_ro) set -- data_rw all_rw verified_pages data_stats ;;
     esac

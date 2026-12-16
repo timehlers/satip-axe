@@ -8,6 +8,8 @@ sed -e "s|/proc/|$tmp/proc/|g;s|/sys/|$tmp/sys/|g" \
     -e "s|^export PATH=|export PATH=$tmp:|" rootfs/sbin/axe-report > "$tmp/report"
 cd "$tmp"
 mkdir -p proc/123 proc/net proc/sys/kernel
+mkdir -p sys/module/idl4k_nim/parameters
+echo 0 > sys/module/idl4k_nim/parameters/bamp_db
 touch proc/net/dev proc/sys/kernel/tainted proc/mounts proc/meminfo proc/interrupts proc/stat
 echo '120 99' > proc/uptime
 printf '%s\0' minisatip -j 0:14-1210-253,1:15-1420 -o private:9000 -p http://192.168.1.3/token -q '*:30-15' > proc/123/cmdline
@@ -19,6 +21,7 @@ printf '%s\n' '#!/bin/sh' 'echo "<5>AXE SEC switch adapter=1 type=committed port
 chmod +x sleep logread dmesg pidof
 sh report > result
 grep -q 'axe_live unavailable' result
+grep -qx 'idl4k_nim bamp_db=0' result
 grep -q '0:14-1210 pin=set' result
 grep -q 'minisatip version v2.0.227~c810d6f' result
 grep -q 'type=committed port=2 data=f4 rc=0' result

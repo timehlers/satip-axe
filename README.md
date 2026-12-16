@@ -122,6 +122,10 @@ NAND image. The watchdog does not cover the bootloader.
   path. Verify Ethernet throughput and errors on hardware.
 - minisatip 2.0.227 uses Linux DVB, SRT (without encryption) and libdvbcsa.
   Recheck quad reception and retunes before using it for recordings.
+  The legacy setting `STV6210_BAMP="16dB"` controls STV6120 baseband gain
+  on all four paths at module load. Use 0 to 16 dB in 2 dB steps. As in
+  build 25, odd values round down and an omitted setting defaults to 16 dB.
+  Check `/sys/module/idl4k_nim/parameters/bamp_db` for the selected value.
   Without `-u`, `-j` or `-Q` in `MINISATIP_OPTS`, the launcher assumes four
   independent universal LNB feeds. Experimental `-Q` / `--quattro` fixes
   inputs 1..4 to HH, VH, HL, VL respectively (18/13/18/13 V, tone on

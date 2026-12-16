@@ -132,6 +132,9 @@ static struct nim_chip tuners[2];
 static DEFINE_MUTEX(nim_lock);
 static bool gate_fault;
 static bool sec_direct, sec_quattro;
+static unsigned int bamp_db = 16;
+module_param(bamp_db, uint, 0444);
+MODULE_PARM_DESC(bamp_db, "STV6120 baseband gain in dB (0..16, even)");
 static u8 rf_pair[2];
 
 /* STV6120 channel 1 is P1, channel 0 is P2. Both selectors share
@@ -171,8 +174,8 @@ static int tuner_start(struct nim_chip *chip)
 	struct i2c_adapter *bus = chip->bus;
 	u8 addr = chip->addr;
 	bool second = addr == 0x63;
-	u8 board[] = { 0, second ? 0x76 : 0x74, 0x58 };
-	u8 matrix[] = { 9, 1, 0x0c, 0x58 };
+	u8 board[] = { 0, second ? 0x76 : 0x74, 0x50 | (bamp_db / 2) };
+	u8 matrix[] = { 9, 1, 0x0c, 0x50 | (bamp_db / 2) };
 	u8 init[] = { 0x15, 0x8c, 0, 0, 0x8c };
 	u8 power[] = { 0x0a, 0x0f };
 	int ret;
@@ -223,7 +226,7 @@ static int tuner_program(struct nim_chip *chip, int path, u32 khz, u32 hz)
 {
 	struct i2c_adapter *bus = chip->bus;
 	u8 addr = chip->addr;
-	u8 bank[9] = { path ? 0x01 : 0x0b, 0x38 };
+	u8 bank[9] = { path ? 0x01 : 0x0b, 0x30 | (bamp_db / 2) };
 	u8 status, value, first = 0;
 	bool retried = false;
 	bool reused = false;
@@ -468,11 +471,11 @@ static int nim_check_tuner(struct nim_chip *chip)
 	if (nim_gate(chip->bus, n, false))
 		gate_fault = true;
 	/* Sleep restores power (0x0a), not the board or path-1 settings.
-	 * tuner_start writes 74/58 or 76/unchanged; path 1 writes 38.
+	 * The preceding module may have used a different gain (low nibble).
 	 */
 	cold = v0 == 0x77 && v1 == 0x33;
 	warm = v0 == (n ? 0x76 : 0x74) &&
-	       (v1 == (n ? 0x33 : 0x58) || v1 == 0x38);
+	       ((v1 & 0x0f) <= 8 && ((v1 & 0xf0) == 0x50 || (v1 & 0xf0) == 0x30));
 	if (gate_fault || ret || !(cold || warm)) {
 		ret = ret ?: (gate_fault ? -EIO : -ENODEV);
 		goto out;
@@ -670,10 +673,13 @@ static void release_adapters(int count)
 
 static int idl4k_nim_init(void)
 {
-	struct i2c_adapter *bus = i2c_get_adapter(0);
+	struct i2c_adapter *bus;
 	int i, ret = -ENODEV;
 	u8 mid;
 
+	if (bamp_db > 16 || (bamp_db & 1))
+		return -EINVAL;
+	bus = i2c_get_adapter(0);
 	if (!bus)
 		return -ENODEV;
 	if (strcmp(dev_name(bus->dev.parent), "st-i2c.0"))
@@ -788,7 +794,7 @@ static void __exit idl4k_nim_exit(void)
 module_init(idl4k_nim_init);
 module_exit(idl4k_nim_exit);
 MODULE_LICENSE("GPL");
-MODULE_VERSION("119-quattro1-" __stringify(AXE_SIZE));
+MODULE_VERSION("119-bamp1-" __stringify(AXE_SIZE));
 #else
 static ssize_t start_dvb(struct file *file, const char __user *buf,
 			 size_t len, loff_t *pos)
