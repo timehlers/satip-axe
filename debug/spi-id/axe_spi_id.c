@@ -22,7 +22,7 @@
 #define IDLE BIT(4)
 #define WORDS(s) (((s) >> 5) & 0x7f)
 
-static char result[160];
+static char result[224];
 
 static int show_result(char *buf, const struct kernel_param *kp)
 {
@@ -31,10 +31,10 @@ static int show_result(char *buf, const struct kernel_param *kp)
 static const struct kernel_param_ops ops = { .get = show_result };
 module_param_cb(result, &ops, NULL, 0400);
 
-static int read_id(void __iomem *base, u32 id[2])
+static int rdid(void __iomem *base, unsigned int bytes)
 {
-	static const u32 seq[16] = {
-		[0] = 64,                 /* eight bytes, in bits */
+	const u32 seq[16] = {
+		[0] = bytes * 8,
 		[4] = (8 << 8) | 0x9f,    /* RDID, one pad */
 		[12] = 0x000f2611,        /* CMD1, DATA_READ, STOP */
 	};
@@ -46,13 +46,52 @@ static int read_id(void __iomem *base, u32 id[2])
 	for (i = 0; i < ARRAY_SIZE(seq); i++)
 		writel(seq[i], base + SEQ + 4 * i);
 	writel(BIT(7) | BIT(6) | BIT(0), base + START); /* read, release CS, start */
-	if (readl_poll_timeout(base + STATUS, s, (s & IDLE) && WORDS(s) == 2,
+	/* Allow the FSM to leave idle before testing for completion. */
+	udelay(10);
+	return readl_poll_timeout(base + STATUS, s, s & IDLE, 10, 20000);
+}
+
+/* Like stfsm_clear_fifo(): only complete words are visible in STATUS. */
+static int align_fifo(void __iomem *base, u32 *old, int *pad)
+{
+	u32 s = readl(base + STATUS);
+	int rc;
+
+	if (!(s & IDLE) || WORDS(s) > 1)
+		return -EBUSY;
+	if (WORDS(s))
+		*old = readl(base + FIFO);
+	while (*pad < 4) {
+		rc = rdid(base, 1);
+		if (rc)
+			return rc;
+		(*pad)++;
+		s = readl(base + STATUS);
+		if (WORDS(s) > 1)
+			return -EIO;
+		if (WORDS(s)) {
+			readl(base + FIFO);
+			return WORDS(readl(base + STATUS)) ? -EIO : 0;
+		}
+	}
+	return -ETIMEDOUT;
+}
+
+static int read_id(void __iomem *base, u32 *id)
+{
+	u32 s;
+	int rc = rdid(base, 4);
+
+	if (rc)
+		return rc;
+	if (readl_poll_timeout(base + STATUS, s, (s & IDLE) && WORDS(s),
 			       10, 20000))
 		return -ETIMEDOUT;
-	id[0] = readl(base + FIFO);
-	id[1] = readl(base + FIFO);
-	if (WORDS(readl(base + STATUS)) || !(id[0] & 0xff) ||
-	    (id[0] & 0xff) == 0xff)
+	if (WORDS(s) != 1)
+		return -EIO;
+	*id = readl(base + FIFO);
+	if (WORDS(readl(base + STATUS)) || !(*id & 0xff) ||
+	    (*id & 0xff) == 0xff)
 		return -EIO;
 	return 0;
 }
@@ -60,8 +99,8 @@ static int read_id(void __iomem *base, u32 id[2])
 static int __init probe_id(void)
 {
 	void __iomem *base;
-	u32 mode, div, probe_div, final_div, s, a[2] = {}, b[2] = {};
-	int rc = -EOPNOTSUPP;
+	u32 mode, div, probe_div, final_div, s, old = 0, a = 0, b = 0;
+	int pad = 0, rc = -EOPNOTSUPP;
 
 	/* ST's stx7108_early_device_init: SYS_STA_BANK1[0], not CPU PVR. */
 	base = ioremap(0xfde20000, 4);
@@ -84,7 +123,8 @@ static int __init probe_id(void)
 	probe_div = div = readl(base + DIVIDER);
 	s = readl(base + STATUS);
 	if (mode == 8 && div >= 2 && div <= 128 && !(div & 1)) {
-		if (!(s & IDLE) || WORDS(s)) {
+		/* Accept only empty or the single word left by probe v2. */
+		if (!(s & IDLE) || (WORDS(s) && s != 0x3f)) {
 			rc = -EBUSY;
 			goto report;
 		}
@@ -93,10 +133,12 @@ static int __init probe_id(void)
 			writel(6, base + DIVIDER);
 			probe_div = readl(base + DIVIDER);
 		}
-		rc = div == 4 && probe_div != 6 ? -EIO : read_id(base, a);
+		rc = div == 4 && probe_div != 6 ? -EIO : align_fifo(base, &old, &pad);
 		if (!rc)
-			rc = read_id(base, b);
-		if (!rc && memcmp(a, b, 5))
+			rc = read_id(base, &a);
+		if (!rc)
+			rc = read_id(base, &b);
+		if (!rc && a != b)
 			rc = -EIO;
 		if (div == 4) {
 			u32 status;
@@ -114,8 +156,9 @@ report:
 	if (!rc && final_div != div)
 		rc = -EIO;
 	scnprintf(result, sizeof(result),
-		  "mode=%08x div=%u probe_div=%u final_div=%u status=%08x final=%08x rc=%d id=%5phN repeat=%5phN",
-		  mode, div, probe_div, final_div, s, readl(base + STATUS), rc, a, b);
+		  "mode=%08x div=%u probe_div=%u final_div=%u status=%08x final=%08x rc=%d old=%4phN pad=%d id=%4phN repeat=%4phN",
+		  mode, div, probe_div, final_div, s, readl(base + STATUS),
+		  rc, &old, pad, &a, &b);
 	iounmap(base);
 	release_mem_region(BASE, SIZE);
 	return 0;
