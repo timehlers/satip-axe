@@ -96,11 +96,16 @@ Presence below does not establish runtime or command-line compatibility.
   Earlier SCR run BPmnIK had an ARD video CC gap at 64 s and a multi-PID
   interruption in tagesschau24-9 at 11-12 s (PCR step 670 ms). Neither
   reproduced with probes; the source of the losses remains unknown.
-- [ ] Conventional SAT (no -u or -j): verify four independent feeds
+- [x] Stage 119 RAM tests, Astra 19.2°E via Kathrein EXR 1512: four
+  independent feeds with FE4 retunes (matrix1), then all 16 tuner/plane
+  routes with fixed switch outputs (quattro1). No CC gaps in either run.
+  A physical Quattro LNB was not tested.
+- [ ] Release image: repeat conventional SAT (no -u, -j or -Q) with four independent feeds
   simultaneously. Check H/V and low/high tone. Retune within the same
   band and across bands, close one FE and check CC on all three peers.
   Confirm voltage off at shutdown. Repeat SCR and JESS on the same build.
-- [ ] External validation needed: committed/uncommitted DiSEqC and
+- [ ] Multiple satellite positions are untested. State this in the release
+  notes. External validation needed: committed/uncommitted DiSEqC and
   mini-burst on real switches. Record model, port mapping, expected
   satellite and axe-report --watch output. Single-position Astra reception
   does not verify physical switching.

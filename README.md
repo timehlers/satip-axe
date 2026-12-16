@@ -5,6 +5,11 @@ The previous firmware and its build instructions are preserved on
 `legacy-2.6`. See [published releases](https://github.com/timehlers/satip-axe/releases)
 for existing firmware.
 
+**DiSEqC switching between satellite positions is untested.** Reception
+tests used Astra 19.2°E only. Switching polarization and band on a Kathrein
+EXR 1512 worked, but this does not verify satellite selection via committed
+or uncommitted DiSEqC commands or Mini-DiSEqC (ToneBurst A/B).
+
 ## Reporting receiver problems
 
 Run `axe-report` on the receiver while the problem is present, before
