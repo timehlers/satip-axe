@@ -35,6 +35,12 @@ update the automatic schedule. Exit codes: 0 no critical errors (check
 for corrected bits), 1 complete with
 uncorrectable ECC or image errors, 2 incomplete or already running.
 
+For read-only firmware diagnostics, run `axe-nand verify fw2` (or `fw1`).
+After a CRC-checked baseline, two full-slot reads compare page contents,
+presence of ECC corrections per page and spare-area layout. Exit 0 means
+no mismatch observed, not necessarily zero corrections. Exit 1 indicates
+a mismatch or unusable baseline; 2 means the check could not complete.
+
 ### Manual NAND refresh (experimental)
 
 Not yet validated on hardware. Do not use on a production receiver.

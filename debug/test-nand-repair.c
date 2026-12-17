@@ -56,7 +56,7 @@ static ssize_t fake_write(int fd, const void *buf, size_t n, off_t pos);
 
 static uint8_t flash[DATA], copy[SLOT];
 static unsigned corrected, failed, erases, metadata, short_write, marker, data, rw;
-static int erase_fail, corrupt;
+static int erase_fail, corrupt, verify_mode;
 
 static int fake_open(const char *path, int flags, ...)
 {
@@ -158,7 +158,7 @@ static int fake_ioctl(int fd, unsigned long op, void *arg)
             .type=MTD_NANDFLASH, .flags=MTD_WRITEABLE, .size=data ? DATA : SLOT, .erasesize=BLOCK, .writesize=PAGE, .oobsize=64 };
         return 0;
     }
-    if (op == MEMGETBADBLOCK) return *(long long *)arg == 0;
+    if (op == MEMGETBADBLOCK) return !verify_mode && *(long long *)arg == 0;
     if (op == MEMERASE) {
         struct erase_info_user *e = arg;
         assert(!data && e->start == BLOCK && e->length == BLOCK);
@@ -182,6 +182,7 @@ static int fake_ioctl(int fd, unsigned long op, void *arg)
         return -1;
     }
     if (r->start == corrected) {
+        if (verify_mode == 2 && r->usr_oob) return 0;
         r->ecc_stats.corrected_bitflips = 1;
         errno = EUCLEAN;
         return -1;
@@ -262,6 +263,15 @@ int main(void)
     put(h+12, PAGE);
     put(h+24, ~crc(~0u, h+64, PAGE));
     put(h+4, ~crc(~0u, h, 64));
+    memcpy(flash, h, BLOCK);
+    verify_mode = 1;
+    failed = SLOT;
+    corrected = SLOT-PAGE;
+    assert(!verify_slot_reads(100, 1));
+    verify_mode = 2;
+    corrected = PAGE;
+    assert(verify_slot_reads(100, 1) == 1 && !erases && !requests);
+    verify_mode = failed = 0;
     corrected = 2*BLOCK;
     assert(!scan(100, 0, 0, &p, copy) && !critical(&p) && !p.blocks && p.bits==1);
     corrected = BLOCK+PAGE;
