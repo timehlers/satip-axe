@@ -50,6 +50,7 @@ axe-config-migrate "$work/v15" "$parser" > "$work/report" ||
     { cat "$work/report"; fail "preview rejected"; }
 preview=$(sed -n 's|^Preview: \(/tmp/axe-migrate\.[A-Za-z0-9]*\)/config$|\1|p' "$work/report")
 [ -n "$preview" ] || fail "missing preview"
+sed '/^Preview: /d' "$work/report"
 awk -v mode=config -f "$parser" "$preview/config" > "$work/settings"
 if [ "$action" = apply ]; then
     cmp -s "$work/settings" /tmp/axe-settings || fail "active settings differ"

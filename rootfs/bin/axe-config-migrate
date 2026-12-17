@@ -12,7 +12,7 @@ case $# in
         [ ! -L "$base" ] && [ ! -L "$base/sysconfig" ] || fail "linked config directory"
         src=$base/sysconfig/config
         parser=/bin/axe-config.awk ;;
-    2) src=$1; parser=$2 ;; # Host fixtures: explicit config and Stage 79 parser.
+    2) src=$1; parser=$2 ;; # Explicit config and parser for upgrade and host tests.
     *) fail "usage: axe-config-migrate [CONFIG PARSER]" ;;
 esac
 [ -f "$src" ] && [ ! -L "$src" ] && [ -s "$src" ] || fail "invalid input"
@@ -44,7 +44,11 @@ convert() {
             sub(/CFGVER="15"/,"CFGVER=\"20\"")
         } else if (line ~ /\\\r?$/) reject("continuation")
         else if (key=="KMODULES")
-            print "KMODULES kept: supported USB serial, filesystem and NLS modules only" > report
+            print "KMODULES kept: check supported paths and matching kernel release" > report
+        else if (key=="CUSTOMD" || key=="EARLY_CUSTOMD")
+            print "Not run at normal boot (kept): " key > report
+        else if (key=="CROND" && line ~ /^CROND="yes"/)
+            print "CROND: RAM jobs only; legacy root crontab not imported" > report
         else if (key=="DEMUXTS_OLD")
             print "Legacy (kept, inactive): " key > report
         else if (key=="NAND_CHECK_DAYS")
@@ -73,16 +77,16 @@ convert "$work/input" "$work/report" > "$work/config" || {
 }
 convert "$work/config" /dev/null > "$work/repeat"
 cmp -s "$work/config" "$work/repeat" || fail "second pass differs"
-# Stage 81 accepts only 15. Compare both projections without USB overrides.
+# Compare the real input and preview using the boot parser without overrides.
 for file in input config; do
-    sed 's/^\([[:space:]]*CFGVER="\)20"/\115"/' "$work/$file" > "$work/projection"
-    awk -v mode=config -f "$parser" "$work/projection" > "$work/$file.settings" ||
-        fail "Stage 81 parser rejected $file (test IP or DHCP required)"
+    awk -v mode=config -f "$parser" "$work/$file" > "$work/$file.settings" ||
+        fail "boot parser rejected $file"
 done
 cmp -s "$work/input.settings" "$work/config.settings" || fail "effective settings changed"
 cmp -s "$src" "$work/input" || fail "source changed"
 [ ! -s "$work/report" ] || cat "$work/report"
-rm -f "$work/input" "$work/text" "$work/report" "$work/repeat" "$work/projection" "$work/"*.settings
-echo "PASS CFGVER=20 preview: settings unchanged, second pass identical"
+rm -f "$work/input" "$work/text" "$work/report" "$work/repeat" "$work/"*.settings
+echo "SSH: key-only; verify authorized_keys and an existing Dropbear host key separately"
+echo "PASS CFGVER=20 preview: boot parser output unchanged, second pass identical; services not tested"
 echo "Preview: $work/config"
 trap - EXIT
