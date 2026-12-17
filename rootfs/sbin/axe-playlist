@@ -1,0 +1,41 @@
+#!/bin/sh
+set -efu
+state=/var/run/axe-satip
+root=$state/http
+src=/etc/sysconfig/playlist
+bb=/bin/busybox
+running() {
+    pid=$(cat "$state/http.pid" 2>/dev/null) || return 1
+    case "$pid" in ''|*[!0-9]*) return 1 ;; esac
+    [ "$pid" -gt 1 ] && [ "$(readlink "/proc/$pid/exe")" = "$bb" ] &&
+        [ "$(readlink "/proc/$pid/cwd")" = "$root" ]
+}
+case ${1:-} in
+    stop)
+        if running; then kill "$pid" || exit 1; fi
+        rm -f "$state/http.pid" "$root/playlist"
+        exit 0 ;;
+    status)
+        if running; then echo "playlist: pid=$pid"; else echo 'playlist: inactive'; fi
+        exit 0 ;;
+    start) ;;
+    *) exit 2 ;;
+esac
+case "$2" in ''|*[!0-9.]*) exit 1 ;; esac
+case "$3" in
+    "http://$2/playlist"|"http://$2:80/playlist") ;;
+    *) exit 0 ;;
+esac
+[ -f "$src" ] && [ ! -L "$src" ] && [ "$(stat -c %s "$src")" -le 1048576 ] || exit 1
+mkdir -p "$root"
+cp "$src" "$state/playlist.tmp"
+if ! awk 'NR==1 {sub(/\r$/, ""); if ($0!="#EXTM3U") exit 1}
+          /^[^#[:space:]]/ {found=1; exit} END {if (!found) exit 1}' "$state/playlist.tmp"; then
+    rm -f "$state/playlist.tmp"
+    exit 1
+fi
+mv "$state/playlist.tmp" "$root/playlist"
+"$bb" httpd -f -h "$root" -c /dev/null -p "$2:80" </dev/null >/dev/null 2>&1 &
+echo "$!" > "$state/http.pid"
+sleep 1
+running

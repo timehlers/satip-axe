@@ -190,9 +190,13 @@ NAND image. The watchdog does not cover the bootloader.
   in RAM. Reconnecting can recall commands; reboot clears the file.
   Keep secrets out of command lines and do not share the history.
 - The minisatip status page is at http://RECEIVER:8080/status.html.
-  The `-p` option advertises an existing playlist URL. Unlike build 25,
-  this image does not start an inetd HTTP server for /media on port 80.
-  Check that clients can fetch the advertised playlist separately.
+  The `-p` option advertises a URL, not a generated channel list. For
+  `-p http://<eth0-IPv4>/playlist` (optional explicit port 80), provide
+  `/etc/sysconfig/playlist` as a regular, non-symlink M3U file (first line
+  `#EXTM3U`, at least one entry, max 1 MiB). Run `axe-satip restart` after
+  edits when idle. Only this RAM snapshot is served, without authentication;
+  never include credentials. No /media share. Without a usable file the URL
+  is still advertised but no listener starts. External URLs are passed through.
   The launcher serves the upstream files in /usr/share/minisatip/html.
   The default binary is /sbin/minisatip; pinned overrides still run in RAM.
 - OpenSSL 3.5.10 is a standalone static CLI, not a system CA bundle.

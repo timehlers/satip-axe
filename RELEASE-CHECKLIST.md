@@ -22,9 +22,8 @@ Source and host checks only. The existing staging directory is not an RC.
   automatic scan, including with the stock CFGVER 20 template. Recheck on
   hardware without network time, after reboot and after maintenance.
 - [ ] Verify the actual playlist URL from desc.xml on a migrated receiver.
-  Build 25 inetd served /media on port 80. The launcher forwards -p but
-  init does not start that listener. Do not equate the 8080 UI with a
-  working playlist, or expose all media to restore a single URL.
+  Check local /playlist with and without /etc/sysconfig/playlist, port 80
+  after stop/restart and external -p passthrough. No /media listing.
 - [x] Host checks: test-gain, test-report, test-satip-modes, test-nand-health
   and simulated NAND refresh with UBSan passed. Migration previews for both
   supplied templates were idempotent and preserved network settings. This

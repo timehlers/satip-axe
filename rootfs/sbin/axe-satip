@@ -30,6 +30,7 @@ running() {
     return 1
 }
 live_stop() {
+    /sbin/axe-playlist stop || echo 'Playlist stop failed' >&2
     [ -e "$state/live" ] || return 0
     echo off > /proc/axe_sec || return 1
     echo 0 > /proc/axe_live || return 1
@@ -74,12 +75,20 @@ stop|restart|start|autostart|live)
     setsid "$0" run 8>&- </dev/null >"$state/mini.log" 2>&1 &
     for i in 1 2 3 4 5; do
         sleep 1
-        if running; then trap - EXIT; cat "$state/mini"; exit 0; fi
+        if running; then
+            trap - EXIT
+            cat "$state/mini"
+            address=$(sed -n 's/^launch pid=[0-9]* address=\([^ ]*\) .*/\1/p' "$state/mini")
+            /sbin/axe-playlist start "$address" "$quad_playlist" 8>&- ||
+                echo 'Local playlist unavailable' >&2
+            exit 0
+        fi
     done
     echo failed > "$state/mini"
     tail -n 10 "$state/mini.log" >&2
     exit 1 ;;
 status)
+    /sbin/axe-playlist status
     if [ -r /proc/axe_sec ]; then
         cat /proc/axe_sec
         cat /proc/axe_live
