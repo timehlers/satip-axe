@@ -3,6 +3,39 @@
 Stage 119 is a USB test, not a flash recommendation. Recheck all hardware
 gates on the final image, including a cold boot and restart without TTL.
 
+## RC 120 review of a966c66b
+
+Source and host checks only. The existing staging directory is not an RC.
+
+- [ ] Block NAND refresh rollout until shutdown and flash writers are
+  coordinated. axe-power can reboot during MEMERASE/programming; the
+  signal mask in axe-nand does not prevent this. Test both lock orders,
+  including the delayed reset, before interrupting services. Direct
+  nandwrite2 and flash_erase do not participate in the advisory lock.
+- [ ] Data refresh: RO stops JFFS2 writes but not reads while a block is
+  erased. Quiesce services and verify how to exclude readers during the
+  erase/write window. Test busy mounts and recovery after partial writes.
+  The reboot path still needs a successful unmount. Confirm backup and
+  recovery before testing; never use a production unit as a fault fixture.
+- [ ] Exercise the complete repair command with simulated devices. Current
+  tests call scan/refresh directly, not the prompt, remount, device identity,
+  reboot flag or final status. Add readback mismatch and erase failure cases.
+- [ ] Avoid silent health monitoring gaps: no NTPD_OPTS means no automatic
+  scan, including with the stock CFGVER 20 template. Show disabled, waiting
+  and stale states. A firmware refresh can currently leave an old report
+  when NTP is not ready or data is RO. Test without a network time source.
+- [ ] Verify the actual playlist URL from desc.xml on a migrated receiver.
+  Build 25 inetd served /media on port 80. The launcher forwards -p but
+  init does not start that listener. Do not equate the 8080 UI with a
+  working playlist, or expose all media to restore a single URL.
+- [x] Host checks: test-gain, test-report, test-satip-modes, test-nand-health
+  and simulated NAND refresh with UBSan passed. Migration previews for both
+  supplied templates were idempotent and preserved network settings. This
+  does not test arbitrary user configuration, installation or rollback.
+- [x] Compared configs/rootfs.list with out/clean/out/userspace: 344 BusyBox
+  link entries, no missing explicit applets or userspace files, 24 web
+  assets. Recheck the new image, including executable versions on SH4.
+
 ## Evidence from .3
 
 - [x] Stage 117 USB boot: CFGVER 20, SSH, DHCP/static network as configured,
@@ -83,13 +116,14 @@ Presence below does not establish runtime or command-line compatibility.
   image. Verify .13 at 0 dB, warm module reload and concurrent reception.
 - [ ] Test status.html, satfinder.html, launcher restart, RAM overrides,
   openssl version and legacy custom scripts on SH4.
-- [ ] Review which axehelper
-  diagnostics need a driver-supported replacement; axe-report is not a
-  compatible raw I2C interface. Keep proprietary main_axe.out and its
-  private driver stack out of the Linux DVB path.
-- [ ] Check script replacements: axe-debug vs axe-report, sd-hotplug.sh
-  and tty-hotplug.sh vs axe-hotplug, axe-media and axe-tty. See upgrade-fw
-  below. Boot uses BusyBox ntpd via axe-time, not the packaged chronyd.
+- [x] Source comparison: axe-report provides snapshots, not the legacy
+  axe-debug reset, STAPI/PTI controls or axehelper wait, I2C decoder, scan
+  and register access. Do not port raw bus writes into the support tool.
+  Keep proprietary main_axe.out and its driver stack out of the DVB path.
+- [x] Source comparison: axe-hotplug dispatches block and tty events to
+  axe-media and axe-tty instead of sd-hotplug.sh and tty-hotplug.sh.
+  Configured serial aliases must start with ttyUSB. Test attach/remove on
+  hardware below. Boot uses BusyBox ntpd via axe-time, not chronyd.
 
 ## Hardware coverage gaps (non-blocking)
 

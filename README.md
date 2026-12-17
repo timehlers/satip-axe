@@ -14,6 +14,9 @@ or uncommitted DiSEqC commands or Mini-DiSEqC (ToneBurst A/B).
 
 After NTP synchronization the receiver checks once per UTC day whether
 a firmware and data scan is due. No cron service or external host is required.
+Configure a reachable time server with `NTPD_OPTS="-p 0.pool.ntp.org"`
+or a local NTP server. The template comments this setting out. Without
+a successful BusyBox ntpd update, no scheduled NAND checks run.
 Set `NAND_CHECK_DAYS="30"` in the boot configuration (default 30 days,
 1..999, 0 disables automatic checks). Missed scans run in the background
 after synchronization. Automatic scans require writable JFFS2 data and
@@ -34,8 +37,11 @@ uncorrectable ECC or image errors, 2 incomplete or already running.
 
 ### Manual NAND refresh (experimental)
 
+Not yet validated on hardware. Do not use on a production receiver.
 Verify an external backup and recovery access first. Stop services using
 the data partition. Do not run other flash tools or remount during repair.
+Do not issue halt or reboot during a refresh; shutdown does not share the
+repair lock. A read-only mount does not exclude other readers.
 Power failure during erase or programming can destroy a whole 128 KiB block.
 Only proceed on stable power. Commands require an interactive terminal and
 typing REPAIR. Never schedule these commands.
@@ -153,6 +159,9 @@ NAND image. The watchdog does not cover the bootloader.
   in RAM. Reconnecting can recall commands; reboot clears the file.
   Keep secrets out of command lines and do not share the history.
 - The minisatip status page is at http://RECEIVER:8080/status.html.
+  The `-p` option advertises an existing playlist URL. Unlike build 25,
+  this image does not start an inetd HTTP server for /media on port 80.
+  Check that clients can fetch the advertised playlist separately.
   The launcher serves the upstream files in /usr/share/minisatip/html.
   The default binary is /sbin/minisatip; pinned overrides still run in RAM.
 - OpenSSL 3.5.10 is a standalone static CLI, not a system CA bundle.
