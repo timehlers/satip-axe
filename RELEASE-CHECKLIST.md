@@ -118,11 +118,11 @@ Presence below does not establish runtime or command-line compatibility.
   `sh debug/test-report.sh`. Previous stage 119 reception tests used
   fixed 16 dB even when the configuration requested 0 dB.
 - [x] .3 100-rc1: userspace executables present, OpenSSL 3.5.10 runs,
-  ash history present, 0 dB gain. HTTP checks need eth0, not loopback.
+  ash history present, 0 dB gain. Both status.html and satfinder.html
+  passed installation and HTTP checks via eth0.
 - [ ] Run `ssh root@RECEIVER sh < debug/check-userspace.sh` on .13.
   Verify 0 dB, warm module reload and concurrent reception.
-- [ ] Test status.html, satfinder.html, launcher restart, RAM overrides,
-  openssl version and legacy custom scripts on SH4.
+- [ ] Test launcher restart, RAM overrides and legacy custom scripts on SH4.
 - [x] Source comparison: axe-report provides snapshots, not the legacy
   axe-debug reset, STAPI/PTI controls or axehelper wait, I2C decoder, scan
   and register access. Do not port raw bus writes into the support tool.
@@ -141,6 +141,18 @@ Presence below does not establish runtime or command-line compatibility.
   not electrical operation with a Quattro LNB.
 
 ## Still required
+
+- [ ] Compare wall power (W) on Linux 2.6 with original AXE drivers vs
+  Linux 6.12 with our drivers. Use the same receiver, PSU, LNB setup,
+  peripherals and channels. Average over equal intervals after settling;
+  use one distinct transponder per active tuner.
+
+  | Load | 2.6 original (W) | 6.12 (W) | Delta (6.12 - 2.6, W) |
+  | --- | --- | --- | --- |
+  | Idle (no streams, tuners asleep) | | | |
+  | 1 stream | | | |
+  | 2 streams | | | |
+  | 4 streams | | | |
 
 - [ ] Verify on-device NAND health after NTP sync with CROND off, including
   syslog warnings, persistence across reboot and no scan on a read-only
