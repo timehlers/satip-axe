@@ -18,6 +18,12 @@ date() { echo "$now"; }
 logger() { echo "$*" >> messages; }
 scan() {
     echo x >> scans
+    if [ "$status" = repaired ]; then
+        echo "/dev/mtd2ro bad_blocks=0 corrected=109 failed=1 status=CRITICAL"
+        echo "/dev/mtd3ro bad_blocks=0 corrected=0 failed=0 status=OK"
+        echo "/dev/mtd4ro bad_blocks=0 corrected=0 failed=0 status=OK"
+        return 1
+    fi
     level=OK
     [ "$bits" = 0 ] || level=WARNING
     echo "/dev/mtd2ro bad_blocks=0 corrected=$bits failed=0 header=OK payload=OK status=$level"
@@ -68,7 +74,7 @@ echo 'NAND_CHECK_DAYS="1"' > config
 echo 'mtd:nand-data /mnt/data jffs2 ro,nosuid' > mounts
 check
 test "$(wc -l < scans)" = 4
-rm run/health-day
+rm run/health-day run/health-scanned
 echo 'mtd:nand-data /mnt/data jffs2 rw,nosuid' > mounts
 echo 'NAND_CHECK_DAYS="30"' > config
 check
@@ -87,4 +93,24 @@ check
 test ! -e stale
 echo 'NAND_CHECK_DAYS="0"' > config
 sh script --show | grep -q 'checks disabled'
+echo 'NAND_CHECK_DAYS="30"' > config
+sed -i '2s/status=WARNING/status=CRITICAL/;3s/status=TAIL/status=WARNING/;4s/status=WARNING/status=OK/' data/nand-health
+rm run/health-day run/health-scanned
+sh script --alerts > alerts
+grep -q 'historical .*fw1 CRITICAL' alerts
+grep -q 'not yet rechecked' alerts
+if grep -q 'axe-nand repair' alerts; then exit 1; fi
+sh script --show | grep -q 'historical .*fw2 WARNING'
+status=2
+if check; then exit 1; fi
+test ! -e run/health-scanned
+status=repaired
+check
+test -f run/health-scanned
+sh script --alerts > alerts
+grep -q '^NAND last_scan=.* fw1 CRITICAL' alerts
+test "$(wc -l < alerts)" = 1
+sh script --show > report
+grep -q 'fw2 OK corrected=0 failed=0' report
+grep -q 'data OK corrected=0 failed=0' report
 echo 'PASS NTP gate, due dates, ECC trends, incomplete scan, disable and RO'

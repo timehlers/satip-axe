@@ -28,7 +28,10 @@ ECC and bad-block changes and CRC errors. ECC counts cover the entire
 slot, including unused space. The scan does not identify the active slot
 or perform repairs. An invalid unused slot can also trigger an alert.
 Login, `axe-status` and `axe-report` show alerts from the last scan.
-After a data warning the next boot rechecks at NTP sync if checks are enabled.
+Read-only maintenance cannot update that file. Until a new scan completes,
+previous warnings are historical, not instructions to repeat a repair.
+Data alerts and firmware WARNING trigger a recheck at NTP sync on the next
+boot if automatic checks are enabled and data is writable.
 
 Manual `axe-nand check` or `axe-nand pages` (page diagnostics) does not
 update the automatic schedule. Exit codes: 0 no critical errors (check

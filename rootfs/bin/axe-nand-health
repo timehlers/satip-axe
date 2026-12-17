@@ -11,9 +11,12 @@ cfg=/etc/axe-active.config
 warn() { logger -p daemon.warning -t axe-nand "$*" || :; }
 fail() { warn "$*"; exit 1; }
 show() {
-        if [ -e "$stale" ]; then
+        historical=0
+        if [ -e "$stale" ] || [ -e "$run/rechecking" ]; then
             echo 'NAND stale after maintenance; run axe-nand check'
-            return
+            historical=1
+        elif [ ! -f "$run/health-scanned" ]; then
+            historical=1
         fi
         if grep -Eq '^[[:space:]]*NAND_CHECK_DAYS="0"[[:space:]]*(#.*)?$' "$cfg" 2>/dev/null; then
             [ "$1" != --show ] || echo 'NAND automatic checks disabled'
@@ -30,7 +33,7 @@ show() {
         fi
         [ -f "$state" ] && [ ! -L "$state" ] && [ ! -L "$dir" ] || exit 0
         # Render only fixed labels and numeric values, never raw NAND text.
-        awk -v mode="$1" '
+        awk -v mode="$1" -v historical="$historical" '
             NR==1 && /^[0-9]+$/ {stamp=$1}
             NR>=2 && NR<=4 && $1=="/dev/mtd" NR "ro" && stamp &&
             $3~/^corrected=[0-9]+$/ && $4~/^failed=[0-9]+$/ &&
@@ -38,6 +41,13 @@ show() {
                 split($NF,s,"=")
                 if (mode=="--alerts" && s[2]=="OK") next
                 label=NR==4 ? "data" : "fw" (NR-1)
+                if (historical && s[2]!="OK") {
+                    if (mode=="--show" || s[2]=="CRITICAL")
+                        print "NAND historical last_scan=" stamp, label, s[2], $3, $4
+                    else if (!notified++)
+                        print "NAND previous warnings not yet rechecked; see axe-nand-health --show"
+                    next
+                }
                 msg=""
                 if (NR==4 && s[2]=="WARNING")
                     msg="Back up /mnt/data externally first; stable power required: axe-nand repair data (reboot required)."
@@ -89,7 +99,9 @@ if [ -e "$state" ]; then
         *) if [ "${#last}" = 10 ] && [ "$last" -le "$now" ] &&
                [ "$((today - last / 86400))" -lt "$days" ] &&
                [ "$#" = 0 ] && [ ! -e "$stale" ] && grep -q '^/dev/mtd4ro ' "$state" &&
-               { [ -f "$run/health-day" ] || grep -q '^/dev/mtd4ro .* status=OK$' "$state"; }; then
+               { [ -f "$run/health-scanned" ] ||
+                 { grep -q '^/dev/mtd4ro .* status=OK$' "$state" &&
+                   ! grep -q '^/dev/mtd[23]ro .* status=WARNING$' "$state"; }; }; then
                echo "$today" > "$run/health-day"
                exit 0
            fi ;;
@@ -130,5 +142,6 @@ trap 'rm -f "$tmp"; [ ! -e "$run/rechecking" ] || mv "$run/rechecking" "$stale"'
     sync "$tmp" && mv -f "$tmp" "$state" && sync -f "$dir" ||
     fail "Cannot persist scan results"
 rm -f "$run/rechecking"
+touch "$run/health-scanned"
 echo "$today" > "$run/health-day"
 show --alerts | while read -r line; do warn "$line"; done
