@@ -354,7 +354,9 @@ Presence below does not establish runtime or command-line compatibility.
 - [x] .13 FW1 test boot via USB script: NIM 100-rc3-21504, no
   /etc/axe-usb-test, NAND config 15, four frontends, minisatip running.
   Post-boot axe-nand check: FW1, FW2 and data all OK, no ECC corrections.
-- [ ] Confirm axe-nand-health --refresh replaces the historical FW1 alert.
+- [x] .13 RC3 NAND: axe-nand-health --refresh replaced the historical FW1
+  alert. Both --show and axe-status reported last_scan=1797508574 with
+  FW1, FW2 and data OK, corrected=0 and failed=0.
 - [ ] Confirm FW2 still boots without the stick. The test runs on every
   boot with the test idl4k.scr installed on USB. Keep the recovery ZIP.
 - [ ] Clean source rebuild, dependency and license review, USB and NAND image
