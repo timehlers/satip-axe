@@ -1,6 +1,6 @@
 # IDL4K Linux 6.12 release gates
 
-Build 100-rc2 is a USB test, not a flash recommendation. Recheck all hardware
+Build 100-rc3 is a USB test, not a flash recommendation. Recheck all hardware
 gates on the final image, including a cold boot and restart without TTL.
 
 ## RC 100 review of a966c66b
@@ -334,8 +334,12 @@ Presence below does not establish runtime or command-line compatibility.
 - [ ] Confirm cold power-on if not already tested.
 - [x] .13 RC2 direct NAND check: FW1 corrected=110 failed=1 payload=BAD;
   FW2 payload=OK and data both corrected=0 failed=0. No bad blocks reported.
-- [ ] Resolve .13 RC2 shell reporting upgrade-fw not found. The USB archive
-  contains /sbin/upgrade-fw; repeat the updated userspace check and image
-  validation before proceeding to slot checks.
+- [x] Do not flash RC2. Both packed initramfs archives placed upgrade-fw
+  before /sbin. RC3 (6a01ef17) checks parent order at build time. Checked
+  both packed RC3 archives in extraction order; no missing parents.
+  USB ZIP SHA256: `633966db1b2bc87104cd7ee7bef39ea57fa1ac202b0dc58ac2fefdb93d6e177b`.
+  NAND SHA256: `ce6fe7d544d3a503c1c42baaca4d91e20b445819585f9ccd1edc39f79a0d4e6a`.
+- [ ] Boot RC3 USB, check upgrade-fw lookup and usage on SH4 and validate
+  the matching NAND image in RAM before proceeding to slot checks.
 - [ ] Clean source rebuild, dependency and license review, USB and NAND image
   checksums, documented rollback, then explicit approval before flashing.
