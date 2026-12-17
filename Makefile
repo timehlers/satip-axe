@@ -61,8 +61,8 @@ usb release: kernel userspace
 	python3 tools/rootfs.py $@
 	$(MAKE) -C $(src) O=$(build) CONFIG_INITRAMFS_SOURCE=$(CURDIR)/out/rootfs.list vmlinux
 	$(CROSS_COMPILE)objcopy -O binary -R .note -R .note.gnu.build-id -R .comment -R .stab -R .stabstr -S $(build)/vmlinux out/Image
-	python3 -B tools/pack.py out/Image $(dest)/stage119.fw --target $@
+	python3 -B tools/pack.py out/Image $(dest)/stage120.fw --target $@
 	@if [ "$@" = usb ]; then \
-		python3 -B tools/pack_usb_boot.py $(dest)/stage119.fw && \
-		(cd $(dest) && sha256sum stage119.fw idl4k.scr > SHA256SUMS); \
-	else sha256sum out/stage119.fw > out/stage119.fw.sha256; fi
+		python3 -B tools/pack_usb_boot.py $(dest)/stage120.fw && \
+		(cd $(dest) && sha256sum stage120.fw idl4k.scr > SHA256SUMS); \
+	else sha256sum out/stage120.fw > out/stage120.fw.sha256; fi

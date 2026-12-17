@@ -1,6 +1,6 @@
 # IDL4K Linux 6.12 release gates
 
-Stage 119 is a USB test, not a flash recommendation. Recheck all hardware
+Stage 120 is a USB test, not a flash recommendation. Recheck all hardware
 gates on the final image, including a cold boot and restart without TTL.
 
 ## RC 120 review of a966c66b
