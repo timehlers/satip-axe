@@ -94,7 +94,11 @@ Source and host checks only. The existing staging directory is not an RC.
 - [ ] 100-rc1 JESS UB1-4 (zYLh70): 540 s, 23 retunes, 27 captures.
   FAIL: ARD video/audio each had one CC gap (packets 23012/23018;
   video in sample 6). No other gaps in manual check. CPU 45.00%,
-  no SEC send errors. Repeat for a clean run; cause not established.
+  no SEC send errors. Repeat FUUZBn (same duration and load): FAIL, one
+  ZDF video CC gap (PID 17de, packet 34233, sample 6), no other gaps
+  across 27 captures, CPU 44.63%, no SEC send errors. Sample times are
+  per capture: ZDF starts 2 s after ARD. Neither run showed later gaps;
+  investigate staggered startup separately. Keep the 5 s limit unchanged.
 - [x] 100-rc1 Fuba DEK 584 SCR UB5-8 (2HhuqS): 1175/1225/1275/1325 MHz,
   slots 4-7 on adapters 0-3. PASS: 110 s, 3 retunes, 7 captures, expected
   TSIDs, no gaps or SEC send errors. CPU 43.12%. Launcher restored SCR
