@@ -6,6 +6,39 @@ at a273b31d and d8ac417f have the same kernel tree. This is a static
 review with selected binary checks, not a claim of full STM equivalence.
 Track hardware validation in the [release checklist](../RELEASE-CHECKLIST.md).
 
+## Receiver idle power: vendor comparison
+
+Jalle's Makefile installs `patches/axe_fe_157.ko` as `axe_fe.ko`
+(SHA256 `4e4c11827e1af6aae5672ecbb89b64b72d009c05e49e6c92d52f28e52265868f`).
+Offsets below are SH4 .text offsets, not I2C addresses. Static evidence:
+
+* `_fe_standby` (0x50a0) invokes PLL standby before demod standby.
+  `_demod900_init` already loops over demods and calls standby at
+  0x10b96/0x10bba. Waiting for the first DVB close misses cold idle.
+* `_demod900_standby_on` (0xed40) sets STOPCLK1/2 (0xf1c2/3) masks
+  0x22/0x0a for even frontends, 0x48/0x14 for odd. Only when both paths
+  are stopped does it add 0x10/0x01 and set SYNTCTRL (0xf1b6) bit 7.
+  `_demod900_standby_off` (0xec20) wakes shared resources then restores
+  path clocks. The RAM experiment also changed ADC/DiSEqC power bits;
+  its 1.5 W reduction is not a measurement of the vendor sequence alone.
+* `satpll6120_setup` (0x12694..0x12712) and `_satpll6120_init` (0x12420)
+  seed registers 0x09/0x0a with 01/0c and 0b/30 respectively for the two
+  chips, with both low channel-enable bits clear. Both path control bytes
+  start at 0x50 OR half the configured gain. These are initialization
+  values, not verified silicon reset defaults or universal RF routing.
+* `_satpll6120_standby` (0x11d40) clears bit (1 XOR (FE index AND 1))
+  in 0x0a, preserving other bits. It also sets bits 6:5 to binary 10
+  in 0x0b (even FE) or 0x01 (odd FE), preserving gain. Our
+  `tuner_program` sets those bits to 01; `tuner_restore` restores only
+  0x0a when both paths have closed. `tuner_start` enables both paths.
+* `_idl4k_fe_stdby_reset_pin` is registered at 0xc9ac for board suspend
+  and wake (legacy mach-idl4k/setup.c), not evidence for resetting a
+  pair when one frontend closes.
+
+Next measure 0x01/09/0a/0b on both chips at cold idle and after last
+close, then isolate tuner-only savings. Check shared RF routing, peer
+continuity and repeated wake before enabling power management by default.
+
 ## Five priority findings
 
 * **Idle:** patch 03 forces polling with `cpu_idle_poll_ctrl(true)`.
