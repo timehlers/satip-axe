@@ -35,6 +35,12 @@ Source and host checks only. The existing staging directory is not an RC.
 
 ## Evidence from .3
 
+- [x] 100-rc1 USB quad SCR (axe100-scr.h61RKo): 540 s, 23 FE4 retunes,
+  27 captures, PASS without warnings. Same image minisatip process throughout,
+  no CC gaps or SEC send errors. CPU busy 46.25% (XP70 worker 5.71%,
+  minisatip 39.22%), TX 2784.2 MiB. All five bandwidth samples reported
+  zero buffered and dropped. This is not a wall power measurement.
+
 - [x] 100-rc1 USB boot: NAND 20, four frontends, minisatip from /sbin,
   runtime watchdog, USB and JFFS2 RW. Health record at 07:30:04 UTC:
   FW1 CRITICAL (377 corrected, 1 failed), FW2 OK (0/0), data WARNING
