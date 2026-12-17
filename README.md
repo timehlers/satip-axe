@@ -203,8 +203,11 @@ Local mounts retain nosuid,nodev,noexec. USB0 is not exported over NFS.
 Ordinary media never supply SSH keys, boot flags or configuration overrides.
 Use `axe-media eject sda1` (adjust device name) before removing a stick.
 Check `axe-status`, `axe-data status` and `axe-satip status` over SSH.
-If the test fails, power off, remove the stick and cold boot the existing
-NAND image. The watchdog does not cover the bootloader.
+Before testing, identify the NAND slot selected by U-Boot and keep a
+known-good USB recovery stick available. Only fall back to a cold boot
+without the stick if the selected NAND image is known to boot. A healthy
+other slot does not establish which one U-Boot will load. The watchdog
+does not cover the bootloader.
 
 ## Runtime notes
 

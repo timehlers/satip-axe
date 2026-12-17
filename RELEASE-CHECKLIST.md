@@ -276,8 +276,19 @@ Presence below does not establish runtime or command-line compatibility.
 - [ ] Compare legacy config/defaults, STV6210_BAMP, hooks, module imports,
   playlist/HTTP, NFS, timers and SSH recovery. Legacy shell in config is not
   executed. Test backup/restore and migration with explicit RO maintenance.
-- [ ] Repeat kernel delta review against STM audit, idle workaround, WDT reset,
-  I2C stress, Ethernet, USB hotplug and extended multi-client TS recording.
+- [x] [Kernel delta review](kernel/AUDIT.md) against the STM priority
+  findings, including the 6.12.122 SH4 build. Hardware gates below remain open.
+- [ ] Check cold and warm boots, including without prior U-Boot network
+  activity. Verify stable MAC, link, SSH and Ethernet transfer integrity.
+- [ ] Exercise boot and runtime watchdog expiry separately on a recovery-ready
+  test unit, outside NAND maintenance. Check reset, recovery and normal reboot.
+- [ ] Repeat idle and sustained SSC1 reads under console and network load.
+  Check IRQ progress, timer progress, timeouts and empty IRQ diagnostics.
+- [ ] Test USB hotplug and safe eject on both ports, including USB serial
+  alongside storage. Leave the recovery medium available.
+- [ ] Run extended multi-client TS recording under Ethernet load on the
+  release build. Check TSIDs, continuity across peer retunes, DMA ring
+  counters and network errors. Keep startup and midstream findings separate.
 - [x] Integrated upgrade-fw based on the Stage 116 tool. See
   [Jalle19 #117](https://github.com/Jalle19/satip-axe/pull/117).
   Host tests: debug/test-upgrade-fw.c and debug/test-upgrade-fw.py.
