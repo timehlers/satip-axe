@@ -16,6 +16,7 @@
 #include <sys/syscall.h>
 #include <unistd.h>
 #include <mtd/mtd-user.h>
+#include "nand-maintenance.h"
 
 static uint32_t be32(const uint8_t *p)
 {
@@ -203,21 +204,31 @@ invalid:
     return -1;
 }
 
+static int driver_refresh(unsigned block, uint64_t mask, unsigned sum, int marker)
+{
+    char request[80];
+    int len = snprintf(request, sizeof request, "%u %llx %08x %d\n",
+                       block, (unsigned long long)mask, sum, marker);
+    int ctl = open("/sys/module/axe_flex_ro/parameters/refresh_data",
+                   O_WRONLY | O_CLOEXEC | O_NOFOLLOW);
+    if (ctl < 0) return -1;
+    ssize_t n = write(ctl, request, len);
+    return close(ctl) || n != len ? -1 : 0;
+}
+
 static int refresh(int fd, unsigned start, const uint8_t *copy, uint64_t mask,
                    int data, int marker)
 {
     struct erase_info_user erase = { .start = start, .length = BLOCK };
     if (!mask || start % BLOCK || start >= (data ? DATA : SLOT) ||
         (marker && !data) || verify_block(fd, start, copy, mask, marker)) return -1;
-    if (data && data_mount() != 1) return -1;
-    if (ioctl(fd, MEMERASE, &erase)) return -1;
-    if (marker) {
-        struct mtd_write_req req = {
-            .start = start, .mode = MTD_OPS_AUTO_OOB,
-            .usr_oob = (uintptr_t)cleanmarker, .ooblen = sizeof cleanmarker
-        };
-        if (ioctl(fd, MEMWRITE, &req)) return -1;
+    if (data) {
+        if (data_mount() != 1 ||
+            driver_refresh(start/BLOCK, mask, ~crc(~0u, copy, BLOCK), marker))
+            return -1;
+        return verify_block(fd, start, copy, 0, marker);
     }
+    if (ioctl(fd, MEMERASE, &erase)) return -1;
     for (unsigned j = 0; j < BLOCK; j += PAGE)
         if (!erased(copy+j, PAGE) && pwrite(fd, copy+j, PAGE, start+j) != PAGE)
             return -1;
@@ -264,7 +275,7 @@ static int repair(int slot)
         !geometry(fd)) return 2;
     sigset_t set;
     sigfillset(&set);
-    if (sigprocmask(SIG_BLOCK, &set, NULL)) return 2;
+    if (sigprocmask(SIG_BLOCK, &set, NULL) || !maintenance_ready() || mark_scan_stale()) return 2;
     for (unsigned i = 0; i < N; i++) {
         if (!p.corrected[i]) continue;
         syslog(LOG_WARNING, "FW%d refreshing block %u", slot+1, i);
@@ -339,16 +350,20 @@ static int repair_data(void)
     char name[32], answer[32];
     struct stat st;
     int mounted = data_mount();
+    if (access("/sys/module/axe_flex_ro/parameters/refresh_data", W_OK)) {
+        fprintf(stderr, "Guarded FLEX refresh unavailable. No erase.\n");
+        return 2;
+    }
     if (mounted < 0 || !isatty(0) || !isatty(1) || geteuid() ||
         !access("/mnt/axe-control/axe.safe", F_OK) ||
         !access("/mnt/axe-control/axe.data-ro", F_OK)) return 2;
     FILE *f = fopen("/sys/class/mtd/mtd4/name", "r");
     if (!f || !fgets(name, sizeof name, f) || strcmp(name, "nand-data\n")) return 2;
     fclose(f);
-    int fd = open("/dev/mtd4", O_RDWR | O_NOFOLLOW | O_CLOEXEC);
+    int fd = open("/dev/mtd4ro", O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
     struct mtd_info_user m;
     if (fd < 0 || fstat(fd, &st) || !S_ISCHR(st.st_mode) ||
-        major(st.st_rdev) != 90 || minor(st.st_rdev) != 8 ||
+        major(st.st_rdev) != 90 || minor(st.st_rdev) != 9 ||
         ioctl(fd, MEMGETINFO, &m) || m.size != DATA || !(m.flags & MTD_WRITEABLE))
         return 2;
     puts("WARNING: Verify an external backup first. Stop users of /mnt/data.\n"
@@ -372,6 +387,7 @@ static int repair_data(void)
         return 2;
     }
     puts("/mnt/data is read-only. Do not remount. Reboot after completion.");
+    if (!maintenance_ready() || mark_scan_stale()) return 2;
     int flag = open("/var/run/axe-nand-reboot", O_CREAT | O_EXCL | O_WRONLY, 0600);
     if (flag < 0) {
         perror("Cannot set reboot flag; no erase");
@@ -419,12 +435,13 @@ int main(int argc, char **argv)
                  (!strcmp(argv[2], "fw1") || !strcmp(argv[2], "fw2") ||
                   !strcmp(argv[2], "data"));
     if (fixing || (argc == 2 && (!strcmp(argv[1], "check") || !strcmp(argv[1], "pages")))) {
-        int lock = open("/var/run/axe-nand.lock", O_CREAT | O_RDWR | O_NOFOLLOW, 0600);
-        if (lock < 0 || flock(lock, LOCK_EX | LOCK_NB)) {
-            perror("axe-nand lock");
-            return 2;
-        }
+        int lock = nand_lock();
+        if (lock < 0) return 2;
         if (fixing) {
+            if (!maintenance_ready()) {
+                fprintf(stderr, "Need healthy FLEX, watchdog off and no pending reboot.\n");
+                return 2;
+            }
             openlog("axe-nand", LOG_PID, LOG_DAEMON);
             if (!strcmp(argv[2], "data")) {
                 int rc = repair_data();

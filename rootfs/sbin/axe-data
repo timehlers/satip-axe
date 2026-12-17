@@ -47,6 +47,8 @@ case "${1:-status}" in
         mount -o remount,rw,nosuid,nodev,noexec /mnt/data
         mounted rw ;;
     ro)
+        exec 9>/var/run/axe-nand.lock
+        flock -n 9 || exit 1
         mounted rw || exit 1
         sync
         mount -o remount,ro,nosuid,nodev,noexec /mnt/data

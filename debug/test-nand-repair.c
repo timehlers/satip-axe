@@ -7,6 +7,13 @@
 #include <sys/ioctl.h>
 #include <unistd.h>
 #include <stdio.h>
+#include <fcntl.h>
+static int fake_open(const char *, int, ...);
+static int fake_close(int);
+static ssize_t fake_request(int, const void *, size_t);
+#define open fake_open
+#define close fake_close
+#define write fake_request
 static FILE *mount_info(const char *, const char *);
 #define fopen mount_info
 static int fake_ioctl(int fd, unsigned long op, void *arg);
@@ -20,6 +27,31 @@ static ssize_t fake_write(int fd, const void *buf, size_t n, off_t pos);
 
 static uint8_t flash[DATA], copy[SLOT];
 static unsigned corrected, failed, erases, metadata, short_write, marker, data, rw;
+static int erase_fail, corrupt;
+
+static int fake_open(const char *path, int flags, ...)
+{
+    assert(!strcmp(path, "/sys/module/axe_flex_ro/parameters/refresh_data"));
+    assert(flags & O_WRONLY);
+    return 101;
+}
+
+static int fake_close(int fd) { assert(fd == 101); return 0; }
+
+static ssize_t fake_request(int fd, const void *buf, size_t n)
+{
+    unsigned block, sum, mark;
+    unsigned long long mask;
+    assert(fd == 101 && !rw && data);
+    assert(sscanf(buf, "%u %llx %x %u", &block, &mask, &sum, &mark) == 4);
+    assert(block == 1 && mask == 2 && mark == marker);
+    assert(sum == ~crc(~0u, flash+BLOCK, BLOCK));
+    if (erase_fail) return -1;
+    corrected = 0;
+    erases++;
+    if (corrupt) flash[BLOCK] ^= 1;
+    return n;
+}
 
 static FILE *mount_info(const char *path, const char *mode)
 {
@@ -42,19 +74,12 @@ static int fake_ioctl(int fd, unsigned long op, void *arg)
     if (op == MEMGETBADBLOCK) return *(long long *)arg == 0;
     if (op == MEMERASE) {
         struct erase_info_user *e = arg;
-        assert(e->start == BLOCK && e->length == BLOCK);
+        assert(!data && e->start == BLOCK && e->length == BLOCK);
+        if (erase_fail) return -1;
         memset(flash+BLOCK, 0xff, BLOCK);
         erases++;
         marker = 0;
         corrected = 0;
-        return 0;
-    }
-    if (op == MEMWRITE) {
-        struct mtd_write_req *r = arg;
-        assert(r->start == BLOCK && r->mode == MTD_OPS_AUTO_OOB && !r->len);
-        assert(r->ooblen == 8 && !memcmp((void *)(uintptr_t)r->usr_oob, cleanmarker, 8));
-        assert(!marker && erased(flash+BLOCK, BLOCK));
-        marker = 1;
         return 0;
     }
     assert(op == MEMREAD);
@@ -132,12 +157,19 @@ int main(void)
     assert(!scan_data(100, 0, plan) && plan[1].mask == 2 && plan[1].marker);
     assert(refresh(100, BLOCK, plan[1].copy, 2, 1, 1) && erases == 1);
     rw = 0;
+    erase_fail = 1;
+    assert(refresh(100, BLOCK, plan[1].copy, 2, 1, 1) && erases == 1);
+    erase_fail = 0;
     assert(!refresh(100, BLOCK, plan[1].copy, 2, 1, 1) && erases == 2 && marker);
     assert(!memcmp(h, copy+BLOCK, BLOCK));
+    corrected = BLOCK+PAGE;
+    corrupt = 1;
+    assert(refresh(100, BLOCK, plan[1].copy, 2, 1, 1) && erases == 3);
+    flash[BLOCK] ^= 1;
     free(plan[1].copy);
     marker = data = 0;
     short_write = 1;
     corrected = BLOCK+PAGE;
-    assert(refresh(100, BLOCK, copy+BLOCK, 2, 0, 0) && erases==3);
+    assert(refresh(100, BLOCK, copy+BLOCK, 2, 0, 0) && erases==4);
     puts("PASS simulated MTD: CRC, bad block, tail, ECC, OOB, RO guard, cleanmarker and short write");
 }

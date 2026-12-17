@@ -42,6 +42,7 @@ out/pkg/tools.done: configs/dropbear.h
 out/pkg/minisatip.done: patches/minisatip-pid-lookup.patch patches/minisatip-stream-batching.patch patches/minisatip-pmt-index.patch
 out/pkg/nfs.done: patches/nfs-utils-musl.patch
 
+out/userspace/bin/axe-nand: tools/target/nand-maintenance.h
 out/userspace/bin/%: tools/target/%.c | prepare
 	mkdir -p $(@D)
 	$(CROSS_COMPILE)gcc -Os -static -s -D__user= -I$(src)/include/uapi/mtd $< -o $@

@@ -8,6 +8,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mount.h>
+#include <sys/file.h>
+#include <sys/stat.h>
 #include <sys/reboot.h>
 #include <unistd.h>
 
@@ -60,6 +62,18 @@ int main(int argc, char **argv)
     if (argc != 2 || (strcmp(argv[1], "halt") && strcmp(argv[1], "reboot"))) {
         fprintf(stderr, "usage: axe-power halt|reboot\n");
         return 2;
+    }
+    /* Retain the wrapper's lock across daemon() and the delayed reset.
+     * Direct invocations must acquire the same lock themselves. */
+    int fd = open("/var/run/axe-nand.lock", O_RDWR | O_CREAT | O_NOFOLLOW, 0600);
+    struct stat a, b;
+    if (fd < 0 || fstat(fd, &a))
+        return 1;
+    if (!fstat(7, &b) && a.st_dev == b.st_dev && a.st_ino == b.st_ino)
+        fd = 7;
+    if (flock(fd, LOCK_EX | LOCK_NB)) {
+        perror("NAND busy, retry shutdown later");
+        return 1;
     }
     if (chdir("/") || detach("/mnt/data")) {
         perror("AXE stop cancelled: /mnt/data");

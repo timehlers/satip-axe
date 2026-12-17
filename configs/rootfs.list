@@ -298,9 +298,11 @@ slink /usr/bin/scp /bin/scp 0777 0 0
 slink /sbin/senddsq /bin/senddsq 0777 0 0
 file /sbin/chronyd out/userspace/sbin/chronyd 0755 0 0
 file /sbin/chronyc out/userspace/sbin/chronyc 0755 0 0
-file /usr/sbin/nandwrite2 out/userspace/usr/sbin/nandwrite2 0755 0 0
+file /usr/sbin/nandwrite2 rootfs/sbin/axe-mtd-writer 0755 0 0
+file /usr/libexec/nandwrite2 out/userspace/usr/sbin/nandwrite2 0755 0 0
 file /usr/sbin/nanddump out/userspace/usr/sbin/nanddump 0755 0 0
-file /usr/sbin/flash_erase out/userspace/usr/sbin/flash_erase 0755 0 0
+file /usr/sbin/flash_erase rootfs/sbin/axe-mtd-writer 0755 0 0
+file /usr/libexec/flash_erase out/userspace/usr/sbin/flash_erase 0755 0 0
 dir /lib 0755 0 0
 dir /lib/firmware 0755 0 0
 dir /lib/modules 0755 0 0

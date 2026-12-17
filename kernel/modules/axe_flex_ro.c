@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /* IDL4K CS0, based on ST's stm_nand_flex.c and mach-idl4k/setup.c. */
 #include <linux/module.h>
+#include <linux/crc32.h>
+#include <linux/namei.h>
+#include <linux/mount.h>
+#include <linux/major.h>
+#include <linux/vmalloc.h>
 #include <linux/io.h>
 #include <linux/iopoll.h>
 #include <linux/mtd/rawnand.h>
@@ -47,6 +52,7 @@ static void lock_writes(loff_t addr, int ret)
 }
 static typeof(((struct mtd_info *)0)->_erase) original_erase;
 static typeof(((struct mtd_info *)0)->_write_oob) original_write;
+static typeof(((struct mtd_info *)0)->_read_oob) original_read;
 
 static int get_stats(char *buf, const struct kernel_param *kp)
 {
@@ -145,6 +151,124 @@ static int count_write(struct mtd_info *mtd, loff_t to, struct mtd_oob_ops *ops)
 	mutex_unlock(&change_lock);
 	return ret;
 }
+
+/* Serialize reads with the entire refresh, not just individual NAND ops.
+ * The maintenance path below calls the saved callbacks under this lock. */
+static int guarded_read(struct mtd_info *mtd, loff_t from, struct mtd_oob_ops *ops)
+{
+	int ret;
+
+	mutex_lock(&change_lock);
+	ret = original_read(mtd, from, ops);
+	mutex_unlock(&change_lock);
+	return ret;
+}
+
+static const u8 cleanmarker[] = { 0x85, 0x19, 3, 0x20, 8, 0, 0, 0 };
+
+static int check_pages(struct mtd_info *mtd, u32 start, u8 *buf,
+		       u64 corrected, bool marker)
+{
+	unsigned int i;
+
+	for (i = 0; i < 64; i++) {
+		u8 spare[64];
+		struct mtd_oob_ops ops = {
+			.mode = MTD_OPS_PLACE_OOB, .len = 2048,
+			.datbuf = buf + i * 2048, .oobbuf = spare, .ooblen = 64,
+		};
+		int ret = original_read(mtd, start + i * 2048, &ops);
+
+		if (ret < 0 || !!ret != !!(corrected & BIT_ULL(i)) ||
+		    ops.retlen != 2048 || ops.oobretlen != 64)
+			return -EIO;
+		if (!i && marker) {
+			if (memcmp(spare + 2, cleanmarker, 8))
+				return -EINVAL;
+			memset(spare + 2, 0xff, 8);
+		}
+		if (memchr_inv(spare, 0xff, 40))
+			return -EINVAL;
+	}
+	return 0;
+}
+
+/* No arbitrary input data: rewrite only a freshly corrected block matching
+ * the userspace preflight. Preallocate everything before blocking readers. */
+static int refresh_data(const char *val, const struct kernel_param *kp)
+{
+	struct mtd_info *mtd = nand_to_mtd(&flash);
+	struct erase_info req = { .len = SZ_128K };
+	struct path path;
+	struct super_block *sb;
+	unsigned int block, crc, marker, i;
+	unsigned long long mask;
+	char extra;
+	u8 *buf;
+	int ret = -EIO;
+
+	if (!enabled || !capable(CAP_SYS_RAWIO) ||
+	    sscanf(val, "%u %llx %x %u %c", &block, &mask, &crc, &marker, &extra) != 4 ||
+	    !mask || marker > 1 || block >= (DATA_END - DATA_START) / SZ_128K)
+		return -EINVAL;
+	req.addr = DATA_START + block * SZ_128K;
+	buf = vmalloc(2 * SZ_128K);
+	if (!buf)
+		return -ENOMEM;
+	if (kern_path("/mnt/data", LOOKUP_DIRECTORY, &path))
+		goto free_buf;
+	sb = path.dentry->d_sb;
+	if (!down_read_trylock(&sb->s_umount))
+		goto put_path;
+	if (sb->s_dev != MKDEV(MTD_BLOCK_MAJOR, 4) || !sb_rdonly(sb) ||
+	    strcmp(sb->s_type->name, "jffs2"))
+		goto unlock_sb;
+	mutex_lock(&change_lock);
+	if (atomic_read(&errors) || mtd->_block_isbad(mtd, req.addr) ||
+	    check_pages(mtd, req.addr, buf, mask, marker) ||
+	    ~crc32_le(~0U, buf, SZ_128K) != crc)
+		goto out;
+	if (original_erase(mtd, &req))
+		goto failed;
+	atomic_inc(&erases);
+	if (marker) {
+		struct mtd_oob_ops ops = {
+			.mode = MTD_OPS_AUTO_OOB, .oobbuf = (u8 *)cleanmarker, .ooblen = 8,
+		};
+
+		if (original_write(mtd, req.addr, &ops) || ops.oobretlen != 8)
+			goto failed;
+		atomic_inc(&markers);
+	}
+	for (i = 0; i < SZ_128K; i += 2048) {
+		struct mtd_oob_ops ops = {
+			.mode = MTD_OPS_PLACE_OOB, .datbuf = buf + i, .len = 2048,
+		};
+
+		if (!memchr_inv(buf + i, 0xff, 2048))
+			continue;
+		if (original_write(mtd, req.addr + i, &ops) || ops.retlen != 2048)
+			goto failed;
+	}
+	if (check_pages(mtd, req.addr, buf + SZ_128K, 0, marker) ||
+	    memcmp(buf, buf + SZ_128K, SZ_128K))
+		goto failed;
+	ret = 0;
+	goto out;
+failed:
+	lock_writes(req.addr, ret);
+out:
+	mutex_unlock(&change_lock);
+unlock_sb:
+	up_read(&sb->s_umount);
+put_path:
+	path_put(&path);
+free_buf:
+	vfree(buf);
+	return ret;
+}
+static const struct kernel_param_ops refresh_ops = { .set = refresh_data };
+module_param_cb(refresh_data, &refresh_ops, NULL, 0200);
 
 /* ST's primary and mirror signatures, never create, scrub or update. */
 #define TABLE(sig) { .options = NAND_BBT_LASTBLOCK | NAND_BBT_2BIT | \
@@ -464,11 +588,13 @@ static int __init flex_init(void)
 		mtd->_panic_write = NULL;
 		original_erase = mtd->_erase;
 		original_write = mtd->_write_oob;
-		if (!original_erase || !original_write || !mtd->_block_isbad) {
+		original_read = mtd->_read_oob;
+		if (!original_erase || !original_write || !original_read || !mtd->_block_isbad) {
 			ret = -EINVAL;
 			goto cleanup;
 		}
 		mtd->_erase = count_erase;
+		mtd->_read_oob = guarded_read;
 		mtd->_write_oob = count_write;
 		writel(CS | ONE, regs + WRITE_CFG);
 		enabled = true;

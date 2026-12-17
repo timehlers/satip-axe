@@ -1,6 +1,8 @@
 #!/bin/sh
 set -eu
 cd /
+exec 7>/var/run/axe-nand.lock
+flock -n 7 || { echo 'NAND busy, retry shutdown later' >&2; exit 1; }
 if [ -d /var/run/axe-satip/started ]; then
     touch /var/run/axe-satip/shutdown
     /sbin/axe-satip stop
