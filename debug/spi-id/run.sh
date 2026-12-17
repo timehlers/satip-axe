@@ -7,14 +7,14 @@ case "$*" in
     --boot-env) passes='1 2'; command -v python3 >/dev/null ;;
     *) echo "Usage: $0 [--backup|--boot-env]" >&2; exit 2 ;;
 esac
-script=$PWD
 action=${1:-}
 host=${AXE_HOST:-192.168.1.3}
 if [ "$action" = --boot-env ]; then
     : "${AXE_HOST:?Specify the receiver with AXE_HOST}"
 fi
 echo "SPI reader target: $host"
-cd "$(dirname "$0")"
+CDPATH= cd "$(dirname "$0")"
+script=$PWD
 sha256sum -c SHA256SUMS
 if test "$passes" != 0; then
     out=$(mktemp -d "$HOME/axe-spi.XXXXXX")
