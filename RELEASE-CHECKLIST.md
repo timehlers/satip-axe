@@ -103,8 +103,8 @@ Source and host checks only. The existing staging directory is not an RC.
 - [x] .13 USB a273b31d: three identical FW2 reads, 99 corrections across
   64 blocks. Confirmed refresh: FLEX erases=64 markers=0 errors=0.
   Final verification and separate check: both CRCs OK, 0 corrected/failed.
-- [ ] Compare all 32 MiB of refreshed FW2 with the external pre-refresh
-  backup. NAND bootability has not been tested.
+- [x] .13: cmp confirmed all 32 MiB of refreshed FW2 matched the external
+  pre-refresh backup. NAND bootability has not been tested.
 - [x] .13 USB: stopped SAT>IP, remounted data RO, axe-nand verify data
   returned three identical reads, blocks 73 and 267, FLEX counters 0/0/0.
   No data refresh yet. FW1 remains CRITICAL.
