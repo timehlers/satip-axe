@@ -87,6 +87,13 @@ Source and host checks only. The existing staging directory is not an RC.
 
 ## Evidence from .13
 
+- [x] 100-rc1 manual NFSv3 TCP mount, DVB stopped, runtime watchdog off,
+  JFFS2 remounted RO. All five ECC-processed partition dumps had expected
+  sizes; two FW2 reads compared identical. File TAR listed successfully;
+  SHA256SUMS verified. FW1 is damaged evidence. No OOB, reserved BBT or
+  SPI in these dumps. Recovery and restore not yet validated.
+  Post-backup FW2: both CRCs OK, 99 corrections in 64 blocks, no failures.
+
 - [x] 100-rc1 initial SCR (axe100-13.cIfnxP): slots 0-3 at
   975/1025/1075/1125 MHz, 540 s, 23 retunes, 27 captures, clean PASS.
   CPU 44.22%, XP70 worker 5.30%, minisatip 37.72%, TX 2562.8 MiB.
