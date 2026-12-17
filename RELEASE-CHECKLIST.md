@@ -35,6 +35,12 @@ Source and host checks only. The existing staging directory is not an RC.
 
 ## Evidence from .3
 
+- [x] 100-rc1 USB boot: NAND 20, four frontends, minisatip from /sbin,
+  runtime watchdog, USB and JFFS2 RW. Health record at 07:30:04 UTC:
+  FW1 CRITICAL (377 corrected, 1 failed), FW2 OK (0/0), data WARNING
+  (14 corrected, 0 failed). Check FW1 image vs tail before drawing conclusions.
+  Micron 2cf1809502, ONFI 10, required 4/512, active 1/256.
+
 - [x] Stage 117 USB boot: CFGVER 20, SSH, DHCP/static network as configured,
   runtime watchdog, USB RW and four frontends. NAND data was RO in that test.
 - [x] Stage 117 plus RAM NIM 117-pid64: 256 adds/removes, PAT and last-slot

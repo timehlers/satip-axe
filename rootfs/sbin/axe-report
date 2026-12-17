@@ -42,6 +42,7 @@ for m in idl4k_nim axe_wdt_reset axe_flex_ro; do
     done
 done
 for p in /sys/class/mtd/mtd[0-9]*; do
+    case "$p" in *ro) continue ;; esac
     [ -d "$p" ] || continue
     echo "${p##*/} corrected_bits=$(value "$p/corrected_bits") ecc_failures=$(value "$p/ecc_failures") bad_blocks=$(value "$p/bad_blocks")"
 done
