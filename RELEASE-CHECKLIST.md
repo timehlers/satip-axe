@@ -107,7 +107,12 @@ Source and host checks only. The existing staging directory is not an RC.
   pre-refresh backup. NAND bootability has not been tested.
 - [x] .13 USB: stopped SAT>IP, remounted data RO, axe-nand verify data
   returned three identical reads, blocks 73 and 267, FLEX counters 0/0/0.
-  No data refresh yet. FW1 remains CRITICAL.
+- [x] .13 USB: fresh external dump matched, TAR listed. Data refresh of
+  blocks 73 and 267 raised FLEX erases from 64 to 66, markers from 0 to 2,
+  errors 0. Three identical RO reads without corrections or failures;
+  cmp matched the entire pre-refresh data dump.
+- [ ] Reboot from USB, recheck data and FW2 ECC and compare JFFS2 notices
+  with the pre-refresh log. FW1 remains CRITICAL.
 
 - [x] 100-rc1 initial SCR (axe100-13.cIfnxP): slots 0-3 at
   975/1025/1075/1125 MHz, 540 s, 23 retunes, 27 captures, clean PASS.
