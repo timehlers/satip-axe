@@ -309,6 +309,13 @@ Presence below does not establish runtime or command-line compatibility.
 - [x] Integrated upgrade-fw based on the Stage 116 tool. See
   [Jalle19 #117](https://github.com/Jalle19/satip-axe/pull/117).
   Host tests: debug/test-upgrade-fw.c and debug/test-upgrade-fw.py.
+- [x] Flash audit (source and host only): checked RC1 NAND and USB images
+  with the host updater and USB script generator. Both rejected the opposite
+  target; the USB script matched byte for byte. SH4 updater cross-compiled.
+  Simulated device rejection, erase failure, short write/read, mismatched
+  data, corrected ECC, inconsistent EUCLEAN and EBADMSG. Lock tests passed.
+  This does not establish a working bootcmd, actual MTD geometry, watchdog
+  state, recovery path or bootability after a slot write.
 - [ ] Verify upgrade-fw on expendable hardware before rollout. Validate
   the image in RAM before erase, target geometry, bad blocks, available RAM,
   watchdog, RO maintenance, readback and failure handling. Never infer the

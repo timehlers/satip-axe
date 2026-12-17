@@ -96,7 +96,9 @@ upgrade-fw verify SLOT FILE SHA256
 ```
 
 `image` checks the RAM copy, header, CRCs, gzip stream and SH32 marker.
-`verify` compares that image with the selected slot. `plan` also requires
+`verify` compares that image and the final page padding with the selected
+slot, skipping bad blocks. It rejects even corrected ECC in the pages read.
+`plan` checks prerequisites, not the existing image or boot selection. It requires
 the maintenance conditions for writing: USB recovery boot, healthy writable
 FLEX, no bad blocks in the target, runtime watchdog off, DVB loaded but
 stopped (`axe-satip stop`) and read-only data (`axe-data ro`).
@@ -105,7 +107,9 @@ Only `upgrade-fw write SLOT FILE SHA256` programs NAND. It requires a TTY
 and a second slot-specific confirmation. SLOT is fw1 or fw2. Determine
 the inactive slot independently from the actual U-Boot environment; the tool
 cannot identify it or change the boot selection. Verify recovery and backups
-first. Each erase is checked before programming. Readback uses no .old file.
+first. The updater erases **all 256 blocks of the selected 32 MiB slot**
+before programming the first page. It does not preserve the previous image
+or switch slots. Readback compares with the verified RAM copy.
 On failure keep power connected, stay in USB recovery and do not boot the
 target. There is no automatic retry or reboot.
 

@@ -132,7 +132,8 @@ static void verify_slot(int fd, unsigned base, const uint8_t *image, size_t size
             .mode = MTD_OPS_PLACE_OOB
         };
         int rc = ioctl(fd, MEMREAD, &req);
-        if (rc < 0 && errno != EUCLEAN && errno != EBADMSG)
+        if (rc < 0 && errno != EBADMSG &&
+            !(errno == EUCLEAN && req.ecc_stats.corrected_bitflips))
             err(1, "MEMREAD at NAND=%08x", base + pos);
         corrected += req.ecc_stats.corrected_bitflips;
         if (req.len != PAGE || req.ecc_stats.uncorrectable_errors ||
@@ -220,6 +221,13 @@ static void program(int fd, const uint8_t *image, size_t size)
     }
 }
 
+static int expected_device(int fd, unsigned slot, int readonly)
+{
+    struct stat st;
+    return !fstat(fd, &st) && S_ISCHR(st.st_mode) &&
+           st.st_rdev == makedev(90, 2*(slot+1) + readonly);
+}
+
 static void check_slot(unsigned slot, size_t size, const uint8_t *image, enum action action)
 {
     char path[80], name[32];
@@ -239,7 +247,11 @@ static void check_slot(unsigned slot, size_t size, const uint8_t *image, enum ac
     fclose(f);
     snprintf(path, sizeof(path), "/dev/mtd%uro", slot+1);
     int fd = open(path, O_RDONLY | O_NOFOLLOW);
-    if (fd < 0 || ioctl(fd, MEMGETINFO, &m))
+    if (fd < 0)
+        err(1, "%s", path);
+    if (!expected_device(fd, slot, 1))
+        errx(1, "unexpected readback device %s", path);
+    if (ioctl(fd, MEMGETINFO, &m))
         err(1, "%s", path);
     if (m.type != MTD_NANDFLASH || m.size != SLOT || m.erasesize != BLOCK ||
         m.writesize != PAGE || m.oobsize != 64)
@@ -260,9 +272,7 @@ static void check_slot(unsigned slot, size_t size, const uint8_t *image, enum ac
     if (padded > usable)
         errx(1, "insufficient good blocks");
     if (action >= PLAN) {
-        struct stat st;
-        if (bad || !(m.flags & MTD_WRITEABLE) || fstat(fd, &st) ||
-            !S_ISCHR(st.st_mode) || st.st_rdev != makedev(90, 2*(slot+1)+1))
+        if (bad || !(m.flags & MTD_WRITEABLE))
             errx(1, "unexpected MTD device, read-only or bad blocks");
         printf("Plan %s: erase %u blocks, program %zu pages, verify %zu bytes\n",
                name, SLOT/BLOCK, padded/PAGE, padded);
@@ -270,8 +280,7 @@ static void check_slot(unsigned slot, size_t size, const uint8_t *image, enum ac
         if (action == WRITE) {
             snprintf(path, sizeof(path), "/dev/mtd%u", slot+1);
             int out = open(path, O_RDWR | O_NOFOLLOW);
-            if (out < 0 || fstat(out, &st) || !S_ISCHR(st.st_mode) ||
-                st.st_rdev != makedev(90, 2*(slot+1)) || flock(out, LOCK_EX | LOCK_NB))
+            if (out < 0 || !expected_device(out, slot, 0) || flock(out, LOCK_EX | LOCK_NB))
                 errx(1, "cannot lock expected target %s", path);
             char answer[32], expected[32];
             snprintf(expected, sizeof expected, "ERASE-fw%u\n", slot);
