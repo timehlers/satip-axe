@@ -19,6 +19,14 @@ for program in chronyd chronyc ethtool nano addr2line iperf3 oscamd nandwrite2 \
     check "$program" test -x "$(command -v "$program" || :)"
 done
 check sftp-server test -x /usr/libexec/sftp-server
+check upgrade-fw-path test "$(command -v upgrade-fw || :)" = /sbin/upgrade-fw
+# With no arguments the updater must print usage before opening any device.
+updater_usage() {
+    rc=0
+    usage=$(/sbin/upgrade-fw 2>&1) || rc=$?
+    [ "$rc" = 2 ] && printf '%s\n' "$usage" | grep -Fq 'usage: upgrade-fw '
+}
+check upgrade-fw-exec updater_usage
 check openssl-version openssl version
 for service in dropbear minisatip oscamd crond ntpd; do
     if pidof "$service" >/dev/null; then

@@ -331,7 +331,11 @@ Presence below does not establish runtime or command-line compatibility.
   100-rc2-21504, NAND config 15, SCR UB1-4 autostart, four frontends,
   0 dB gain, NTP and SSH. check-userspace.sh passed including both HTTP pages.
   The four previously recorded JFFS2 CRC errors remain at the same offsets.
-- [ ] Confirm cold power-on if not already tested. Recheck NAND directly:
-  the initial RC2 health display reused scan 1797504187 from before reboot.
+- [ ] Confirm cold power-on if not already tested.
+- [x] .13 RC2 direct NAND check: FW1 corrected=110 failed=1 payload=BAD;
+  FW2 payload=OK and data both corrected=0 failed=0. No bad blocks reported.
+- [ ] Resolve .13 RC2 shell reporting upgrade-fw not found. The USB archive
+  contains /sbin/upgrade-fw; repeat the updated userspace check and image
+  validation before proceeding to slot checks.
 - [ ] Clean source rebuild, dependency and license review, USB and NAND image
   checksums, documented rollback, then explicit approval before flashing.
