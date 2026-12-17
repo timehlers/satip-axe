@@ -87,6 +87,17 @@ Source and host checks only. The existing staging directory is not an RC.
 
 ## Evidence from .13
 
+- [x] 100-rc1 USB: CFGVER 15, SCR 975/1025/1075/1125, four frontends,
+  runtime watchdog off. Userspace checks passed including both HTTP pages,
+  OpenSSL and 0 dB gain. oscamd running; no ttyUSB devices to test aliases.
+- [x] Both RC1 receivers report Micron 2cf1809502, ONFI 10, required 4/512,
+  active 1/256, BBT pages 65472/65408 v1 and no reported bad blocks.
+  .13 scan corrected/failed: FW1 111/1 CRITICAL, FW2 99/0 WARNING,
+  data 3/0 WARNING. Do not infer the damaged FW1 region from these totals.
+- [ ] .13: investigate JFFS2 data CRC failures at 0x0217f6f0 and 0x0225cfb8
+  separately from known inode CRC failures at 0x009397ec and 0x0093b7ec.
+  Verify external backups before maintenance.
+
 - [x] Stage 119 USB boot: CFGVER 15, SSH, static IP, USB and NAND data RW,
   all_rw=Y, four frontends. Runtime watchdog off.
 - [x] EN50494 and EN50607 without PIN on slots 0-3 at 975/1025/1075/1125 MHz.
@@ -126,8 +137,7 @@ Presence below does not establish runtime or command-line compatibility.
 - [x] .3 100-rc1: userspace executables present, OpenSSL 3.5.10 runs,
   ash history present, 0 dB gain. Both status.html and satfinder.html
   passed installation and HTTP checks via eth0.
-- [ ] Run `ssh root@RECEIVER sh < debug/check-userspace.sh` on .13.
-  Verify 0 dB, warm module reload and concurrent reception.
+- [ ] .13: verify warm module reload and concurrent reception at 0 dB.
 - [ ] Test launcher restart, RAM overrides and legacy custom scripts on SH4.
 - [x] Source comparison: axe-report provides snapshots, not the legacy
   axe-debug reset, STAPI/PTI controls or axehelper wait, I2C decoder, scan
@@ -170,8 +180,8 @@ Presence below does not establish runtime or command-line compatibility.
   Host simulation: gcc -O2 -fsanitize=undefined -fno-sanitize-recover=all debug/test-nand-repair.c -o out/test-nand-repair
   then run out/test-nand-repair.
 
-- [ ] .13: verify OSCam and USB serial aliases. Check both boards' BBT and ECC.
-- [ ] Compare `axe-report | grep -E 'nand_info=|^mtd[0-9]'` on .3 and .13
+- [ ] .13: verify OSCam functionality and USB serial aliases with hardware.
+- [x] Compare `axe-report | grep -E 'nand_info=|^mtd[0-9]'` on .3 and .13
   after USB boot. ONFI 0 means no parsed ONFI data; required 0/0 means
   unknown. ECC pairs are correctable bits / bytes. Counters reflect reads
   since registration, not a full scan or a count of unique damaged cells.
