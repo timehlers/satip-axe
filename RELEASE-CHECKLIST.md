@@ -219,7 +219,7 @@ Presence below does not establish runtime or command-line compatibility.
 
 ## Still required
 
-- [ ] Compare wall power (W) on Linux 2.6 with original AXE drivers vs
+- [x] Compare wall power (W) on Linux 2.6 with original AXE drivers vs
   Linux 6.12 with our drivers. Use the same receiver, PSU, LNB setup,
   peripherals and channels. Average over equal intervals after settling;
   use one distinct transponder per active tuner. On the LAN host run
@@ -229,17 +229,18 @@ Presence below does not establish runtime or command-line compatibility.
 
   | Load | 2.6 original (W) | 6.12 (W) | Delta (6.12 - 2.6, W) |
   | --- | --- | --- | --- |
-  | Idle (no streams) | 9.5 | 14.6 | +5.1 |
-  | 1 stream | 14.3 | | |
-  | 2 streams | 15.5 | | |
-  | 4 streams | 19.4 | | |
+  | Idle (no streams) | 9.5 | 14.9 | +5.4 |
+  | 1 stream | 14.3 | 17.3 | +3.0 |
+  | 2 streams | 15.5 | 18.2 | +2.7 |
+  | 4 streams | 19.4 | 19.7 | +0.3 |
 
-  Preliminary .3 USB measurements: Jalle original (0, 9.84, 23.01,
-  47.14 Mbit/s) vs 100-rc1. Stage 116 also measured 14.6 W idle.
+  .3 USB measurements: Jalle original (0, 9.84, 23.01, 47.14 Mbit/s)
+  vs 100-rc1 (0, 12.97, 25.23, 39.42 Mbit/s) after the isolation test.
+  Initial RC1 and Stage 116 idle readings were 14.6 W.
   Separate RC1 isolation run: SAT>IP stopped 14.9 W, DVB unloaded
   14.9 W, both STV0900 in standby 13.4 W, registers restored 14.9 W.
   The 1.5 W reduction is diagnostic only, not a production idle result.
-  Check tuner power and remaining board draw before release. Verify
+- [ ] Check tuner power and remaining board draw before release. Verify
   standby and wake under shared-chip operation and after the last stream.
 
 - [ ] Verify on-device NAND health after NTP sync with CROND off, including
