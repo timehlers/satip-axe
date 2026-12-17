@@ -93,6 +93,10 @@ Source and host checks only. The existing staging directory is not an RC.
   SHA256SUMS verified. FW1 is damaged evidence. No OOB, reserved BBT or
   SPI in these dumps. Recovery and restore not yet validated.
   Post-backup FW2: both CRCs OK, 99 corrections in 64 blocks, no failures.
+- [x] .13 RC1: interactive FW2 preflight reached the confirmation prompt
+  after verifying 64 blocks (8 MiB). Answered NO; data stayed RO and
+  erases/markers/errors stayed 0/0/0. No write or recovery test. The full
+  slot dump is not a standalone NAND image accepted by upgrade-fw.
 
 - [x] 100-rc1 initial SCR (axe100-13.cIfnxP): slots 0-3 at
   975/1025/1075/1125 MHz, 540 s, 23 retunes, 27 captures, clean PASS.
