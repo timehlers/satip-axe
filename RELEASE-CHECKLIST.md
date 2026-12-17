@@ -346,9 +346,14 @@ Presence below does not establish runtime or command-line compatibility.
   runs updatefw before booting FW2. Read-only FW1 plan passed: offset
   0x00420000, zero bad blocks, 256 erase blocks, 6674 pages, 13668352
   bytes planned for verification. No flash writes performed.
-- [ ] After approved FW1 installation and verification, test FW1 with
-  a separate USB stick (debug/pack-fw1-test.py). Keep the recovery stick
-  intact. Test script runs on every boot with that stick inserted.
+- [x] .13 RC3 FW1 write: strict readback rejected one ECC correction
+  despite identical bytes. Scan located it at partition offset 0x00a19800.
+  Refreshed only block 80 (257 total erases, zero errors). Independent
+  upgrade-fw verify matched 13668352 bytes without ECC corrections or
+  failed pages. FW1, FW2 and data passed axe-nand check.
+- [ ] Test FW1 via debug/pack-fw1-test.py. Keep the recovery ZIP available.
+  The test runs on every boot with the test idl4k.scr installed on USB.
+  Check for RC3 without /etc/axe-usb-test and repeat the NAND check.
   Confirm FW2 still boots without the stick.
 - [ ] Clean source rebuild, dependency and license review, USB and NAND image
   checksums, documented rollback, then explicit approval before flashing.
