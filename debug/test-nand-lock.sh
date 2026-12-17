@@ -14,4 +14,11 @@ for name in halt reboot; do
     sh "$t/$name"
     flock -n "$t/lock" true
 done
+sed -e "s|/var/run/axe-nand.lock|$t/lock|g" \
+    -e '/^case /i mount() { exit 99; }' rootfs/sbin/axe-data > "$t/axe-data"
+for mode in ro rw; do
+    if flock -n "$t/lock" sh "$t/axe-data" "$mode" 2>"$t/error"; then exit 1; fi
+    grep -Fq "NAND busy: cannot remount /mnt/data $mode" "$t/error"
+done
+echo 'PASS busy NAND remounts fail with diagnostics'
 echo 'PASS maintenance blocks shutdown and inherited shutdown lock excludes writers'

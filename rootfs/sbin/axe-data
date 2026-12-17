@@ -5,6 +5,13 @@ usb=/mnt/axe-control
 mounted() {
     grep -q "^mtd:nand-data /mnt/data jffs2 $1," /proc/mounts
 }
+lock_nand() {
+    exec 9>/var/run/axe-nand.lock
+    flock -n 9 || {
+        echo "NAND busy: cannot remount /mnt/data $1; retry later" >&2
+        exit 1
+    }
+}
 case "${1:-status}" in
     probe-all)
         if [ -e "$usb/axe.data-ro" ] || [ -e "$usb/axe.safe" ]; then
@@ -33,8 +40,7 @@ case "${1:-status}" in
         fi
         exec /bin/axe-nand probe ;;
     rw)
-        exec 9>/var/run/axe-nand.lock
-        flock -n 9 || exit 1
+        lock_nand rw
         [ ! -e /var/run/axe-nand-reboot ] || {
             echo 'NAND maintenance: reboot required' >&2
             exit 1
@@ -47,8 +53,7 @@ case "${1:-status}" in
         mount -o remount,rw,nosuid,nodev,noexec /mnt/data
         mounted rw ;;
     ro)
-        exec 9>/var/run/axe-nand.lock
-        flock -n 9 || exit 1
+        lock_nand ro
         mounted rw || exit 1
         sync
         mount -o remount,ro,nosuid,nodev,noexec /mnt/data
