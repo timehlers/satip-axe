@@ -87,6 +87,13 @@ Source and host checks only. The existing staging directory is not an RC.
 
 ## Evidence from .13
 
+- [x] 100-rc1 initial SCR (axe100-13.cIfnxP): slots 0-3 at
+  975/1025/1075/1125 MHz, 540 s, 23 retunes, 27 captures, clean PASS.
+  CPU 44.22%, XP70 worker 5.30%, minisatip 37.72%, TX 2562.8 MiB.
+  Two B0 completions, no SEC send errors.
+- [ ] Optional: check SCR slots 4-7 on adapters 0-3 with confirmed free
+  user bands and verify the requested transport on each frontend.
+
 - [x] 100-rc1 USB: CFGVER 15, SCR 975/1025/1075/1125, four frontends,
   runtime watchdog off. Userspace checks passed including both HTTP pages,
   OpenSSL and 0 dB gain. oscamd running; no ttyUSB devices to test aliases.
