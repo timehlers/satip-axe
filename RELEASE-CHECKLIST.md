@@ -351,9 +351,11 @@ Presence below does not establish runtime or command-line compatibility.
   Refreshed only block 80 (257 total erases, zero errors). Independent
   upgrade-fw verify matched 13668352 bytes without ECC corrections or
   failed pages. FW1, FW2 and data passed axe-nand check.
-- [ ] Test FW1 via debug/pack-fw1-test.py. Keep the recovery ZIP available.
-  The test runs on every boot with the test idl4k.scr installed on USB.
-  Check for RC3 without /etc/axe-usb-test and repeat the NAND check.
-  Confirm FW2 still boots without the stick.
+- [x] .13 FW1 test boot via USB script: NIM 100-rc3-21504, no
+  /etc/axe-usb-test, NAND config 15, four frontends, minisatip running.
+  Post-boot axe-nand check: FW1, FW2 and data all OK, no ECC corrections.
+- [ ] Confirm axe-nand-health --refresh replaces the historical FW1 alert.
+- [ ] Confirm FW2 still boots without the stick. The test runs on every
+  boot with the test idl4k.scr installed on USB. Keep the recovery ZIP.
 - [ ] Clean source rebuild, dependency and license review, USB and NAND image
   checksums, documented rollback, then explicit approval before flashing.
