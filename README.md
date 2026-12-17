@@ -5,6 +5,10 @@ The previous firmware and its build instructions are preserved on
 `legacy-2.6`. See [published releases](https://github.com/timehlers/satip-axe/releases)
 for existing firmware.
 
+**[Flashing and recovery guide](FLASH-RECOVERY.md)**: identify the boot
+slot, prepare USB recovery, back up data, install and verify firmware,
+and distinguish ECC warnings from firmware and JFFS2 CRC errors.
+
 **DiSEqC switching between satellite positions is untested.** Reception
 tests used Astra 19.2°E only. Switching polarization and band on a Kathrein
 EXR 1512 worked, but this does not verify satellite selection via committed
@@ -53,7 +57,8 @@ Success means a consistent plan, not a clean filesystem.
 
 ### Manual NAND refresh (experimental)
 
-Not yet validated on hardware. Do not use on a production receiver.
+Firmware and data refresh tested on one IDL4K receiver. This is not
+production validation. Do not use on a production receiver.
 Verify an external backup and recovery access first. Stop services using
 the data partition. Do not run other flash tools or remount during repair.
 The normal halt, reboot, nandwrite2 and flash_erase commands share the
