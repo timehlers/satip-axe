@@ -14,6 +14,7 @@ mkdir -p out/downloads
 work=$(mktemp -d out/.toolchain.XXXXXX)
 trap 'rm -rf "$work"' EXIT
 if [ ! -f "$archive" ]; then
+    [ "${OFFLINE:-0}" != 1 ] || { echo "Offline: missing $archive" >&2; exit 1; }
     curl -fL --retry 3 "https://toolchains.bootlin.com/downloads/releases/toolchains/sh-sh4/tarballs/$sdk.tar.xz" -o "$work/archive"
     echo "$hash  $work/archive" | sha256sum -c -
     mv "$work/archive" "$archive"

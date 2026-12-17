@@ -1,6 +1,11 @@
 ARCH := sh
 CROSS_COMPILE ?= sh4-linux-
 export ARCH CROSS_COMPILE
+OFFLINE ?= 0
+export OFFLINE
+ifeq ($(OFFLINE),1)
+export GIT_ALLOW_PROTOCOL := file
+endif
 src := out/linux-6.12.122-axe
 build := $(CURDIR)/out/build
 payload := $(src)/drivers/media/dvb-frontends/tp2_payload.h

@@ -8,12 +8,16 @@ jobs=${JOBS:-4}
 work=$(mktemp -d "$root/out/pkg/$1.XXXXXX")
 cd "$work"
 unset ARCH CROSS_COMPILE MAKEFLAGS
+require_network() {
+    [ "${OFFLINE:-0}" != 1 ] || { echo "Offline: missing $1" >&2; exit 1; }
+}
 unpack() {
     line=$(grep -F "/$1" "$root/packages/sources")
     hash=${line%% *}
     url=${line#* }
     file=$dl/$1
     if [ ! -f "$file" ]; then
+        require_network "$file"
         curl -fL --retry 3 "$url" -o "$file.part"
         echo "$hash  $file.part" | sha256sum -c -
         mv "$file.part" "$file"
@@ -24,9 +28,13 @@ unpack() {
 checkout() {
     repo=$dl/$1
     if [ ! -d "$repo" ]; then
+        require_network "$repo"
         git clone --no-checkout "$2" "$repo"
     fi
-    git -C "$repo" cat-file -e "$3^{commit}" || git -C "$repo" fetch origin "$3"
+    if ! git -C "$repo" cat-file -e "$3^{commit}"; then
+        require_network "$repo commit $3"
+        git -C "$repo" fetch origin "$3"
+    fi
     git clone --no-checkout "$repo" "$1"
     git -C "$1" checkout --detach "$3"
 }

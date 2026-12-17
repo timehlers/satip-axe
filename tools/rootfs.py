@@ -1,5 +1,6 @@
 """Generate the initramfs manifest from the current kernel and native packages."""
 import hashlib
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -68,6 +69,8 @@ for name in sorted(firmware):
     rev = ("99d64b4f788c16e81b6550ef94f43c6b91cfad2d" if name.startswith("mts_mt9234")
            else "47f82709fc3e093d9c6aacf86b78cfd94cd362d4")
     if not dst.exists():
+        if os.environ.get("OFFLINE") == "1":
+            sys.exit(f"Offline: missing {dst}")
         url = f"https://gitlab.com/kernel-firmware/linux-firmware/-/raw/{rev}/{name}"
         data = subprocess.check_output(["curl", "-fsSL", "--retry", "3", url])
         if hashlib.sha256(data).hexdigest() != hashes[name]:

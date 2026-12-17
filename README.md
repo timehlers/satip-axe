@@ -184,6 +184,14 @@ are applied during the build. USB firmware is pinned separately in
 `configs/firmware.sha256`. Downloads are cached under `out/downloads/`.
 Set JOBS to control parallelism inside each package (default 4).
 
+For offline builds keep the entire `out/downloads/` directory, including
+Git repositories with their hidden `.git` directories, firmware and the
+Bootlin archive (unless the compiler is already on PATH). A normal build
+uses the cache first. Use `make OFFLINE=1 -j4 release` or
+`make OFFLINE=1 -j4 usb` to fail on missing inputs instead of downloading.
+Plain `make` builds only the kernel and does not populate userspace sources.
+For a clean rebuild copy only the cache into a fresh checkout.
+
 Kernel and in-tree modules are under `out/build/`; the external FLEX and
 watchdog modules are under `out/modules/`. Do not commit `out/`.
 Check redistribution rights for the vendor image and derived firmware
