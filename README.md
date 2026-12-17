@@ -54,7 +54,12 @@ Only proceed on stable power. Commands require an interactive terminal and
 typing REPAIR. Never schedule these commands.
 
 * `axe-nand repair fw1` or `axe-nand repair fw2`: refresh affected image
-  blocks only after validating both uImage CRCs. Verify again afterwards.
+  blocks only. Three full slot reads must agree byte for byte with the
+  CRC-validated image and its unused suffix. Bad blocks, uncorrectable
+  ECC or unexpected spare metadata prevent refresh. Corrections on image
+  pages in any pass select the block, even if intermittent. Recheck data
+  immediately before erase; rewritten blocks must read back without ECC
+  corrections. Verify again afterwards.
 * `axe-nand repair data`: sync and remount /mnt/data read-only without
   unmounting. Scan the data area except reserved BBT blocks. Uncorrectable
   reads abort before erase. Recheck affected blocks, preserve JFFS2 cleanmarkers

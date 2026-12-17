@@ -57,6 +57,7 @@ static ssize_t fake_write(int fd, const void *buf, size_t n, off_t pos);
 static uint8_t flash[DATA], copy[SLOT];
 static unsigned corrected, failed, erases, metadata, short_write, marker, data, rw;
 static int erase_fail, corrupt, verify_mode;
+static unsigned reads;
 
 static int fake_open(const char *path, int flags, ...)
 {
@@ -173,6 +174,15 @@ static int fake_ioctl(int fd, unsigned long op, void *arg)
     struct mtd_read_req *r = arg;
     assert(r->len == PAGE && r->start+PAGE <= (data ? DATA : SLOT));
     memcpy((void *)(uintptr_t)r->usr_data, flash+r->start, PAGE);
+    if (verify_mode >= 3) {
+        if (!r->start) reads++;
+        if (verify_mode == 4 && reads == 3 && r->start == BLOCK)
+            *(uint8_t *)(uintptr_t)r->usr_data ^= 1;
+        if ((reads == 2 && r->start == BLOCK-PAGE) ||
+            (reads == 3 && r->start == BLOCK) ||
+            (reads == 3 && r->start == BLOCK+PAGE))
+            r->ecc_stats.corrected_bitflips = 1;
+    }
     if (r->usr_oob) memset((void *)(uintptr_t)r->usr_oob, metadata ? 0 : 255, 64);
     if (r->usr_oob && marker && r->start == BLOCK)
         memcpy((uint8_t *)(uintptr_t)r->usr_oob+2, cleanmarker, 8);
@@ -271,6 +281,19 @@ int main(void)
     verify_mode = 2;
     corrected = PAGE;
     assert(verify_slot_reads(100, 1) == 1 && !erases && !requests);
+    memset(flash+4, 0, 4);
+    put(flash+12, BLOCK);
+    put(flash+24, ~crc(~0u, flash+64, BLOCK));
+    put(flash+4, ~crc(~0u, flash, 64));
+    verify_mode = 3;
+    assert(!firmware_plan(100, 1, &p, copy) && reads == 3);
+    assert(p.blocks == 2 && p.corrected[0] == (UINT64_C(1)<<63 | 2));
+    assert(p.corrected[1] == 1);
+    verify_mode = 4;
+    reads = 0;
+    assert(firmware_plan(100, 1, &p, copy) == 2 && reads == 3 && !erases);
+    failed = SLOT-PAGE;
+    assert(firmware_plan(100, 1, &p, copy) == 1 && !erases);
     verify_mode = failed = 0;
     corrected = 2*BLOCK;
     assert(!scan(100, 0, 0, &p, copy) && !critical(&p) && !p.blocks && p.bits==1);
@@ -287,11 +310,15 @@ int main(void)
     assert(refresh(100, BLOCK, copy+BLOCK, 2, 0, 0) && !erases);
     metadata = 0;
     corrected = BLOCK;
+    assert(verify_block(100, BLOCK, copy+BLOCK, 2, 0));
+    h[70]++;
     assert(refresh(100, BLOCK, copy+BLOCK, 2, 0, 0) && !erases);
+    h[70]--;
     corrected = BLOCK+PAGE;
     failed = BLOCK+4*PAGE;
     assert(refresh(100, BLOCK, copy+BLOCK, 2, 0, 0) && !erases);
     failed = 0;
+    corrected = BLOCK;
     assert(!refresh(100, BLOCK, copy+BLOCK, 2, 0, 0) && erases==1);
     assert(!scan(100, 0, 0, &p, NULL) && !critical(&p) && !p.bits);
     struct data_block plan[DATA_BLOCKS] = {0};
@@ -318,6 +345,7 @@ int main(void)
     corrected = BLOCK+PAGE;
     assert(refresh(100, BLOCK, copy+BLOCK, 2, 0, 0) && erases==4);
     for (int i = OK; i <= BAD_READBACK; i++) command(i);
+    puts("PASS firmware plan: three reads, intermittent ECC union, tail and data mismatch");
     puts("PASS simulated repair data CLI: prompt, watchdog, device, RO, reboot guard and failures");
     puts("PASS simulated MTD: CRC, bad block, tail, ECC, OOB, RO guard, cleanmarker and short write");
 }
