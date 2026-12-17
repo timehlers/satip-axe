@@ -138,7 +138,7 @@ Kernel and syslog history can include older sessions or have rolled over.
 
 ## Native build
 
-Build 100-rc2 is a [test image, not a release](RELEASE-CHECKLIST.md). Do not use
+Build 100-rc3 is a [test image, not a release](RELEASE-CHECKLIST.md). Do not use
 the legacy flash scripts or assume module compatibility with Stage 116.
 
 Use a Linux host with GNU make, GCC, binutils, flex, bison, bc, Perl,
@@ -151,8 +151,8 @@ No Docker, STLinux installation, root privileges or previous build is required.
 
 ```sh
 make -j4 release
-(cd out && sha256sum -c satip-axe-100-rc2-nand.fw.sha256)
-python3 tools/check_image.py out/satip-axe-100-rc2-nand.fw
+(cd out && sha256sum -c satip-axe-100-rc3-nand.fw.sha256)
+python3 tools/check_image.py out/satip-axe-100-rc3-nand.fw
 ```
 
 The build uses an existing `sh4-linux-gcc` and `sh4-linux-g++` on PATH
@@ -161,7 +161,7 @@ SHA256 before extraction and installs it locally under `out/`. This
 requires an x86-64 Linux host and the `file` utility. Run `make toolchain`
 to prepare it separately. The archive is cached in `out/downloads/`.
 
-The result is `out/satip-axe-100-rc2-nand.fw`, a gzip uImage with the initramfs embedded.
+The result is `out/satip-axe-100-rc3-nand.fw`, a gzip uImage with the initramfs embedded.
 These checks cover the image format, not operation on hardware. The build
 never flashes a device. Use `make kernel` for the kernel and modules only,
 or `make kernel-config` to stop after configuration.
@@ -199,9 +199,9 @@ before publishing a release.
 
 ## USB RAM test (no serial console required)
 
-Run `make usb`. Extract `out/satip-axe-100-rc2-usb.zip` at the root of
+Run `make usb`. Extract `out/satip-axe-100-rc3-usb.zip` at the root of
 the first partition of a separate empty FAT32 stick. Keep the filenames
-`satip-axe-100-rc2-usb.fw`, `idl4k.scr` and `SHA256SUMS` unchanged.
+`satip-axe-100-rc3-usb.fw`, `idl4k.scr` and `SHA256SUMS` unchanged.
 Verify with `sha256sum -c SHA256SUMS` from the stick. Do not add the NAND image.
 On IDL4K units configured to run updatefw before booting NAND, cold boot
 with the stick in USB0. The script loads the test kernel into RAM, without

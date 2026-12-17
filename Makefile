@@ -70,7 +70,7 @@ ifeq ($(words $(filter usb release,$(MAKECMDGOALS))),2)
 $(error Build usb and release separately)
 endif
 
-version := 100-rc2
+version := 100-rc3
 usb: dest := out/usb
 usb: image := satip-axe-$(version)-usb.fw
 release: dest := out

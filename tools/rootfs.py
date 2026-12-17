@@ -113,4 +113,16 @@ for i, line in enumerate(lines):
         lines[i] = " ".join(fields)
 dirs.discard(Path("/"))
 lines.extend(f"dir {path} 0755 0 0" for path in sorted(dirs))
-Path("out/rootfs.list").write_text("\n".join(lines + entries) + "\n")
+# Linux extracts newc in order and does not create missing parents.
+manifest = lines + entries
+parents = {Path("/")}
+for number, line in enumerate(manifest, 1):
+    if not line.strip() or line.lstrip().startswith("#"):
+        continue
+    kind, name = line.split()[:2]
+    path = Path(name)
+    if path.parent not in parents:
+        sys.exit(f"rootfs.list:{number}: missing directory {path.parent} before {path}")
+    if kind == "dir":
+        parents.add(path)
+Path("out/rootfs.list").write_text("\n".join(manifest) + "\n")
