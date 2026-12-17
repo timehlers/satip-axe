@@ -327,7 +327,11 @@ Presence below does not establish runtime or command-line compatibility.
   - satip-axe-100-rc2-usb.zip: `0891f5ab0e06ec33b572eb654114e9047123aecf2afc0af6ac6cc4e02e53a9d6`
   - satip-axe-100-rc2-usb.fw: `cd635781a5d08909e6b35347692ecff6355fd060edc1341aa6222eefdbb6c9a7`
   - satip-axe-100-rc2-nand.fw: `726a2f8839461f3684f5b1bcf38116dcb11d48cad4b13ee5c6ff36be999aeafe`
-- [ ] Cold-boot the unpacked RC2 USB package. Confirm U-Boot reads the
-  long FAT filename and the running NIM reports 100-rc2-21504.
+- [x] .13 RC2 USB boot with long FAT filename: USB marker 100, NIM
+  100-rc2-21504, NAND config 15, SCR UB1-4 autostart, four frontends,
+  0 dB gain, NTP and SSH. check-userspace.sh passed including both HTTP pages.
+  The four previously recorded JFFS2 CRC errors remain at the same offsets.
+- [ ] Confirm cold power-on if not already tested. Recheck NAND directly:
+  the initial RC2 health display reused scan 1797504187 from before reboot.
 - [ ] Clean source rebuild, dependency and license review, USB and NAND image
   checksums, documented rollback, then explicit approval before flashing.
