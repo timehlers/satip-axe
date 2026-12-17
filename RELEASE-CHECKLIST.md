@@ -287,8 +287,10 @@ Presence below does not establish runtime or command-line compatibility.
 - [x] Host tests: debug/test-config-migrate.sh, test-gain.sh,
   test-satip-modes.sh, test-report.sh, test-nand-health.sh and
   test-playlist.sh with native BusyBox httpd.
-- [ ] Decide whether to support explicit opt-in for persistent root jobs and
-  hooks. Do not automatically execute legacy shell or trust removable media.
+- [x] Separate NAND opt-ins for root crontab import and boot hooks.
+  Host fixtures: `sh debug/test-startup.sh`. No implicit USB activation.
+- [ ] On SH4 check default-off, explicit early/late hooks, localboot fallback,
+  cron after time sync and recovery suppression with harmless RAM markers.
 - [ ] Test backup/restore and migration with explicit RO maintenance,
   SSH after reboot, module import and NFS reconnect on the candidate.
 - [x] [Kernel delta review](kernel/AUDIT.md) against the STM priority

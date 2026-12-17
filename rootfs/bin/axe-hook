@@ -1,37 +1,35 @@
 #!/bin/sh
 set -eu
 [ -f /tmp/axe-profile-ready ] || exit 0
-usb=/mnt/axe-control
-[ ! -e "$usb/axe.safe" ] || exit 0
-[ -f "$usb/axe.hooks" ] || exit 0
+. /bin/axe-startup
+startup_enabled BOOT_HOOKS || exit 0
+startup_check
 read -r name gw early late < /tmp/axe-settings
 case "$1" in
     early) hook=$early ;;
     late)
         hook=$late
-        if [ "$hook" = - ] && [ -x /etc/sysconfig/localboot ] &&
-           ! grep -Eq '^[[:space:]]*CUSTOMD=' /etc/axe-active.config; then
+        if [ "$hook" = - ] && [ -f /etc/sysconfig/localboot ] &&
+           ! grep -Eq '^[[:space:]]*CUSTOMD[[:space:]]*=' /etc/axe-active.config; then
             hook=/etc/sysconfig/localboot
         fi ;;
     *) exit 2 ;;
 esac
 [ "$hook" != - ] || exit 0
-if [ ! -f "$hook" ] || [ -L "$hook" ]; then
+case "$1:$hook" in
+    early:/etc/sysconfig/early-customd|late:/etc/sysconfig/customd|late:/etc/sysconfig/localboot) ;;
+    *) exit 1 ;;
+esac
+if [ ! -f "$hook" ] || ! trusted_node "$hook"; then
     echo "AXE hook unavailable: $hook"
     exit 1
 fi
-case "$(cat "$usb/axe.hooks")" in
-    test)
-        target=/tmp/axe-hook-$1
-        printf '%s\n' 'echo "AXE test: exit 0 before legacy commands"' 'exit 0' > "$target"
-        cat "$hook" >> "$target"
-        echo "AXE hook $1 TEST $hook" ;;
-    live)
-        target=$hook
-        echo "AXE hook $1 LIVE $hook" ;;
-    *) echo 'AXE hooks disabled: expected test or live'; exit 0 ;;
-esac
+# The NAND mount itself is noexec; check the legacy executable bit directly.
+if [ "$hook" = /etc/sysconfig/localboot ]; then
+    permissions=$(stat -c %a "$hook")
+    [ "$((0$permissions & 0100))" != 0 ] || exit 0
+fi
 rc=0
-timeout -k 2 15 /bin/sh "$target" </dev/null || rc=$?
+timeout -k 2 15 /bin/sh "$hook" </dev/null || rc=$?
 echo "AXE hook $1 rc=$rc"
 exit "$rc"

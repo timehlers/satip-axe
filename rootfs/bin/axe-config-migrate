@@ -46,9 +46,11 @@ convert() {
         else if (key=="KMODULES")
             print "KMODULES kept: check supported paths and matching kernel release" > report
         else if (key=="CUSTOMD" || key=="EARLY_CUSTOMD")
-            print "Not run at normal boot (kept): " key > report
+            print key " kept: requires BOOT_HOOKS=yes and trusted NAND files" > report
+        else if (key=="BOOT_HOOKS" || key=="CRON_IMPORT")
+            print key " kept: review root startup tasks before enabling" > report
         else if (key=="CROND" && line ~ /^CROND="yes"/)
-            print "CROND: RAM jobs only; legacy root crontab not imported" > report
+            print "CROND: importing the legacy root crontab requires CRON_IMPORT=yes" > report
         else if (key=="DEMUXTS_OLD")
             print "Legacy (kept, inactive): " key > report
         else if (key=="NAND_CHECK_DAYS")

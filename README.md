@@ -228,11 +228,28 @@ configuration it tries DHCP; check the lease if the static address is absent.
 The version 20 template is not installed automatically. Unlike the legacy
 defaults, it leaves minisatip, OSCam and cron disabled.
 
-**Review custom startup tasks before upgrading.** Normal USB and NAND
-boots do not execute `EARLY_CUSTOMD`, `CUSTOMD` or `localboot`.
-`CROND="yes"` starts crond with a RAM job list, not the old
-`/etc/sysconfig/crontabs/root`. Jobs installed in RAM disappear at reboot.
-Do not rely on these hooks or jobs for network access or watchdog setup.
+**Review custom startup tasks before enabling them.** Both USB and NAND
+boots use the same persistent settings. The following switches are off by
+default on CFGVER 15 and 20. They take effect after reboot, not during
+watchdog recovery. Never enable old scripts that load 2.6 drivers.
+
+- Set `CROND="yes"` and `CRON_IMPORT="yes"` to copy
+  `/etc/sysconfig/crontabs/root` into RAM at startup. Use standard
+  five-field schedules, not `@reboot`. Edit the NAND file for permanent
+  changes; `crontab -e` edits only the RAM copy. Without import, crond
+  starts with an empty list.
+- Set `BOOT_HOOKS="yes"` to allow the following root shell scripts:
+  `EARLY_CUSTOMD="/etc/sysconfig/early-customd"` after module setup and
+  before networking, and `CUSTOMD="/etc/sysconfig/customd"` after network
+  setup and USB discovery, before SSH. DHCP may still be pending. If
+  CUSTOMD is absent, an owner-executable `/etc/sysconfig/localboot` runs
+  instead. Use `CUSTOMD=""` to suppress this fallback. Hooks run in a
+  separate shell with a 15-second timeout; they cannot change init's
+  environment. A failed hook does not abort boot.
+
+The NAND configuration must still match the boot snapshot. The config,
+scripts, crontab and containing directories under `/mnt/data` must be
+root-owned, not symlinks and not writable by group or others.
 
 For an optional preview during read-only maintenance, run
 `axe-config-migrate`. It rejects shell blocks and duplicate assignments,

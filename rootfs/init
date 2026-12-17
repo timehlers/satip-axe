@@ -69,7 +69,9 @@ if [ "$AXE_DEV" = /dev ]; then
     /bin/axe-tty scan
     /bin/axe-media scan || echo 'AXE USB data scan failed'
 fi
-( /bin/axe-time cron || echo 'AXE cron setup failed' ) &
+if [ "$wd_recovery" = no ]; then
+    ( /bin/axe-time cron || echo 'AXE cron setup failed' ) &
+fi
 [ "$wd_recovery" = yes ] || /bin/axe-hook late || echo 'AXE late hook failed, continuing'
 ( /bin/axe-ssh || echo "AXE SSH failed rc=$?" ) &
 if [ "$wd_recovery" = no ] && [ "$boot_result" = ok ] && [ "$wd_active" = no ]; then

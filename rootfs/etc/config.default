@@ -14,12 +14,16 @@ DROPBEAR="yes"
 # STV6120 baseband gain (legacy spelling, 0..16 dB in 2 dB steps)
 STV6210_BAMP="16dB"
 CROND="no"
+# Import /etc/sysconfig/crontabs/root into RAM at boot (requires CROND).
+CRON_IMPORT="no"
 NAND_CHECK_DAYS="30"
 NFSD="no"
 #NFS_SHARE="server:/export"
 OSCAMD="no"
 MINISATIP="no"
 #NFSD_HOTPLUG_EXPORT="192.168.1.0/24"
+# Run reviewed shell hooks as root, including localboot if CUSTOMD is absent.
+BOOT_HOOKS="no"
 #EARLY_CUSTOMD="/etc/sysconfig/early-customd"
 #CUSTOMD="/etc/sysconfig/customd"
 

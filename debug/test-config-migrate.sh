@@ -26,10 +26,10 @@ for version in 15 20; do
     cmp "$tmp/input" "$tmp/original"
     grep -qx 'CFGVER="20"' "$preview"
     grep -qx 'CUSTOMD="/etc/sysconfig/customd"' "$preview"
-    grep -q '^Not run at normal boot (kept): CUSTOMD$' "$tmp/report"
+    grep -q '^CUSTOMD kept: requires BOOT_HOOKS=yes' "$tmp/report"
     grep -q '^SSH: key-only' "$tmp/report"
     if [ "$version" = 15 ]; then
-        grep -q '^CROND: RAM jobs only' "$tmp/report"
+        grep -q '^CROND: .*CRON_IMPORT=yes' "$tmp/report"
         grep -qx 'ETH_MTU="1500"' "$preview"
     else
         cmp "$preview" "$tmp/input"

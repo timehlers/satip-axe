@@ -160,6 +160,7 @@ file /bin/axe-config rootfs/bin/axe-config 0755 0 0
 file /bin/axe-config.awk rootfs/bin/axe-config.awk 0644 0 0
 file /etc/profile rootfs/etc/profile 0644 0 0
 file /bin/axe-hook rootfs/bin/axe-hook 0755 0 0
+file /bin/axe-startup rootfs/bin/axe-startup 0644 0 0
 slink /usr/sbin/ntpd /bin/busybox 0777 0 0
 slink /sbin/vconfig /bin/busybox 0777 0 0
 slink /sbin/klogd /bin/busybox 0777 0 0

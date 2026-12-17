@@ -27,7 +27,7 @@ mode=="dns" {
     override=(FILENAME==ARGV[2])
     if (!override && (key=="EARLY_CUSTOMD" || key=="CUSTOMD")) {
         path=(key=="CUSTOMD" ? "/etc/sysconfig/customd" : "/etc/sysconfig/early-customd")
-        cfg[key]=($0==key "=\"" path "\"" ? path : "-")
+        cfg[key]=(!seen[FILENAME,key]++ && $0==key "=\"" path "\"" ? path : "-")
         next
     }
     if (key !~ /^(IPV4|IPV4_NETMASK|IPV4_BROADCAST|IPV4_GATEWAY|ETH_MTU|ETH_TXQUEUELEN|VLAN_ID|VLAN_IPV4|VLAN_NETMASK|NTPD_OPTS|SYSLOGD_OPTS)$/ &&
