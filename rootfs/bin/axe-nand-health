@@ -6,10 +6,28 @@ export PATH=/bin:/sbin:/usr/bin:/usr/sbin LC_ALL=C
 run=/var/run/axe-time
 dir=/mnt/data/satip-axe
 state=$dir/nand-health
+stale=/var/run/axe-nand-stale
 cfg=/etc/axe-active.config
 warn() { logger -p daemon.warning -t axe-nand "$*" || :; }
 fail() { warn "$*"; exit 1; }
 show() {
+        if [ -e "$stale" ]; then
+            echo 'NAND stale after maintenance; run axe-nand check'
+            return
+        fi
+        if grep -Eq '^[[:space:]]*NAND_CHECK_DAYS="0"[[:space:]]*(#.*)?$' "$cfg" 2>/dev/null; then
+            [ "$1" != --show ] || echo 'NAND automatic checks disabled'
+        elif [ ! -d "$run/ready" ]; then
+            if [ -d "$run" ]; then
+                echo 'NAND waiting for NTP synchronization'
+            else
+                echo 'NAND automatic checks inactive: configure NTPD_OPTS'
+            fi
+        elif ! grep -q '^mtd:nand-data /mnt/data jffs2 rw,' /proc/mounts; then
+            echo 'NAND automatic checks require writable data'
+        elif [ ! -s "$state" ]; then
+            echo 'NAND no completed scan'
+        fi
         [ -f "$state" ] && [ ! -L "$state" ] && [ ! -L "$dir" ] || exit 0
         # Render only fixed labels and numeric values, never raw NAND text.
         awk -v mode="$1" '
@@ -45,7 +63,7 @@ flock -n 8 || exit 0
 now=$(date -u +%s)
 today=$((now / 86400))
 [ "$now" -ge 1577836800 ] || exit 0
-if [ "$#" = 0 ] && [ -f "$run/health-day" ] && [ "$(cat "$run/health-day")" = "$today" ]; then
+if [ "$#" = 0 ] && [ ! -e "$stale" ] && [ -f "$run/health-day" ] && [ "$(cat "$run/health-day")" = "$today" ]; then
     exit 0
 fi
 grep -q '^mtd:nand-data /mnt/data jffs2 rw,' /proc/mounts || exit 0
@@ -70,7 +88,7 @@ if [ -e "$state" ]; then
         ''|0*|*[!0-9]*) warn "Invalid last scan timestamp" ;;
         *) if [ "${#last}" = 10 ] && [ "$last" -le "$now" ] &&
                [ "$((today - last / 86400))" -lt "$days" ] &&
-               [ "$#" = 0 ] && grep -q '^/dev/mtd4ro ' "$state" &&
+               [ "$#" = 0 ] && [ ! -e "$stale" ] && grep -q '^/dev/mtd4ro ' "$state" &&
                { [ -f "$run/health-day" ] || grep -q '^/dev/mtd4ro .* status=OK$' "$state"; }; then
                echo "$today" > "$run/health-day"
                exit 0
@@ -78,6 +96,10 @@ if [ -e "$state" ]; then
     esac
 fi
 result=$run/health-result
+# Remove only a marker that predates this scan. A concurrent maintenance
+# operation can create another one after the read lock is released.
+if [ -e "$stale" ]; then mv "$stale" "$run/rechecking"; fi
+trap '[ ! -e "$run/rechecking" ] || mv "$run/rechecking" "$stale"' EXIT
 rc=0
 /bin/axe-nand check > "$result" 2>&1 || rc=$?
 [ "$rc" -le 1 ] || fail "Scan incomplete or busy; timestamp unchanged"
@@ -103,9 +125,10 @@ awk '
         logger -p "$level" -t axe-nand "$line" || :
     done
 tmp=$(mktemp "$dir/.nand-health.XXXXXX") || fail "Cannot create health record"
-trap 'rm -f "$tmp"' EXIT
+trap 'rm -f "$tmp"; [ ! -e "$run/rechecking" ] || mv "$run/rechecking" "$stale"' EXIT
 { date -u +%s && cat "$result"; } > "$tmp" &&
     sync "$tmp" && mv -f "$tmp" "$state" && sync -f "$dir" ||
     fail "Cannot persist scan results"
+rm -f "$run/rechecking"
 echo "$today" > "$run/health-day"
 show --alerts | while read -r line; do warn "$line"; done

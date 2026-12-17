@@ -5,6 +5,7 @@ t=$(mktemp -d)
 trap 'rm -rf "$t"' EXIT
 export t
 sed -e "s|/var/run/axe-time|$t/run|g;s|/mnt/data/satip-axe|$t/data|g" \
+    -e "s|/var/run/axe-nand-stale|$t/stale|g" \
     -e "s|/etc/axe-active.config|$t/config|g;s|/tmp/axe-profile-ready|$t/profile|g" \
     -e "s|/proc/mounts|$t/mounts|g;s|/proc/mtd|$t/mtd|g" \
     -e "s|/bin/axe-nand check|scan|g" rootfs/bin/axe-nand-health > "$t/script"
@@ -29,6 +30,7 @@ scan() {
 }
 check() ( set --; . ./script )
 now=1728000000 bits=0 status=0
+sh script --show | grep -q 'waiting for NTP'
 check
 test ! -s scans
 mkdir run/ready
@@ -75,4 +77,14 @@ sed -i '4s/status=WARNING/status=CRITICAL/' data/nand-health
 sh script --alerts > alerts
 grep -q 'Do not refresh' alerts
 if grep -q 'axe-nand repair data' alerts; then exit 1; fi
+touch stale
+sh script --alerts | grep -q 'stale after maintenance'
+status=2
+if check; then exit 1; fi
+test -f stale
+status=0
+check
+test ! -e stale
+echo 'NAND_CHECK_DAYS="0"' > config
+sh script --show | grep -q 'checks disabled'
 echo 'PASS NTP gate, due dates, ECC trends, incomplete scan, disable and RO'
