@@ -16,7 +16,8 @@
 #include <errno.h>
 #include <string.h>
 enum scenario { OK, ALREADY_RO, CANCEL, WATCHDOG, WRONG_DEVICE, BUSY, STILL_RW,
-                NO_FLAG, UNCORRECTABLE, ERASE_ERROR, BAD_READBACK };
+                NO_FLAG, UNCORRECTABLE, ERASE_ERROR, BAD_READBACK, INTERMITTENT,
+                CHANGED, LOST_MARKER, BAD_OOB, READBACK_ECC, OLD_DRIVER };
 static enum scenario test;
 static int locked, stale, reboot_flag, remounts, synced, cli, requests;
 static int fake_access(const char *, int);
@@ -77,7 +78,7 @@ static int fake_open(const char *path, int flags, ...)
         reboot_flag = 1;
         return 104;
     }
-    assert(!strcmp(path, "/sys/module/axe_flex_ro/parameters/refresh_data"));
+    assert(!strcmp(path, DATA_REFRESH));
     assert(flags & O_WRONLY);
     return 101;
 }
@@ -87,7 +88,8 @@ static int fake_close(int fd) { assert(fd >= 100 && fd <= 104); return 0; }
 static int fake_access(const char *path, int mode)
 {
     if (mode == W_OK) {
-        assert(!strcmp(path, "/sys/module/axe_flex_ro/parameters/refresh_data"));
+        assert(!strcmp(path, DATA_REFRESH));
+        if (test == OLD_DRIVER) return -1;
         return 0;
     }
     if (test == WATCHDOG && !strcmp(path, "/dev/watchdog")) return 0;
@@ -127,7 +129,7 @@ static ssize_t fake_request(int fd, const void *buf, size_t n)
     assert(block == 1 && mask == 2 && mark == marker);
     assert(sum == ~crc(~0u, flash+BLOCK, BLOCK));
     if (erase_fail) return -1;
-    corrected = 0;
+    corrected = test == READBACK_ECC ? BLOCK+PAGE : 0;
     erases++;
     if (corrupt) flash[BLOCK] ^= 1;
     return n;
@@ -186,6 +188,16 @@ static int fake_ioctl(int fd, unsigned long op, void *arg)
     if (r->usr_oob) memset((void *)(uintptr_t)r->usr_oob, metadata ? 0 : 255, 64);
     if (r->usr_oob && marker && r->start == BLOCK)
         memcpy((uint8_t *)(uintptr_t)r->usr_oob+2, cleanmarker, 8);
+    if (cli && r->start == BLOCK) {
+        reads++;
+        if (test == INTERMITTENT) corrected = reads == 3 ? BLOCK+PAGE : 0;
+        if (test == LOST_MARKER && reads == 2)
+            memset((void *)(uintptr_t)r->usr_oob, 255, 64);
+    }
+    if (cli && reads == 3 && r->start == DATA-PAGE) {
+        if (test == CHANGED) *(uint8_t *)(uintptr_t)r->usr_data ^= 1;
+        if (test == BAD_OOB) *(uint8_t *)(uintptr_t)r->usr_oob = 0;
+    }
     if (r->start == failed) {
         r->ecc_stats.uncorrectable_errors = 1;
         errno = EBADMSG;
@@ -233,7 +245,7 @@ static void command(enum scenario which)
     failed = test == UNCORRECTABLE ? DATA - PAGE : 0;
     erase_fail = test == ERASE_ERROR;
     corrupt = test == BAD_READBACK;
-    requests = erases = 0;
+    requests = erases = reads = 0;
     FILE *input = tmpfile(), *output = tmpfile();
     assert(input && output);
     fputs(test == CANCEL ? "no\n" : "REPAIR\n", input);
@@ -246,19 +258,20 @@ static void command(enum scenario which)
     rewind(output);
     char log[4096] = {0};
     assert(fread(log, 1, sizeof log - 1, output));
-    int success = test == OK || test == ALREADY_RO;
+    int success = test == OK || test == ALREADY_RO || test == INTERMITTENT;
     assert(rc == (success ? 0 : 2));
-    assert(!!strstr(log, "Type REPAIR") == (test != WATCHDOG && test != WRONG_DEVICE));
+    assert(!!strstr(log, "Type REPAIR") == (test != WATCHDOG && test != WRONG_DEVICE && test != OLD_DRIVER));
     assert(!!strstr(log, "Reboot now: reboot") == success);
-    int write_attempt = success || test == ERASE_ERROR || test == BAD_READBACK;
-    int scan_attempt = write_attempt || test == UNCORRECTABLE;
+    int write_attempt = success || test == ERASE_ERROR || test == BAD_READBACK || test == READBACK_ECC;
+    int scan_attempt = write_attempt || test == UNCORRECTABLE || test == CHANGED ||
+                       test == LOST_MARKER || test == BAD_OOB;
     assert(remounts == (test != ALREADY_RO && test != CANCEL &&
-                        test != WATCHDOG && test != WRONG_DEVICE));
+                        test != WATCHDOG && test != WRONG_DEVICE && test != OLD_DRIVER));
     assert(stale == (scan_attempt || test == NO_FLAG));
     assert(reboot_flag == scan_attempt);
     assert(requests == write_attempt);
     assert(!!strstr(log, "Block 1 failed") == (write_attempt && !success));
-    assert(erases == (success || test == BAD_READBACK));
+    assert(erases == (success || test == BAD_READBACK || test == READBACK_ECC));
     assert(!reboot_flag || (!rw && !maintenance_ready()));
     _exit(0);
 }
@@ -324,10 +337,12 @@ int main(void)
     struct data_block plan[DATA_BLOCKS] = {0};
     data = marker = rw = 1;
     failed = DATA-PAGE;
-    assert(scan_data(100, 0, plan) == 1 && erases == 1);
+    assert(scan_data(100, 0, NULL) == 1 && erases == 1);
     failed = 0;
     corrected = BLOCK+PAGE;
-    assert(!scan_data(100, 0, plan) && plan[1].mask == 2 && plan[1].marker);
+    rw = 0;
+    assert(!data_plan(100, plan) && plan[1].mask == 2 && plan[1].marker);
+    rw = 1;
     assert(refresh(100, BLOCK, plan[1].copy, 2, 1, 1) && erases == 1);
     rw = 0;
     erase_fail = 1;
@@ -344,7 +359,7 @@ int main(void)
     short_write = 1;
     corrected = BLOCK+PAGE;
     assert(refresh(100, BLOCK, copy+BLOCK, 2, 0, 0) && erases==4);
-    for (int i = OK; i <= BAD_READBACK; i++) command(i);
+    for (int i = OK; i <= OLD_DRIVER; i++) command(i);
     puts("PASS firmware plan: three reads, intermittent ECC union, tail and data mismatch");
     puts("PASS simulated repair data CLI: prompt, watchdog, device, RO, reboot guard and failures");
     puts("PASS simulated MTD: CRC, bad block, tail, ECC, OOB, RO guard, cleanmarker and short write");

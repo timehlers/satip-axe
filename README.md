@@ -41,6 +41,13 @@ presence of ECC corrections per page and spare-area layout. Exit 0 means
 no mismatch observed, not necessarily zero corrections. Exit 1 indicates
 a mismatch or unusable baseline; 2 means the check could not complete.
 
+With /mnt/data already mounted read-only, `axe-nand verify data` previews
+the data refresh plan without remounting or writing NAND. Allow about
+60 MiB of free RAM. All three reads of good blocks must agree byte for
+byte, including JFFS2 cleanmarker presence. A correction in any pass
+selects the block. The summary after read 3 gives the cumulative count.
+Success means a consistent plan, not a clean filesystem.
+
 ### Manual NAND refresh (experimental)
 
 Not yet validated on hardware. Do not use on a production receiver.
@@ -61,9 +68,10 @@ typing REPAIR. Never schedule these commands.
   immediately before erase; rewritten blocks must read back without ECC
   corrections. Verify again afterwards.
 * `axe-nand repair data`: sync and remount /mnt/data read-only without
-  unmounting. Scan the data area except reserved BBT blocks. Uncorrectable
+  unmounting. Repeat the three-read plan, excluding reserved BBT blocks.
+  Requires the matching FLEX refresh_data_v2 interface. Uncorrectable
   reads abort before erase. Recheck affected blocks, preserve JFFS2 cleanmarkers
-  and verify the rewritten pages. This refreshes ECC, not JFFS2 node CRCs.
+  and require correction-free readback. This refreshes ECC, not JFFS2 node CRCs.
   FLEX blocks MTD reads during each erase/write and checks the read-only
   JFFS2 superblock. Older modules cannot refresh data. Leave the mount read-only
   and run `reboot` after success. No automatic reboot. On failure check the

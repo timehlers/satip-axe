@@ -167,7 +167,7 @@ static int guarded_read(struct mtd_info *mtd, loff_t from, struct mtd_oob_ops *o
 static const u8 cleanmarker[] = { 0x85, 0x19, 3, 0x20, 8, 0, 0, 0 };
 
 static int check_pages(struct mtd_info *mtd, u32 start, u8 *buf,
-		       u64 corrected, bool marker)
+		       bool readback, bool marker)
 {
 	unsigned int i;
 
@@ -179,7 +179,7 @@ static int check_pages(struct mtd_info *mtd, u32 start, u8 *buf,
 		};
 		int ret = original_read(mtd, start + i * 2048, &ops);
 
-		if (ret < 0 || !!ret != !!(corrected & BIT_ULL(i)) ||
+		if (ret < 0 || (readback && ret) ||
 		    ops.retlen != 2048 || ops.oobretlen != 64)
 			return -EIO;
 		if (!i && marker) {
@@ -193,8 +193,8 @@ static int check_pages(struct mtd_info *mtd, u32 start, u8 *buf,
 	return 0;
 }
 
-/* No arbitrary input data: rewrite only a freshly corrected block matching
- * the userspace preflight. Preallocate everything before blocking readers. */
+/* Userspace reports the union of corrections from three identical reads.
+ * The final locked read may be clean. Only rewrite its CRC-matched bytes. */
 static int refresh_data(const char *val, const struct kernel_param *kp)
 {
 	struct mtd_info *mtd = nand_to_mtd(&flash);
@@ -225,7 +225,7 @@ static int refresh_data(const char *val, const struct kernel_param *kp)
 		goto unlock_sb;
 	mutex_lock(&change_lock);
 	if (atomic_read(&errors) || mtd->_block_isbad(mtd, req.addr) ||
-	    check_pages(mtd, req.addr, buf, mask, marker) ||
+	    check_pages(mtd, req.addr, buf, false, marker) ||
 	    ~crc32_le(~0U, buf, SZ_128K) != crc)
 		goto out;
 	if (original_erase(mtd, &req))
@@ -250,7 +250,7 @@ static int refresh_data(const char *val, const struct kernel_param *kp)
 		if (original_write(mtd, req.addr + i, &ops) || ops.retlen != 2048)
 			goto failed;
 	}
-	if (check_pages(mtd, req.addr, buf + SZ_128K, 0, marker) ||
+	if (check_pages(mtd, req.addr, buf + SZ_128K, true, marker) ||
 	    memcmp(buf, buf + SZ_128K, SZ_128K))
 		goto failed;
 	ret = 0;
@@ -268,7 +268,7 @@ free_buf:
 	return ret;
 }
 static const struct kernel_param_ops refresh_ops = { .set = refresh_data };
-module_param_cb(refresh_data, &refresh_ops, NULL, 0200);
+module_param_cb(refresh_data_v2, &refresh_ops, NULL, 0200);
 
 /* ST's primary and mirror signatures, never create, scrub or update. */
 #define TABLE(sig) { .options = NAND_BBT_LASTBLOCK | NAND_BBT_2BIT | \

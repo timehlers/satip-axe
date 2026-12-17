@@ -102,6 +102,10 @@ Source and host checks only. The existing staging directory is not an RC.
   10/62, 96/12 and 7/29; no data or OOB mismatch. Full slot matched backup.
 - [ ] Recheck three-read FW2 plan on .13 without confirming erase. Host
   simulation covers varying corrections and a third-read data mismatch.
+- [ ] On USB boot with refresh_data_v2, stop services and remount data RO.
+  Run axe-nand verify data; compare the block list, backup and FLEX counters
+  before considering refresh. Host simulation covers third-pass corrections,
+  changed data or marker, unknown OOB, old driver and corrected readback.
 
 - [x] 100-rc1 initial SCR (axe100-13.cIfnxP): slots 0-3 at
   975/1025/1075/1125 MHz, 540 s, 23 retunes, 27 captures, clean PASS.
