@@ -121,6 +121,11 @@ Source and host checks only. The existing staging directory is not an RC.
   compressed bytes beyond the boundary; 5.tlist offset 0, 15/19 bytes
   beyond it. Current paths do not establish which versions are in use.
   Verify external backups before maintenance.
+  Host helper: `python3 debug/axe-backup-100.py RECEIVER` with RC1 USB,
+  idle tuners, no bad blocks and data already mounted RO. Private output
+  under HOME: two ECC-processed reads per partition and a file archive.
+  No SPI, OOB or reserved BBT. PARTIAL/UNVERIFIED is evidence only, not a
+  recovery image. SHA256SUMS checks local bytes, not recoverability.
 
 - [x] Stage 119 USB boot: CFGVER 15, SSH, static IP, USB and NAND data RW,
   all_rw=Y, four frontends. Runtime watchdog off.
