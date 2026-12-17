@@ -4,8 +4,16 @@ umask 077
 case "$*" in
     '') passes=0 ;;
     --backup) passes='1 2' ;;
-    *) echo "Usage: $0 [--backup]" >&2; exit 2 ;;
+    --boot-env) passes='1 2'; command -v python3 >/dev/null ;;
+    *) echo "Usage: $0 [--backup|--boot-env]" >&2; exit 2 ;;
 esac
+script=$PWD
+action=${1:-}
+host=${AXE_HOST:-192.168.1.3}
+if [ "$action" = --boot-env ]; then
+    : "${AXE_HOST:?Specify the receiver with AXE_HOST}"
+fi
+echo "SPI reader target: $host"
 cd "$(dirname "$0")"
 sha256sum -c SHA256SUMS
 if test "$passes" != 0; then
@@ -13,7 +21,7 @@ if test "$passes" != 0; then
     echo "Private directory: $out"
 fi
 box() {
-    ssh -T -o BatchMode=yes -o ConnectTimeout=5 root@192.168.1.3 "$@"
+    ssh -xT -o BatchMode=yes -o ConnectTimeout=5 "root@$host" "$@"
 }
 capture() {
 dir=$(box 'mktemp -d /tmp/spi-id.XXXXXX')
@@ -28,9 +36,14 @@ cleanup() {
 trap cleanup EXIT
 sha256sum -c SHA256SUMS >&2
 test "$(uname -r)" = 6.12.122-axe-idl4k_7108
-test "$(cat /etc/axe-usb-test)" = 119
+stage=$(cat /etc/axe-usb-test)
+case "$stage" in
+    119) ;;
+    100) grep -qx '100-rc3-21504' /sys/module/idl4k_nim/version ;;
+    *) echo "Unexpected USB stage: $stage" >&2; exit 1 ;;
+esac
 grep -Eq '^cpu type[[:space:]]*: STi7108' /proc/cpuinfo
-echo "Checking idle tuners on Stage 119" >&2
+echo "Checking idle tuners on Stage $stage" >&2
 if ! grep -q ' commanded=0 lock=0 ' /proc/axe_sec; then
     echo "Tuners not confirmed idle; SPI probe skipped." >&2
     cat /proc/axe_sec >&2
@@ -65,6 +78,9 @@ mv pass2.partial spi-repeat.bin
 sha256sum spi-2MiB.bin spi-repeat.bin > SHA256SUMS
 sha256sum -c SHA256SUMS
 echo "PASS two identical SPI reads: $out"
+if [ "$action" = --boot-env ]; then
+    python3 "$script/boot-env.py" spi-2MiB.bin
+fi
 if command -v strings >/dev/null; then
     LC_ALL=C strings -t x spi-2MiB.bin | awk '/U-Boot [0-9]/ {print "U-Boot string at 0x" $1}'
 fi
