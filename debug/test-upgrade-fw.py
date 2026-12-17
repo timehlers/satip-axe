@@ -40,7 +40,7 @@ with tempfile.TemporaryDirectory() as tmp:
         assert result.returncode == (0 if accepted else 1), result
     print("PASS image validation: SHA256, USB rejection, CRC, gzip, SH32")
 
-    path = Path(tmp) / "stage100.fw"
+    path = Path(tmp) / "satip-axe-100-rc2-usb.fw"
     usb = b"AXE USB IDL4K test"
     # Split the newc marker across two decompressor reads.
     raw = gzip.decompress(payload)
@@ -56,5 +56,5 @@ with tempfile.TemporaryDirectory() as tmp:
             raise AssertionError("accepted wrong USB boot image")
     path.write_bytes(image(usb, marked))
     script = build(path)
-    assert b"fatload usb 0:1 85000000 stage100.fw" in script
+    assert b"fatload usb 0:1 85000000 satip-axe-100-rc2-usb.fw" in script
     print("PASS USB script: NAND rejection, initramfs marker and fatload filename")

@@ -54,15 +54,19 @@ ifeq ($(words $(filter usb release,$(MAKECMDGOALS))),2)
 $(error Build usb and release separately)
 endif
 
+version := 100-rc2
 usb: dest := out/usb
+usb: image := satip-axe-$(version)-usb.fw
 release: dest := out
+release: image := satip-axe-$(version)-nand.fw
 usb release: kernel userspace
 	mkdir -p $(dest)
 	python3 tools/rootfs.py $@
 	$(MAKE) -C $(src) O=$(build) CONFIG_INITRAMFS_SOURCE=$(CURDIR)/out/rootfs.list vmlinux
 	$(CROSS_COMPILE)objcopy -O binary -R .note -R .note.gnu.build-id -R .comment -R .stab -R .stabstr -S $(build)/vmlinux out/Image
-	python3 -B tools/pack.py out/Image $(dest)/stage100.fw --target $@
+	python3 -B tools/pack.py out/Image $(dest)/$(image) --target $@
 	@if [ "$@" = usb ]; then \
-		python3 -B tools/pack_usb_boot.py $(dest)/stage100.fw && \
-		(cd $(dest) && sha256sum stage100.fw idl4k.scr > SHA256SUMS); \
-	else sha256sum out/stage100.fw > out/stage100.fw.sha256; fi
+		python3 -B tools/pack_usb_boot.py $(dest)/$(image) && \
+		(cd $(dest) && sha256sum $(image) idl4k.scr > SHA256SUMS) && \
+		python3 -m zipfile -c out/satip-axe-$(version)-usb.zip $(dest)/$(image) $(dest)/idl4k.scr $(dest)/SHA256SUMS; \
+	else (cd $(dest) && sha256sum $(image) > $(image).sha256); fi

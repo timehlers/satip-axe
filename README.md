@@ -138,7 +138,7 @@ Kernel and syslog history can include older sessions or have rolled over.
 
 ## Native build
 
-Stage 100 (100-rc1) is a [test image, not a release](RELEASE-CHECKLIST.md). Do not use
+Build 100-rc2 is a [test image, not a release](RELEASE-CHECKLIST.md). Do not use
 the legacy flash scripts or assume module compatibility with Stage 116.
 
 Use a Linux host with GNU make, GCC, binutils, flex, bison, bc, Perl,
@@ -152,11 +152,11 @@ No Docker, STLinux installation, root privileges or previous build is required.
 ```sh
 export PATH=/path/to/sh-sh4--musl--stable-2025.08-1/bin:$PATH
 make -j4 release
-sha256sum -c out/stage100.fw.sha256
-python3 tools/check_image.py out/stage100.fw
+(cd out && sha256sum -c satip-axe-100-rc2-nand.fw.sha256)
+python3 tools/check_image.py out/satip-axe-100-rc2-nand.fw
 ```
 
-The result is `out/stage100.fw`, a gzip uImage with the initramfs embedded.
+The result is `out/satip-axe-100-rc2-nand.fw`, a gzip uImage with the initramfs embedded.
 These checks cover the image format, not operation on hardware. The build
 never flashes a device. Use `make kernel` for the kernel and modules only,
 or `make kernel-config` to stop after configuration.
@@ -186,9 +186,10 @@ before publishing a release.
 
 ## USB RAM test (no serial console required)
 
-Run `make usb`. Use a separate FAT32 stick, first partition, with only the
-contents of `out/usb/` at its root. Verify with `sha256sum -c SHA256SUMS`
-from the stick. Do not mix in the normal release image of the same name.
+Run `make usb`. Extract `out/satip-axe-100-rc2-usb.zip` at the root of
+the first partition of a separate empty FAT32 stick. Keep the filenames
+`satip-axe-100-rc2-usb.fw`, `idl4k.scr` and `SHA256SUMS` unchanged.
+Verify with `sha256sum -c SHA256SUMS` from the stick. Do not add the NAND image.
 On IDL4K units configured to run updatefw before booting NAND, cold boot
 with the stick in USB0. The script loads the test kernel into RAM, without
 saving the U-Boot environment or programming either NAND firmware slot.

@@ -18,7 +18,7 @@ set -eu
 exec 7>/var/run/axe-nand.lock
 flock -n 7 || { echo 'NAND busy' >&2; exit 1; }
 grep -qx 100 /etc/axe-usb-test
-grep -qx 100-rc1-21504 /sys/module/idl4k_nim/version
+grep -Eqx '100-rc[12]-21504' /sys/module/idl4k_nim/version
 grep -q ' commanded=0 lock=0 ' /proc/axe_sec
 grep -q '^[01] 0 0 ' /proc/axe_live
 readonly_data() {
