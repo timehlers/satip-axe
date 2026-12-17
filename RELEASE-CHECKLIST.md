@@ -7,23 +7,20 @@ gates on the final image, including a cold boot and restart without TTL.
 
 Source and host checks only. The existing staging directory is not an RC.
 
-- [ ] Block NAND refresh rollout until shutdown and flash writers are
-  coordinated. axe-power can reboot during MEMERASE/programming; the
-  signal mask in axe-nand does not prevent this. Test both lock orders,
-  including the delayed reset, before interrupting services. Direct
-  nandwrite2 and flash_erase do not participate in the advisory lock.
-- [ ] Data refresh: RO stops JFFS2 writes but not reads while a block is
-  erased. Quiesce services and verify how to exclude readers during the
-  erase/write window. Test busy mounts and recovery after partial writes.
+- [x] Shutdown and bundled writer wrappers share the maintenance lock.
+  Host shell checks: sh debug/test-nand-lock.sh. Verify axe-power daemon
+  inheritance through the delayed reset on SH4. Raw MTD access bypasses it.
+- [ ] FLEX now serializes MTD reads with data refresh. Verify concurrent
+  reads, busy mounts, RO enforcement and recovery after partial writes.
   The reboot path still needs a successful unmount. Confirm backup and
   recovery before testing; never use a production unit as a fault fixture.
 - [ ] Exercise the complete repair command with simulated devices. Current
   tests call scan/refresh directly, not the prompt, remount, device identity,
-  reboot flag or final status. Add readback mismatch and erase failure cases.
-- [ ] Avoid silent health monitoring gaps: no NTPD_OPTS means no automatic
-  scan, including with the stock CFGVER 20 template. Show disabled, waiting
-  and stale states. A firmware refresh can currently leave an old report
-  when NTP is not ready or data is RO. Test without a network time source.
+  reboot flag or final status. Simulated erase failure and readback
+  mismatch are covered, not the kernel refresh implementation.
+- [x] Report disabled, waiting and stale states. No NTPD_OPTS means no
+  automatic scan, including with the stock CFGVER 20 template. Recheck on
+  hardware without network time, after reboot and after maintenance.
 - [ ] Verify the actual playlist URL from desc.xml on a migrated receiver.
   Build 25 inetd served /media on port 80. The launcher forwards -p but
   init does not start that listener. Do not equate the 8080 UI with a
@@ -185,9 +182,10 @@ Presence below does not establish runtime or command-line compatibility.
   executed. Test backup/restore and migration with explicit RO maintenance.
 - [ ] Repeat kernel delta review against STM audit, idle workaround, WDT reset,
   I2C stress, Ethernet, USB hotplug and extended multi-client TS recording.
-- [ ] Integrate and test upgrade-fw. See [Jalle19 #117](https://github.com/Jalle19/satip-axe/pull/117).
-  The Stage 116 standalone tool erased before programming and verified
-  directly without a temporary .old file. It is not in this image. Validate
+- [x] Integrated upgrade-fw based on the Stage 116 tool. See
+  [Jalle19 #117](https://github.com/Jalle19/satip-axe/pull/117).
+  Host tests: debug/test-upgrade-fw.c and debug/test-upgrade-fw.py.
+- [ ] Verify upgrade-fw on expendable hardware before rollout. Validate
   the image in RAM before erase, target geometry, bad blocks, available RAM,
   watchdog, RO maintenance, readback and failure handling. Never infer the
   target slot from .3; verify bootcmd, updatefw, mtdparts and recovery on .13.

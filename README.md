@@ -40,8 +40,9 @@ uncorrectable ECC or image errors, 2 incomplete or already running.
 Not yet validated on hardware. Do not use on a production receiver.
 Verify an external backup and recovery access first. Stop services using
 the data partition. Do not run other flash tools or remount during repair.
-Do not issue halt or reboot during a refresh; shutdown does not share the
-repair lock. A read-only mount does not exclude other readers.
+The normal halt, reboot, nandwrite2 and flash_erase commands share the
+maintenance lock. This does not guard arbitrary raw MTD access or power loss.
+Boot with WATCHDOG_RUNTIME="no" and check that the watchdog module is unloaded.
 Power failure during erase or programming can destroy a whole 128 KiB block.
 Only proceed on stable power. Commands require an interactive terminal and
 typing REPAIR. Never schedule these commands.
@@ -52,9 +53,39 @@ typing REPAIR. Never schedule these commands.
   unmounting. Scan the data area except reserved BBT blocks. Uncorrectable
   reads abort before erase. Recheck affected blocks, preserve JFFS2 cleanmarkers
   and verify the rewritten pages. This refreshes ECC, not JFFS2 node CRCs.
-  Readers may see incomplete blocks during refresh. Leave the mount read-only
+  FLEX blocks MTD reads during each erase/write and checks the read-only
+  JFFS2 superblock. Older modules cannot refresh data. Leave the mount read-only
   and run `reboot` after success. No automatic reboot. On failure check the
   backup and recovery access before rebooting.
+
+## Firmware updater (experimental)
+
+Do not flash production receivers. The new `upgrade-fw` does not accept
+the legacy single-file invocation or choose a default slot. Only use a
+trusted SHA256 for the NAND image from `make release`, not a USB test file.
+The digest checks integrity, not the identity of the publisher.
+
+Read-only checks (substitute a verified slot name for SLOT):
+
+```sh
+upgrade-fw image FILE SHA256
+upgrade-fw plan SLOT FILE SHA256
+upgrade-fw verify SLOT FILE SHA256
+```
+
+`image` checks the RAM copy, header, CRCs, gzip stream and SH32 marker.
+`verify` compares that image with the selected slot. `plan` also requires
+the maintenance conditions for writing: USB recovery boot, healthy writable
+FLEX, no bad blocks in the target, runtime watchdog off, DVB loaded but
+stopped (`axe-satip stop`) and read-only data (`axe-data ro`).
+
+Only `upgrade-fw write SLOT FILE SHA256` programs NAND. It requires a TTY
+and a second slot-specific confirmation. SLOT is fw1 or fw2. Determine
+the inactive slot independently from the actual U-Boot environment; the tool
+cannot identify it or change the boot selection. Verify recovery and backups
+first. Each erase is checked before programming. Readback uses no .old file.
+On failure keep power connected, stay in USB recovery and do not boot the
+target. There is no automatic retry or reboot.
 
 ## Reporting receiver problems
 
