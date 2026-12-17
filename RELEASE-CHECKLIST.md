@@ -111,8 +111,10 @@ Source and host checks only. The existing staging directory is not an RC.
   blocks 73 and 267 raised FLEX erases from 64 to 66, markers from 0 to 2,
   errors 0. Three identical RO reads without corrections or failures;
   cmp matched the entire pre-refresh data dump.
-- [ ] Reboot from USB, recheck data and FW2 ECC and compare JFFS2 notices
-  with the pre-refresh log. FW1 remains CRITICAL.
+- [x] .13 USB reboot: automatic and manual scans both reported FW2 and
+  data OK (0 corrected, 0 failed), data mounted RW. The same four JFFS2
+  CRC notices persisted. FW1 remains CRITICAL (one uncorrectable error,
+  bad payload CRC). This did not test a NAND boot.
 
 - [x] 100-rc1 initial SCR (axe100-13.cIfnxP): slots 0-3 at
   975/1025/1075/1125 MHz, 540 s, 23 retunes, 27 captures, clean PASS.
