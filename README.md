@@ -209,6 +209,36 @@ without the stick if the selected NAND image is known to boot. A healthy
 other slot does not establish which one U-Boot will load. The watchdog
 does not cover the bootloader.
 
+## Upgrading from Linux 2.6
+
+Before trying USB boot, check access on the **old** firmware. The new
+Dropbear accepts keys only. A successful password login or a key installed
+only in RAM is not enough. In `/etc/sysconfig`, verify:
+
+- `authorized_keys` contains your public key. Use a root-owned regular file
+  with mode 0600 or 0644, not a symlink.
+- At least one valid `dropbear_{ed25519,ecdsa,rsa}_host_key` exists as a
+  root-owned regular file with mode 0600. Do not share the private key.
+- Use `DROPBEAR="yes"`. No password, Telnet or FTP fallback is provided.
+  Without readable NAND keys, ordinary USB media cannot restore SSH access.
+
+Both CFGVER 15 and 20 can boot directly. No conversion is required.
+The loader reads literal settings, not shell commands. On invalid network
+configuration it tries DHCP; check the lease if the static address is absent.
+The version 20 template is not installed automatically. Unlike the legacy
+defaults, it leaves minisatip, OSCam and cron disabled.
+
+**Review custom startup tasks before upgrading.** Normal USB and NAND
+boots do not execute `EARLY_CUSTOMD`, `CUSTOMD` or `localboot`.
+`CROND="yes"` starts crond with a RAM job list, not the old
+`/etc/sysconfig/crontabs/root`. Jobs installed in RAM disappear at reboot.
+Do not rely on these hooks or jobs for network access or watchdog setup.
+
+For an optional preview during read-only maintenance, run
+`axe-config-migrate`. It rejects shell blocks and duplicate assignments,
+checks the boot parser output and writes only a temporary preview.
+It does not check SSH keys or test services. Keep a private external backup.
+
 ## Runtime notes
 
 - Interactive ash stores up to 255 history entries in /root/.ash_history

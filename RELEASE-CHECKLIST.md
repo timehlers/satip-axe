@@ -195,7 +195,10 @@ Presence below does not establish runtime or command-line compatibility.
 - [x] .3 100-rc1: userspace executables present, OpenSSL 3.5.10 runs,
   ash history present, 0 dB gain. Both status.html and satfinder.html
   passed installation and HTTP checks via eth0.
-- [ ] .13: verify warm module reload and concurrent reception at 0 dB.
+- [x] .13 RC1: userspace checks including HTTP and 0 dB gain passed.
+  Concurrent SCR passed (540 s, 23 retunes). Both JESS runs reported
+  continuity gaps at 6 s; neither is a clean pass.
+- [ ] .13: verify warm module reload at 0 dB.
 - [ ] Test launcher restart, RAM overrides and legacy custom scripts on SH4.
 - [x] Source comparison: axe-report provides snapshots, not the legacy
   axe-debug reset, STAPI/PTI controls or axehelper wait, I2C decoder, scan
@@ -273,9 +276,21 @@ Presence below does not establish runtime or command-line compatibility.
 - [ ] Disclose untested multi-satellite switching and physical Quattro LNB
   operation in the release notes.
 - [ ] Verify axe-report on SH4 during recording and check report redaction.
-- [ ] Compare legacy config/defaults, STV6210_BAMP, hooks, module imports,
-  playlist/HTTP, NFS, timers and SSH recovery. Legacy shell in config is not
-  executed. Test backup/restore and migration with explicit RO maintenance.
+- [x] Compared build 25 and legacy-2.6 defaults and init paths with release
+  100. See [upgrade notes](README.md#upgrading-from-linux-26). Neither boot
+  path mounts a control volume. Hook and cron markers are inactive; key-only
+  SSH requires existing NAND keys. No automatic CFGVER conversion.
+- [x] Module import checks the running release, name, vermagic and dependency
+  index before activating RAM updates. NFS_SHARE uses NFSv3 TCP with locking;
+  NFSD and the USB export client are separate settings. Cron waits up to
+  30 s for configured ntpd; NAND scheduling uses ntpd events, not crond.
+- [x] Host tests: debug/test-config-migrate.sh, test-gain.sh,
+  test-satip-modes.sh, test-report.sh, test-nand-health.sh and
+  test-playlist.sh with native BusyBox httpd.
+- [ ] Decide whether to support explicit opt-in for persistent root jobs and
+  hooks. Do not automatically execute legacy shell or trust removable media.
+- [ ] Test backup/restore and migration with explicit RO maintenance,
+  SSH after reboot, module import and NFS reconnect on the candidate.
 - [x] [Kernel delta review](kernel/AUDIT.md) against the STM priority
   findings, including the 6.12.122 SH4 build. Hardware gates below remain open.
 - [ ] Check cold and warm boots, including without prior U-Boot network
