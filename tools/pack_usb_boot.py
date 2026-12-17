@@ -26,11 +26,15 @@ if fatload usb 0:1 85000000 {image.name}; then
 fi
 echo AXE USB boot failed
 """.encode("ascii")
+    return autoscr(commands, b"AXE USB RAM boot")
+
+
+def autoscr(commands, title):
     payload = struct.pack(">II", len(commands), 0) + commands
     # Match the script type and architecture tag of the original idl4k.scr.
     header = bytearray(struct.pack(">7I4B32s", 0x27051956, 0, 0, len(payload),
                                    0, 0, zlib.crc32(payload), 5, 7, 6, 0,
-                                   b"AXE USB RAM boot"))
+                                   title))
     struct.pack_into(">I", header, 4, zlib.crc32(header))
     return header + payload
 

@@ -342,5 +342,13 @@ Presence below does not establish runtime or command-line compatibility.
 - [x] .13 RC3 USB: NIM 100-rc3-21504, /sbin/upgrade-fw executable and
   usage confirmed. Matching NAND image passed on-device RAM validation
   (13668008 bytes, raw 24309284, SHA256, CRCs, gzip, SH32). No slot tested.
+- [x] .13 RC3: two identical SPI reads, environment CRC OK. Saved bootcmd
+  runs updatefw before booting FW2. Read-only FW1 plan passed: offset
+  0x00420000, zero bad blocks, 256 erase blocks, 6674 pages, 13668352
+  bytes planned for verification. No flash writes performed.
+- [ ] After approved FW1 installation and verification, test FW1 with
+  a separate USB stick (debug/pack-fw1-test.py). Keep the recovery stick
+  intact. Test script runs on every boot with that stick inserted.
+  Confirm FW2 still boots without the stick.
 - [ ] Clean source rebuild, dependency and license review, USB and NAND image
   checksums, documented rollback, then explicit approval before flashing.
