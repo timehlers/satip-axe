@@ -91,8 +91,14 @@ Source and host checks only. The existing staging directory is not an RC.
   975/1025/1075/1125 MHz, 540 s, 23 retunes, 27 captures, clean PASS.
   CPU 44.22%, XP70 worker 5.30%, minisatip 37.72%, TX 2562.8 MiB.
   Two B0 completions, no SEC send errors.
-- [ ] Fuba DEK 584: check free UB5-8 (1175/1225/1275/1325 MHz, slots
-  4-7) on adapters 0-3 and verify the requested transport on each frontend.
+- [ ] 100-rc1 JESS UB1-4 (zYLh70): 540 s, 23 retunes, 27 captures.
+  FAIL: ARD video/audio each had one CC gap (packets 23012/23018;
+  video in sample 6). No other gaps in manual check. CPU 45.00%,
+  no SEC send errors. Repeat for a clean run; cause not established.
+- [x] 100-rc1 Fuba DEK 584 SCR UB5-8 (2HhuqS): 1175/1225/1275/1325 MHz,
+  slots 4-7 on adapters 0-3. PASS: 110 s, 3 retunes, 7 captures, expected
+  TSIDs, no gaps or SEC send errors. CPU 43.12%. Launcher restored SCR
+  UB1-4 (PID 959); no further capture on those slots in this test.
 
 - [x] 100-rc1 USB: CFGVER 15, SCR 975/1025/1075/1125, four frontends,
   runtime watchdog off. Userspace checks passed including both HTTP pages,
