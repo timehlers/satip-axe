@@ -1,9 +1,9 @@
 # IDL4K Linux 6.12 release gates
 
-Stage 120 is a USB test, not a flash recommendation. Recheck all hardware
+Stage 100 (100-rc1) is a USB test, not a flash recommendation. Recheck all hardware
 gates on the final image, including a cold boot and restart without TTL.
 
-## RC 120 review of a966c66b
+## RC 100 review of a966c66b
 
 Source and host checks only. The existing staging directory is not an RC.
 
@@ -104,7 +104,7 @@ Presence below does not establish runtime or command-line compatibility.
   links: dropbear, dbclient, dropbearkey, dropbearconvert and scp.
 - [x] compat1: verified /sbin/{dropbear,senddsq,minisatip}, /usr/bin/{scp,
   dropbearkey,openssl} and all 24 minisatip web assets in the USB image.
-- [x] Port build 25 axe-settings and i2c_mangle gain mapping to STV6120
+- [x] Port build 25 axe-settings and i2c_mangle gain mapping to STV6100
   registers 0x01/0x0b. Host tests: `sh debug/test-gain.sh` and
   `sh debug/test-report.sh`. Previous stage 119 reception tests used
   fixed 16 dB even when the configuration requested 0 dB.

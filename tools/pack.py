@@ -18,7 +18,7 @@ def main():
     raw = args.image.read_bytes()
     if len(raw) >= 0x84000000 - 0x81000000:
         parser.error("raw image overlaps USB staging address")
-    for marker in (b"AXE STAGE 120: /init running", b"AXE STx7108: CPU idle polling",
+    for marker in (b"AXE STAGE 100: /init running", b"AXE STx7108: CPU idle polling",
                    b"idl4k-nim.ko\0", b"stv0900.ko\0", b"sbin/minisatip\0",
                    b"usr/share/minisatip/html/status.html\0", b"oscamd\0"):
         if marker not in raw:
@@ -26,7 +26,7 @@ def main():
     # Match the newc entry, not a path string embedded in upgrade-fw.
     if (b"0000001100000000etc/axe-usb-test\0" in raw) != (args.target == "usb"):
         parser.error("USB marker does not match target")
-    name = b"AXE NAND IDL4K 6.12.122 120" if args.target == "release" else b"AXE USB IDL4K 6.12.122 120"
+    name = b"AXE NAND IDL4K 6.12.122 100" if args.target == "release" else b"AXE USB IDL4K 6.12.122 100"
     payload = gzip.compress(raw, compresslevel=9, mtime=0)
     header = bytearray(struct.pack(
         ">7I4B32s", 0x27051956, 0, 0, len(payload), 0x81000000, 0x81001000,

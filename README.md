@@ -112,7 +112,7 @@ Kernel and syslog history can include older sessions or have rolled over.
 
 ## Native build
 
-Stage 120 is a [test image, not a release](RELEASE-CHECKLIST.md). Do not use
+Stage 100 (100-rc1) is a [test image, not a release](RELEASE-CHECKLIST.md). Do not use
 the legacy flash scripts or assume module compatibility with Stage 116.
 
 Use a Linux host with GNU make, GCC, binutils, flex, bison, bc, Perl,
@@ -126,11 +126,11 @@ No Docker, STLinux installation, root privileges or previous build is required.
 ```sh
 export PATH=/path/to/sh-sh4--musl--stable-2025.08-1/bin:$PATH
 make -j4 release
-sha256sum -c out/stage120.fw.sha256
-python3 tools/check_image.py out/stage120.fw
+sha256sum -c out/stage100.fw.sha256
+python3 tools/check_image.py out/stage100.fw
 ```
 
-The result is `out/stage120.fw`, a gzip uImage with the initramfs embedded.
+The result is `out/stage100.fw`, a gzip uImage with the initramfs embedded.
 These checks cover the image format, not operation on hardware. The build
 never flashes a device. Use `make kernel` for the kernel and modules only,
 or `make kernel-config` to stop after configuration.
