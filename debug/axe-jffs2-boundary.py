@@ -47,7 +47,24 @@ def describe(data, offset, read=None):
     left = PAGE - offset % PAGE
     if status == "valid-header-e002":
         stored, = struct.unpack_from("<I", node, 64)
-        status += " inode-crc=" + ("ok" if stored == crc(node[:60]) else "bad")
+        valid = stored == crc(node[:60])
+        status += " inode-crc=" + ("ok" if valid else "bad")
+        if valid:
+            length, = struct.unpack_from("<I", node, 4)
+            pos, size, unpacked = struct.unpack_from("<III", node, 44)
+            expected, = struct.unpack_from("<I", node, 60)
+            end = 68 + size
+            status += f" file-offset={pos} csize={size} dsize={unpacked}"
+            if length != end:
+                status += " data-crc=invalid-length"
+            else:
+                status += f" beyond-page={max(0, end - left)}"
+                if end > len(node):
+                    status += " data-crc=outside-sample"
+                else:
+                    actual = crc(node[68:end])
+                    status += " data-crc=" + ("ok" if actual == expected else "bad")
+                    status += f" stored={expected:08x} calculated={actual:08x}"
         # Header CRC covers only the first eight bytes. Never interpret
         # bytes from the next page as part of a truncated inode prefix.
         if left >= 16:

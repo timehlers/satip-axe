@@ -93,9 +93,14 @@ Source and host checks only. The existing staging directory is not an RC.
 - [x] Both RC1 receivers report Micron 2cf1809502, ONFI 10, required 4/512,
   active 1/256, BBT pages 65472/65408 v1 and no reported bad blocks.
   .13 scan corrected/failed: FW1 111/1 CRITICAL, FW2 99/0 WARNING,
-  data 3/0 WARNING. Do not infer the damaged FW1 region from these totals.
+  data 3/0 WARNING. FW1 header OK, payload BAD on both scans; repeat
+  110/1, failed payload page NAND 0x009c8800 (slot offset 0x005a8800).
+  FW2 header and payload OK with corrections across 64 blocks.
 - [ ] .13: investigate JFFS2 data CRC failures at 0x0217f6f0 and 0x0225cfb8
   separately from known inode CRC failures at 0x009397ec and 0x0093b7ec.
+  Current inode candidates: m3u.txt (6 v24), satellites/5.tlist (15 v2),
+  services.json (3 v85, both inode failures). All four following pages
+  read as FF. Current paths do not establish which versions are in use.
   Verify external backups before maintenance.
 
 - [x] Stage 119 USB boot: CFGVER 15, SSH, static IP, USB and NAND data RW,
