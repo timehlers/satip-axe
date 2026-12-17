@@ -14,10 +14,11 @@ Source and host checks only. The existing staging directory is not an RC.
   reads, busy mounts, RO enforcement and recovery after partial writes.
   The reboot path still needs a successful unmount. Confirm backup and
   recovery before testing; never use a production unit as a fault fixture.
-- [ ] Exercise the complete repair command with simulated devices. Current
-  tests call scan/refresh directly, not the prompt, remount, device identity,
-  reboot flag or final status. Simulated erase failure and readback
-  mismatch are covered, not the kernel refresh implementation.
+- [x] Host simulation of axe-nand repair data: prompt, watchdog, device
+  identity, RW and already-RO mounts, failed or ineffective remount, reboot
+  flag, uncorrectable data, erase failure, readback mismatch and final status.
+  The FLEX callback is simulated. Firmware refresh has function-level tests
+  only; neither replaces hardware validation.
 - [x] Report disabled, waiting and stale states. No NTPD_OPTS means no
   automatic scan, including with the stock CFGVER 20 template. Recheck on
   hardware without network time, after reboot and after maintenance.
@@ -138,7 +139,7 @@ Presence below does not establish runtime or command-line compatibility.
 - [ ] Validate manual NAND refresh on expendable hardware with backup:
   firmware CRCs, data RO remount (no unmount), cleanmarker preservation,
   refusal on uncorrectable errors, reboot and compare files and ECC.
-  Host simulation: gcc -O2 debug/test-nand-repair.c -o out/test-nand-repair
+  Host simulation: gcc -O2 -fsanitize=undefined -fno-sanitize-recover=all debug/test-nand-repair.c -o out/test-nand-repair
   then run out/test-nand-repair.
 
 - [ ] .13: verify OSCam and USB serial aliases. Check both boards' BBT and ECC.
