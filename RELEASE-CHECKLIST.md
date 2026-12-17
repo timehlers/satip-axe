@@ -189,5 +189,10 @@ Presence below does not establish runtime or command-line compatibility.
   the image in RAM before erase, target geometry, bad blocks, available RAM,
   watchdog, RO maintenance, readback and failure handling. Never infer the
   target slot from .3; verify bootcmd, updatefw, mtdparts and recovery on .13.
+- [ ] Replace internal stageNN.fw names before publication. Use distinct
+  satip-axe-100-usb.fw and satip-axe-100-nand.fw names (include -rcN after
+  the build number for candidates). Update Makefile, pack_usb_boot.py and
+  README together. Regenerate idl4k.scr and checksums, verify the fatload
+  filename against the ZIP contents and cold-boot the unpacked USB package.
 - [ ] Clean source rebuild, dependency and license review, USB and NAND image
   checksums, documented rollback, then explicit approval before flashing.
