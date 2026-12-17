@@ -222,7 +222,10 @@ Presence below does not establish runtime or command-line compatibility.
 - [ ] Compare wall power (W) on Linux 2.6 with original AXE drivers vs
   Linux 6.12 with our drivers. Use the same receiver, PSU, LNB setup,
   peripherals and channels. Average over equal intervals after settling;
-  use one distinct transponder per active tuner.
+  use one distinct transponder per active tuner. On the LAN host run
+  `python3 debug/axe-power-test.py RECEIVER` with an external wattmeter.
+  Stop other clients and confirm idle first. Each step settles for 30 s,
+  then measures TS throughput for 60 s. Enter average watts at the prompt.
 
   | Load | 2.6 original (W) | 6.12 (W) | Delta (6.12 - 2.6, W) |
   | --- | --- | --- | --- |
