@@ -100,7 +100,9 @@ Source and host checks only. The existing staging directory is not an RC.
   separately from known inode CRC failures at 0x009397ec and 0x0093b7ec.
   Current inode candidates: m3u.txt (6 v24), satellites/5.tlist (15 v2),
   services.json (3 v85, both inode failures). All four following pages
-  read as FF. Current paths do not establish which versions are in use.
+  read as FF. Both data CRCs reproduced: m3u.txt offset 16384, 709/913
+  compressed bytes beyond the boundary; 5.tlist offset 0, 15/19 bytes
+  beyond it. Current paths do not establish which versions are in use.
   Verify external backups before maintenance.
 
 - [x] Stage 119 USB boot: CFGVER 15, SSH, static IP, USB and NAND data RW,
