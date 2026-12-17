@@ -38,7 +38,9 @@ Source and host checks only. The existing staging directory is not an RC.
 - [x] 100-rc1 USB boot: NAND 20, four frontends, minisatip from /sbin,
   runtime watchdog, USB and JFFS2 RW. Health record at 07:30:04 UTC:
   FW1 CRITICAL (377 corrected, 1 failed), FW2 OK (0/0), data WARNING
-  (14 corrected, 0 failed). Check FW1 image vs tail before drawing conclusions.
+  (14 corrected, 0 failed). FW1 header OK, payload CRC BAD on both scans;
+  failed payload page NAND 0x01390800 (slot offset 0x00f70800). Repeat:
+  FW1 corrected in 145 vs 146 blocks; data 13 corrected in two blocks.
   Micron 2cf1809502, ONFI 10, required 4/512, active 1/256.
 
 - [x] Stage 117 USB boot: CFGVER 20, SSH, DHCP/static network as configured,
@@ -111,12 +113,14 @@ Presence below does not establish runtime or command-line compatibility.
   links: dropbear, dbclient, dropbearkey, dropbearconvert and scp.
 - [x] compat1: verified /sbin/{dropbear,senddsq,minisatip}, /usr/bin/{scp,
   dropbearkey,openssl} and all 24 minisatip web assets in the USB image.
-- [x] Port build 25 axe-settings and i2c_mangle gain mapping to STV6100
+- [x] Port build 25 axe-settings and i2c_mangle gain mapping to STV6120
   registers 0x01/0x0b. Host tests: `sh debug/test-gain.sh` and
   `sh debug/test-report.sh`. Previous stage 119 reception tests used
   fixed 16 dB even when the configuration requested 0 dB.
-- [ ] Run `ssh root@RECEIVER sh < debug/check-userspace.sh` on the next
-  image. Verify .13 at 0 dB, warm module reload and concurrent reception.
+- [x] .3 100-rc1: userspace executables present, OpenSSL 3.5.10 runs,
+  ash history present, 0 dB gain. HTTP checks need eth0, not loopback.
+- [ ] Run `ssh root@RECEIVER sh < debug/check-userspace.sh` on .13.
+  Verify 0 dB, warm module reload and concurrent reception.
 - [ ] Test status.html, satfinder.html, launcher restart, RAM overrides,
   openssl version and legacy custom scripts on SH4.
 - [x] Source comparison: axe-report provides snapshots, not the legacy

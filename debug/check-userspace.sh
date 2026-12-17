@@ -43,10 +43,17 @@ if [ -r "$gain" ]; then
 else
     echo "STV6120 gain unavailable"
 fi
+# axe-satip passes the first eth0 IPv4 address to minisatip's -U.
+address=$(ip -4 addr show dev eth0 | awk '$1=="inet" {split($2,a,"/"); print a[1]; exit}')
 for page in status.html satfinder.html; do
     check "$page installed" test -s "/usr/share/minisatip/html/$page"
     if pidof minisatip >/dev/null; then
-        check "$page HTTP" wget -Y off -q -T 5 -O /dev/null "http://127.0.0.1:8080/$page"
+        if [ -n "$address" ]; then
+            check "$page HTTP" wget -Y off -q -T 5 -O /dev/null "http://$address:8080/$page"
+        else
+            echo "FAIL $page HTTP: no IPv4 address on eth0"
+            failed=1
+        fi
     fi
 done
 exit "$failed"
