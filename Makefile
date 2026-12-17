@@ -7,13 +7,24 @@ payload := $(src)/drivers/media/dvb-frontends/tp2_payload.h
 firmware := firmware/idl4k-1.25.0.157.bin
 
 .DEFAULT_GOAL := kernel
+.PHONY: toolchain
+sdk := sh-sh4--musl--stable-2025.08-1
+ifeq ($(shell command -v sh4-linux-gcc >/dev/null && command -v sh4-linux-g++ >/dev/null && echo yes),yes)
+toolchain:
+	@echo "Using $$(command -v sh4-linux-gcc)"
+else
+export PATH := $(CURDIR)/out/$(sdk)/bin:$(PATH)
+toolchain:
+	sh tools/toolchain.sh $(sdk)
+endif
+
 .PHONY: prepare kernel-config kernel
 prepare: $(src)/.axe-prepared
 
 $(src)/.axe-prepared: kernel/series kernel/prepare.sh $(wildcard kernel/patches/*.patch)
 	sh kernel/prepare.sh
 
-kernel-config: prepare
+kernel-config: prepare | toolchain
 	cp kernel/idl4k_defconfig $(src)/arch/sh/configs/
 	$(MAKE) -C $(src) O=$(build) idl4k_defconfig
 
@@ -33,7 +44,7 @@ programs := $(patsubst tools/target/%.c,out/userspace/bin/%,$(wildcard tools/tar
 .PHONY: userspace release usb
 userspace: $(packages:%=out/pkg/%.done) $(programs)
 
-out/pkg/%.done: packages/%.sh packages/build.sh packages/sources
+out/pkg/%.done: packages/%.sh packages/build.sh packages/sources | toolchain
 	sh packages/build.sh $*
 	touch $@
 
@@ -43,10 +54,10 @@ out/pkg/minisatip.done: patches/minisatip-pid-lookup.patch patches/minisatip-str
 out/pkg/nfs.done: patches/nfs-utils-musl.patch
 
 out/userspace/bin/axe-nand: tools/target/nand-maintenance.h
-out/userspace/bin/upgrade-fw: tools/target/upgrade-fw.c tools/target/nand-maintenance.h out/pkg/editor.done | prepare
+out/userspace/bin/upgrade-fw: tools/target/upgrade-fw.c tools/target/nand-maintenance.h out/pkg/editor.done | prepare toolchain
 	mkdir -p $(@D)
 	$(CROSS_COMPILE)gcc -Os -static -s -D__user= -I$(src)/include/uapi/mtd -Iout/pkg/fw-zlib $< out/pkg/fw-zlib/libz.a -o $@
-out/userspace/bin/%: tools/target/%.c | prepare
+out/userspace/bin/%: tools/target/%.c | prepare toolchain
 	mkdir -p $(@D)
 	$(CROSS_COMPILE)gcc -Os -static -s -D__user= -I$(src)/include/uapi/mtd $< -o $@
 

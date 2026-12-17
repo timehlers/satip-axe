@@ -150,11 +150,16 @@ host toolchain is [Bootlin SH4 musl 2025.08-1](https://toolchains.bootlin.com/do
 No Docker, STLinux installation, root privileges or previous build is required.
 
 ```sh
-export PATH=/path/to/sh-sh4--musl--stable-2025.08-1/bin:$PATH
 make -j4 release
 (cd out && sha256sum -c satip-axe-100-rc2-nand.fw.sha256)
 python3 tools/check_image.py out/satip-axe-100-rc2-nand.fw
 ```
+
+The build uses an existing `sh4-linux-gcc` and `sh4-linux-g++` on PATH
+if available. Otherwise it downloads the Bootlin SDK above, checks its
+SHA256 before extraction and installs it locally under `out/`. This
+requires an x86-64 Linux host and the `file` utility. Run `make toolchain`
+to prepare it separately. The archive is cached in `out/downloads/`.
 
 The result is `out/satip-axe-100-rc2-nand.fw`, a gzip uImage with the initramfs embedded.
 These checks cover the image format, not operation on hardware. The build
