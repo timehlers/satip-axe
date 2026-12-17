@@ -6,7 +6,7 @@ import struct
 import zlib
 from pathlib import Path
 
-from check_image import check
+from check_image import USB_MARKER, check
 
 
 def main():
@@ -24,7 +24,7 @@ def main():
         if marker not in raw:
             parser.error(f"missing image marker: {marker!r}")
     # Match the newc entry, not a path string embedded in upgrade-fw.
-    if (b"0000001100000000etc/axe-usb-test\0" in raw) != (args.target == "usb"):
+    if (USB_MARKER in raw) != (args.target == "usb"):
         parser.error("USB marker does not match target")
     name = b"AXE NAND IDL4K 6.12.122 100" if args.target == "release" else b"AXE USB IDL4K 6.12.122 100"
     payload = gzip.compress(raw, compresslevel=9, mtime=0)

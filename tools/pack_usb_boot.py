@@ -11,9 +11,9 @@ from check_image import check
 def build(image):
     if not re.fullmatch(r"stage[0-9]+\.fw", image.name):
         raise ValueError("expected stageNN.fw")
-    check(image)
     if image.stat().st_size > 32 * 1024 * 1024:
         raise ValueError("image exceeds test staging area")
+    check(image, usb=True)
     # U-Boot loads idl4k.scr at 84000000. Keep the script intact.
     commands = f"""setenv silent
 setenv autostart no
