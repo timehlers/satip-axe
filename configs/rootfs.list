@@ -42,6 +42,7 @@ file /bin/axe-ssh rootfs/bin/axe-ssh 0755 0 0
 dir /mnt/data 0700 0 0
 file /axe_flex_ro.ko out/modules/axe_flex_ro.ko 0400 0 0
 file /bin/axe-nand out/userspace/bin/axe-nand 0755 0 0
+file /sbin/upgrade-fw out/userspace/bin/upgrade-fw 0755 0 0
 file /bin/axe-power out/userspace/bin/axe-power 0755 0 0
 dir /sbin 0755 0 0
 dir /usr 0755 0 0

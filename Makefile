@@ -43,6 +43,9 @@ out/pkg/minisatip.done: patches/minisatip-pid-lookup.patch patches/minisatip-str
 out/pkg/nfs.done: patches/nfs-utils-musl.patch
 
 out/userspace/bin/axe-nand: tools/target/nand-maintenance.h
+out/userspace/bin/upgrade-fw: tools/target/upgrade-fw.c tools/target/nand-maintenance.h out/pkg/editor.done | prepare
+	mkdir -p $(@D)
+	$(CROSS_COMPILE)gcc -Os -static -s -D__user= -I$(src)/include/uapi/mtd -Iout/pkg/fw-zlib $< out/pkg/fw-zlib/libz.a -o $@
 out/userspace/bin/%: tools/target/%.c | prepare
 	mkdir -p $(@D)
 	$(CROSS_COMPILE)gcc -Os -static -s -D__user= -I$(src)/include/uapi/mtd $< -o $@
@@ -58,7 +61,7 @@ usb release: kernel userspace
 	python3 tools/rootfs.py $@
 	$(MAKE) -C $(src) O=$(build) CONFIG_INITRAMFS_SOURCE=$(CURDIR)/out/rootfs.list vmlinux
 	$(CROSS_COMPILE)objcopy -O binary -R .note -R .note.gnu.build-id -R .comment -R .stab -R .stabstr -S $(build)/vmlinux out/Image
-	python3 -B tools/pack.py out/Image $(dest)/stage119.fw
+	python3 -B tools/pack.py out/Image $(dest)/stage119.fw --target $@
 	@if [ "$@" = usb ]; then \
 		python3 -B tools/pack_usb_boot.py $(dest)/stage119.fw && \
 		(cd $(dest) && sha256sum stage119.fw idl4k.scr > SHA256SUMS); \

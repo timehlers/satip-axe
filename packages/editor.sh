@@ -19,6 +19,9 @@ sh4-linux-strip -o "$dest/usr/bin/nano" src/nano
 cd "$work/binutils-2.47"
 ./configure --host=sh4-linux --target=sh4-linux --disable-gdb --disable-gprof --disable-gprofng --disable-gas --disable-ld --disable-nls --disable-shared --disable-werror --without-zstd --disable-sim --disable-plugins
 make -j"$jobs" MAKEINFO=true all-binutils
+# Reuse the pinned binutils zlib for the standalone SH4 updater.
+mkdir -p "$root/out/pkg/fw-zlib"
+cp zlib/libz.a zlib/zlib.h zlib/zconf.h "$root/out/pkg/fw-zlib/"
 # libtool drops ordinary -static at the final link.
 make -C binutils -W addr2line.o LDFLAGS=-all-static addr2line
 sh4-linux-strip -o "$dest/usr/bin/addr2line" binutils/addr2line

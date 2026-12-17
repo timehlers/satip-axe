@@ -13,6 +13,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("image", type=Path)
     parser.add_argument("output", type=Path)
+    parser.add_argument("--target", choices=("usb", "release"), required=True)
     args = parser.parse_args()
     raw = args.image.read_bytes()
     if len(raw) >= 0x84000000 - 0x81000000:
@@ -22,7 +23,10 @@ def main():
                    b"usr/share/minisatip/html/status.html\0", b"oscamd\0"):
         if marker not in raw:
             parser.error(f"missing image marker: {marker!r}")
-    name = b"AXE Linux 6.12.122 IDL4K 119"
+    # Match the newc entry, not a path string embedded in upgrade-fw.
+    if (b"0000001100000000etc/axe-usb-test\0" in raw) != (args.target == "usb"):
+        parser.error("USB marker does not match target")
+    name = b"AXE NAND IDL4K 6.12.122 119" if args.target == "release" else b"AXE USB IDL4K 6.12.122 119"
     payload = gzip.compress(raw, compresslevel=9, mtime=0)
     header = bytearray(struct.pack(
         ">7I4B32s", 0x27051956, 0, 0, len(payload), 0x81000000, 0x81001000,
