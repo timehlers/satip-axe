@@ -339,7 +339,8 @@ Presence below does not establish runtime or command-line compatibility.
   both packed RC3 archives in extraction order; no missing parents.
   USB ZIP SHA256: `633966db1b2bc87104cd7ee7bef39ea57fa1ac202b0dc58ac2fefdb93d6e177b`.
   NAND SHA256: `ce6fe7d544d3a503c1c42baaca4d91e20b445819585f9ccd1edc39f79a0d4e6a`.
-- [ ] Boot RC3 USB, check upgrade-fw lookup and usage on SH4 and validate
-  the matching NAND image in RAM before proceeding to slot checks.
+- [x] .13 RC3 USB: NIM 100-rc3-21504, /sbin/upgrade-fw executable and
+  usage confirmed. Matching NAND image passed on-device RAM validation
+  (13668008 bytes, raw 24309284, SHA256, CRCs, gzip, SH32). No slot tested.
 - [ ] Clean source rebuild, dependency and license review, USB and NAND image
   checksums, documented rollback, then explicit approval before flashing.
