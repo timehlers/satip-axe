@@ -12,3 +12,4 @@
 13-axe-oneshot.patch
 14-axe-ssc1-irq.patch
 15-axe-mixed-demux.patch
+16-sh4-inline-irq.patch

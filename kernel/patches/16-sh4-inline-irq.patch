@@ -1,0 +1,142 @@
+Inline SH4 interrupt masking and use the combined save/disable sequence
+from STLinux 2.6.32 arch/sh/include/asm/irqflags_32.h. Keep the exported
+functions for modules and retain the banked interrupt mask on restore.
+
+--- a/arch/sh/include/asm/irqflags.h
++++ b/arch/sh/include/asm/irqflags.h
+@@ -5,6 +5,79 @@
+ #define ARCH_IRQ_DISABLED	0xf0
+ #define ARCH_IRQ_ENABLED	0x00
+ 
++#ifndef __ASSEMBLY__
++/* SHcompact IRQ primitives, Copyright (C) 2006 - 2009 Paul Mundt */
++void arch_local_irq_restore(unsigned long flags);
++unsigned long arch_local_save_flags(void);
++
++static __always_inline void axe_local_irq_restore(unsigned long flags)
++{
++	unsigned long __dummy0, __dummy1;
++
++	if (flags == ARCH_IRQ_DISABLED) {
++		__asm__ __volatile__ (
++			"stc	sr, %0\n\t"
++			"or	#0xf0, %0\n\t"
++			"ldc	%0, sr\n\t"
++			: "=&z" (__dummy0)
++			: /* no inputs */
++			: "memory"
++		);
++	} else {
++		__asm__ __volatile__ (
++			"stc	sr, %0\n\t"
++			"and	%1, %0\n\t"
++#ifdef CONFIG_CPU_HAS_SR_RB
++			"stc	r6_bank, %1\n\t"
++			"or	%1, %0\n\t"
++#endif
++			"ldc	%0, sr\n\t"
++			: "=&r" (__dummy0), "=r" (__dummy1)
++			: "1" (~ARCH_IRQ_DISABLED)
++			: "memory"
++		);
++	}
++}
++
++static __always_inline unsigned long axe_local_save_flags(void)
++{
++	unsigned long flags;
++
++	__asm__ __volatile__ (
++		"stc	sr, %0\n\t"
++		"and	#0xf0, %0\n\t"
++		: "=&z" (flags)
++		: /* no inputs */
++		: "memory"
++	);
++
++	return flags;
++}
++
++static __always_inline unsigned long axe_local_irq_save(void)
++{
++	unsigned long flags, __dummy;
++
++	__asm__ __volatile__ (
++		"stc	sr, %1\n\t"
++		"mov	%1, %0\n\t"
++		"or	#0xf0, %0\n\t"
++		"ldc	%0, sr\n\t"
++		"mov	%1, %0\n\t"
++		"and	#0xf0, %0\n\t"
++		: "=&z" (flags), "=&r" (__dummy)
++		: /* no inputs */
++		: "memory"
++	);
++
++	return flags;
++}
++
++#define arch_local_irq_save axe_local_irq_save
++#define arch_local_irq_restore axe_local_irq_restore
++#define arch_local_save_flags axe_local_save_flags
++#endif
++
+ #include <asm-generic/irqflags.h>
+ 
+ #endif /* __ASM_SH_IRQFLAGS_H */
+--- a/arch/sh/kernel/irq_32.c
++++ b/arch/sh/kernel/irq_32.c
+@@ -7,48 +7,17 @@
+ #include <linux/irqflags.h>
+ #include <linux/module.h>
+ 
++#undef arch_local_irq_restore
++#undef arch_local_save_flags
++
+ void notrace arch_local_irq_restore(unsigned long flags)
+ {
+-	unsigned long __dummy0, __dummy1;
+-
+-	if (flags == ARCH_IRQ_DISABLED) {
+-		__asm__ __volatile__ (
+-			"stc	sr, %0\n\t"
+-			"or	#0xf0, %0\n\t"
+-			"ldc	%0, sr\n\t"
+-			: "=&z" (__dummy0)
+-			: /* no inputs */
+-			: "memory"
+-		);
+-	} else {
+-		__asm__ __volatile__ (
+-			"stc	sr, %0\n\t"
+-			"and	%1, %0\n\t"
+-#ifdef CONFIG_CPU_HAS_SR_RB
+-			"stc	r6_bank, %1\n\t"
+-			"or	%1, %0\n\t"
+-#endif
+-			"ldc	%0, sr\n\t"
+-			: "=&r" (__dummy0), "=r" (__dummy1)
+-			: "1" (~ARCH_IRQ_DISABLED)
+-			: "memory"
+-		);
+-	}
++	axe_local_irq_restore(flags);
+ }
+ EXPORT_SYMBOL(arch_local_irq_restore);
+ 
+ unsigned long notrace arch_local_save_flags(void)
+ {
+-	unsigned long flags;
+-
+-	__asm__ __volatile__ (
+-		"stc	sr, %0\n\t"
+-		"and	#0xf0, %0\n\t"
+-		: "=&z" (flags)
+-		: /* no inputs */
+-		: "memory"
+-	);
+-
+-	return flags;
++	return axe_local_save_flags();
+ }
+ EXPORT_SYMBOL(arch_local_save_flags);
