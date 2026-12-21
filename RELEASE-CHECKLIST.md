@@ -1,7 +1,31 @@
 # IDL4K Linux 6.12 release gates
 
-Build 100-rc18 is a USB test, not a flash recommendation. Recheck all hardware
+Build 100-rc20 is a USB test, not a flash recommendation. Recheck all hardware
 gates on the final image, including a cold boot and restart without TTL.
+
+## RC20 cold-start comparison
+
+Known issue, not a release blocker for build 100. Power was removed for
+about one minute from the receiver and its shared Unicable LNB. No other
+receiver powered the LNB. This was not a controlled temperature test.
+
+- RC20 (.13, SCR input 1, 975/1025/1075/1125 MHz): start FE2, FE1, FE3,
+  FE4 about 19.5 seconds apart, swapping ZDF and 3sat on alternate runs.
+  Run 1 had three client gaps and five regular DMA gaps on FE1/FE2.
+  FE2 was still the only active stream at the first gap (+2.8 s).
+  Run 2 had one client and one regular DMA gap on FE2. Runs 3-6 had
+  neither, without restarting minisatip. Evidence: kwq0e78h, s34o9l7r.
+- Jalle19 on the same receiver: the first run had one client gap on
+  FE2 (+2.0 s) and three on FE1 (+4.6 s). Only run 1 is documented here.
+  Evidence: o1xyjk1c. The HTTP test cannot verify standby or DMA counters.
+- For a client-only comparison on either firmware, run
+  `python3 -u debug/axe-2134-http.py HOST` immediately after boot.
+  Record the actual SCR mapping and time since power-up for each image.
+
+The observations do not establish a common cause or equal failure rates.
+Receiver power supply, board components and LNB behavior remain unverified
+hypotheses. A follow-up could compare the same receiver and feed with a
+known-good compatible power supply, changing no other variable.
 
 ## RC18 first boot
 

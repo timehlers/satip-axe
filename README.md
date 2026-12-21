@@ -8,7 +8,7 @@ for existing firmware.
 ## What changed since Linux 2.6
 
 This port was developed with AI assistance for driver analysis, implementation,
-test tooling and documentation. **RC18 is a USB test build, not a production
+test tooling and documentation. **RC20 is a USB test build, not a production
 release.** The [release checklist](RELEASE-CHECKLIST.md) distinguishes host
 simulations from tests on receivers and lists the remaining hardware checks.
 
@@ -30,6 +30,12 @@ shared SCR/JESS inputs. It parks unused reception paths while peers
 continue streaming and supports full standby after the last frontend
 closes. Other additions include optional DMA continuity counters,
 NAND health checks and a USB test image with a runtime watchdog.
+
+**Known issue after power-up.** On one Unicable setup, clients saw brief
+transport stream continuity gaps on FE1 and FE2 after power was restored.
+This occurred with both RC20 and Jalle19. The cause is unknown. When
+reporting gaps, please include the time since power-up, frontend start
+order and user band assignments. See the [cold-start comparison](RELEASE-CHECKLIST.md#rc20-cold-start-comparison).
 
 **What is no longer needed.** The receiver no longer loads the proprietary
 STAPI, `axe_fe`, `axe_dmx` or `axe_dmxts` Linux modules. Applications do not
