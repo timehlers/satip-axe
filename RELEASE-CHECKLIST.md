@@ -15,7 +15,10 @@ gates on the final image, including a cold boot and restart without TTL.
 - [x] RC17 Direct: 50/50 cycles each in orders 2413 and 2431, no baseline
   or client CC gaps in 760.2 s. FE2 and FE4 stayed live throughout.
   Evidence on olcay: /tmp/axe-2413-z7kywmlm.
-- [ ] Confirm final standby after the HTTP cycles; the client does not poll it.
+- [x] Direct after 100 HTTP cycles: standby=Y, standby_fault=N, open_mask=0,
+  parked_mask=13 (individual paths before global standby). All voltages and
+  tones off in driver state, 1471 PID adds/removes balanced, no push failures
+  or bad/full ring events. DMA CC monitoring was disabled.
 - [ ] Quattro: same suite with fixed feeds, then optional plane PM on
   compatible wiring. Verify shared HL survives retunes and last-user close.
 - [ ] Confirm power separately when a meter is available. Register readback
