@@ -75,12 +75,26 @@ static struct cpu cpu(void)
     return (struct cpu){busy, s+irq+soft, wait, busy+idle+wait};
 }
 
+static int deadline_us(int round)
+{
+    int us = round * 16000;
+#ifdef AXE_TICK_SWEEP
+    // Visit all 16 phases of a 4 ms tick twice per 32 rounds, without drift.
+    int phase = (round + 8) % 32;
+    us += ((phase < 16 ? phase : 31 - phase) - 8) * 250;
+#endif
+    return us;
+}
+
 static void run(int bulk, int block, int discard)
 {
     int files = bulk ? 1 : 4;
     int rounds = bulk ? 256 : 768;
     int size = bulk ? sizeof(buf) : CHUNK;
     int fd[4];
+#ifdef AXE_TICK_SWEEP
+    unsigned phases[4] = {0};
+#endif
     printf("%s files=%d block=%d ", discard ? "null" : "NFS", files, block);
     fflush(stdout);
     for (int i = 0; i < files; i++) {
@@ -102,11 +116,14 @@ static void run(int bulk, int block, int discard)
     for (int r = 0; r < rounds; r++) {
         // Four interleaved streams, one 24,064-byte chunk each per 16 ms.
         if (!bulk) {
-            double left = start + r * .016 - now();
+            double left = start + deadline_us(r) * 1e-6 - now();
             if (left > 0)
                 usleep((unsigned)(left * 1e6));
         }
         double t = now();
+#ifdef AXE_TICK_SWEEP
+        phases[(unsigned long long)((t-start)*1000) % 4]++;
+#endif
         for (int i = 0; i < files; i++)
             for (int j = 0; j < size; j += block) {
                 ssize_t n = write(fd[i], buf+j, block);
@@ -118,7 +135,7 @@ static void run(int bulk, int block, int discard)
             }
         double end = now();
         if (end-t > worst) worst = end-t;
-        double lag = end-start-(r+1)*.016;
+        double lag = end-start-deadline_us(r+1)*1e-6;
         if (!bulk && lag > behind) behind = lag;
     }
     double written = now();
@@ -137,6 +154,10 @@ static void run(int bulk, int block, int discard)
            worst*1000, behind*1000, (end-written)*1000);
 #ifdef AXE_PROFILE
     profile_end(rounds * files * (size / block));
+#endif
+#ifdef AXE_TICK_SWEEP
+    printf("Batch starts modulo 4 ms (1 ms bins): %u %u %u %u\n",
+           phases[0], phases[1], phases[2], phases[3]);
 #endif
     for (int i = 0; !discard && i < files; i++) {
         check(unlink(paths[i]), paths[i]);
@@ -176,9 +197,15 @@ int main(int argc, char **argv)
     (void)cpu();
     fprintf(stderr, "Ready\n");
 #ifdef AXE_PROFILE
+#ifdef AXE_TICK_SWEEP
+    puts("Tick sweep: 15.75 to 16.25 ms between scheduled batches (mean 16 ms).");
+#endif
     puts("4 interleaved streams at 48.128 Mbit/s; total includes final flush.");
     run(0, CHUNK, 0);
     run(0, 188, 0);
+#ifdef AXE_LEGACY
+    finish(0);
+#endif
 #else
     puts("Bulk then 4 interleaved streams at 48.128 Mbit/s; total includes final flush.");
     run(1, sizeof(buf), 0);

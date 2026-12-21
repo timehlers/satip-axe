@@ -7,13 +7,16 @@
 #include <sys/resource.h>
 #include <sys/syscall.h>
 
+static struct rusage before;
+#ifndef AXE_LEGACY
 static int event;
 static struct perf_event_mmap_page *meta;
 static size_t page, capacity;
-static struct rusage before;
+#endif
 
 static void profile_start(void)
 {
+#ifndef AXE_LEGACY
     struct perf_event_attr attr = {
         .size = PERF_ATTR_SIZE_VER0, .type = PERF_TYPE_SOFTWARE,
         .config = PERF_COUNT_SW_CPU_CLOCK, .sample_period = 2631579,
@@ -33,9 +36,11 @@ static void profile_start(void)
             event = -1;
         }
     }
+#endif
     check(getrusage(RUSAGE_SELF, &before), "getrusage");
 }
 
+#ifndef AXE_LEGACY
 static int compare_ip(const void *a, const void *b)
 {
     uint64_t x = *(const uint64_t *)a, y = *(const uint64_t *)b;
@@ -95,6 +100,7 @@ static void report_samples(const unsigned char *data, size_t length)
 incomplete:
     puts("Incomplete perf data; ignoring profile");
 }
+#endif
 
 static void profile_end(int calls)
 {
@@ -103,6 +109,7 @@ static void profile_end(int calls)
     double us = (after.ru_stime.tv_sec - before.ru_stime.tv_sec) * 1e6 +
                 after.ru_stime.tv_usec - before.ru_stime.tv_usec;
     printf("Process system CPU including flush: %.3fs for %d writes\n", us/1e6, calls);
+#ifndef AXE_LEGACY
     if (event < 0) return;
     // Disable the sole producer before reading its 64-bit cursor on SH4.
     check(ioctl(event, PERF_EVENT_IOC_DISABLE, 0), "perf disable");
@@ -113,4 +120,5 @@ static void profile_end(int calls)
         puts("Sample ring full; ignoring profile");
     munmap(meta, page + capacity);
     close(event);
+#endif
 }
