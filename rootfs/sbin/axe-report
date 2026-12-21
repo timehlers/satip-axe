@@ -32,7 +32,7 @@ done
 echo "known_dvbs2=$(value /sys/module/stv0900/parameters/known_dvbs2) tainted=$(value /proc/sys/kernel/tainted)"
 for m in idl4k_nim axe_wdt_reset axe_flex_ro; do
     case "$m" in
-        idl4k_nim) set -- bamp_db ;;
+        idl4k_nim) set -- bamp_db idle_pm dma_cc ;;
         axe_wdt_reset) set -- armed runtime pings ;;
         axe_flex_ro) set -- data_rw all_rw verified_pages data_stats nand_info ;;
     esac
@@ -79,6 +79,9 @@ while [ "$i" -lt "$samples" ]; do
     i=$((i+1))
     awk -v sample="$i" '{print "--- sample",sample,"uptime=" $1}' /proc/uptime
     echo "minisatip_pid=$(pidof minisatip || echo stopped)"
+    for key in standby standby_fault open_mask; do
+        echo "idl4k_nim $key=$(value /sys/module/idl4k_nim/parameters/$key)"
+    done
     for node in axe_sec axe_tune axe_live; do
         if [ -r /proc/$node ]; then
             timeout 4 cat /proc/$node || echo "$node read failed"
@@ -106,13 +109,36 @@ echo '--- recent kernel events (boot history)'
     }
     /^(BUG:|Oops:|Call trace:|Call Trace:|WARNING: CPU:)/ {faults++}
     /^jffs2:.*(CRC|error)/ {flash++}
+    /^AXE idle standby verified( |$)/ {print "AXE idle standby verified"; next}
+    /^AXE idle standby rc=-?[0-9]+(,| |$)/ {
+        sub(/,$/, "", $4); if ($4 ~ /^rc=-?[0-9]+$/) print "AXE idle standby", $4
+        next
+    }
+    /^AXE idle wake fault=[01]( |$)/ {print "AXE idle wake", $4; next}
+    /^AXE idle rx=[0-3] park=[01] (failed|mask=[0-9a-f])( |$)/ {print $1,$2,$3,$4,$5; next}
+    /^AXE idle restore paths failed( |$)/ {print "AXE idle restore paths failed"; next}
+    /^AXE idle restore failed on unload( |$)/ {print "AXE idle restore failed on unload"; next}
+    /^AXE STV6120 addr=[0-9a-f]+ regs=[0-9a-f]+\/[0-9a-f]+ gate_fault=[01] ready=[01] rc=-?[0-9]+( |$)/ {
+        print $1,$2,$3,$4,$5,$6,$7; next
+    }
+    /^AXE DVB probe failed rc=-?[0-9]+( |$)/ {print "AXE DVB probe failed", $5; next}
+    /^AXE quattro adapter=[0-3] input=[0-3]( |$)/ {print $1,$2,$3,$4; next}
+    /^AXE DMA guard damaged channel=[0-3]( |$)/ {print "AXE DMA guard damaged", $5; next}
+    /^AXE STFE uncertain shutdown,/ {print "AXE STFE uncertain shutdown, retaining configuration"; next}
+    /^AXE XP70 failed rc=-?[0-9]+; cold power cycle required( |$)/ {
+        print "AXE XP70 failed", $4, "cold power cycle required"; next
+    }
+    /^AXE transport failed; keeping module until cold restart( |$)/ {
+        print "AXE transport failed; keeping module until cold restart"; next
+    }
     /^AXE (SEC |PAT (ring|search) |gate |PLL |DTV |boundary |DVR |last |STFE (active|mode=)|drain |ring ch=|pipeline |LIVE quad |CC |GAP )/ {
         # Reconstruct fields; ignore free text, raw commands and unknown keys.
         msg=$1 " " $2
         for(i=3;i<=NF;i++) {
             if ($i ~ /^(switch|tone|voltage|mini|burst|trace|B0|relock|send|failed|ring|search|success|start|active|verified|sleep|retry|miss|recovered|reuse|quad|result|P[12]|IB[0-3])$/ ||
                 $i ~ /^(adapter|epoch|port|data|volts|high|rc|power_rc|io_rc|tx|polls|before|cfg|ctl|count|errors|commanded|lock|locks|feeds|status|sys|kHz|bw|addr|tsid|cc|open|n|pid|packets|gaps|headers|bytes|discarded|dvr_bytes|ch|skips|full|bad|peak|mode|in|sync_errors|pushed|pulled|push_failures|restore_rc)=[0-9a-f\/-]+$/ ||
-                $i ~ /^(type=(un)?committed|burst=[AB]|step=[a-z-]+|result=(empty|flushed|partial|error|read-busy|control-busy|no-reader))$/ ||
+                ($2=="SEC" && $3=="burst" && $i ~ /^(select|fifo|restore)=-?[0-9]+$/) ||
+                $i ~ /^(type=(un)?committed|burst=[AB]|step=(cfg-before|cfg-after|ctl-read|ctl-write|ctl-verify|tx-before|tx-read|tx-not-empty|tx-fail|tx-timeout)|result=(empty|flushed|partial|error|read-busy|control-busy|no-reader))$/ ||
                 $i ~ /^samples=[0-9a-f][0-9a-f]$/ ||
                 ($3=="trace" && $i ~ /^[0-9a-f][0-9a-f]$/))
                 msg=msg " " $i

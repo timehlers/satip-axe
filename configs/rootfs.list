@@ -275,6 +275,7 @@ file /bin/axe-boot-wdt rootfs/bin/axe-boot-wdt 0644 0 0
 file /axe_wdt_reset.ko out/modules/axe_wdt_reset.ko 0600 0 0
 file /bin/axe-runtime-wdt rootfs/bin/axe-runtime-wdt 0755 0 0
 file /sbin/axe-status rootfs/sbin/axe-status 0755 0 0
+file /sbin/axe-klog out/userspace/bin/axe-klog 0755 0 0
 file /sbin/axe-report rootfs/sbin/axe-report 0755 0 0
 file /etc/axe-stage rootfs/etc/axe-stage 0444 0 0
 file /bin/axe-time rootfs/bin/axe-time 0755 0 0
