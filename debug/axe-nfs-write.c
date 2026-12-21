@@ -60,7 +60,11 @@ static double now(void)
 #include "axe-nfs-profile.h"
 #endif
 
-struct cpu { unsigned long long busy, sys, wait, total; };
+struct cpu { unsigned long long busy, sys, wait, total, irq, soft; };
+
+#ifdef AXE_TASKS
+#include "axe-nfs-tasks.h"
+#endif
 
 static struct cpu cpu(void)
 {
@@ -72,7 +76,7 @@ static struct cpu cpu(void)
         finish(1);
     fclose(f);
     unsigned long long busy = u+n+s+irq+soft+steal;
-    return (struct cpu){busy, s+irq+soft, wait, busy+idle+wait};
+    return (struct cpu){busy, s+irq+soft, wait, busy+idle+wait, irq, soft};
 }
 
 static int deadline_us(int round)
@@ -95,7 +99,9 @@ static void run(int bulk, int block, int discard)
 #ifdef AXE_TICK_SWEEP
     unsigned phases[4] = {0};
 #endif
+#ifndef AXE_TASKS
     printf("%s files=%d block=%d ", discard ? "null" : "NFS", files, block);
+#endif
     fflush(stdout);
     for (int i = 0; i < files; i++) {
         if (discard)
@@ -108,6 +114,9 @@ static void run(int bulk, int block, int discard)
         }
         check(fd[i] < 0, "open");
     }
+#ifdef AXE_TASKS
+    snapshot(&first);
+#endif
 #ifdef AXE_PROFILE
     profile_start();
 #endif
@@ -146,13 +155,20 @@ static void run(int bulk, int block, int discard)
     }
     double end = now();
     struct cpu b = cpu();
+#ifdef AXE_TASKS
+    profile_end(rounds * files * (size / block));
+    snapshot(&last);
+    printf("%s files=%d block=%d ", discard ? "null" : "NFS", files, block);
+#endif
     double pct = b.total > a.total ? 100.0 / (b.total-a.total) : 0;
     double mbits = rounds*files*size*8e-6;
     printf("write=%.2f total=%.2f Mbit/s busy=%.1f%% kernel=%.1f%% iowait=%.1f%% max_batch=%.1fms lag=%.1fms flush=%.1fms\n",
            mbits/(written-start), mbits/(end-start), (b.busy-a.busy)*pct,
            (b.sys-a.sys)*pct, ((double)b.wait-a.wait)*pct,
            worst*1000, behind*1000, (end-written)*1000);
-#ifdef AXE_PROFILE
+#ifdef AXE_TASKS
+    report_tasks(a, b);
+#elif defined(AXE_PROFILE)
     profile_end(rounds * files * (size / block));
 #endif
 #ifdef AXE_TICK_SWEEP

@@ -109,6 +109,10 @@ static void profile_end(int calls)
     double us = (after.ru_stime.tv_sec - before.ru_stime.tv_sec) * 1e6 +
                 after.ru_stime.tv_usec - before.ru_stime.tv_usec;
     printf("Process system CPU including flush: %.3fs for %d writes\n", us/1e6, calls);
+#ifdef AXE_TASKS
+    printf("Writer user CPU: %.3fs\n", (after.ru_utime.tv_sec - before.ru_utime.tv_sec)
+           + (after.ru_utime.tv_usec - before.ru_utime.tv_usec) / 1e6);
+#endif
 #ifndef AXE_LEGACY
     if (event < 0) return;
     // Disable the sole producer before reading its 64-bit cursor on SH4.
