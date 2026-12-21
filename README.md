@@ -89,6 +89,9 @@ After a CRC-checked baseline, two full-slot reads compare page contents,
 presence of ECC corrections per page and spare-area layout. Exit 0 means
 no mismatch observed, not necessarily zero corrections. Exit 1 indicates
 a mismatch or unusable baseline; 2 means the check could not complete.
+An ECC-only difference still returns 1 for strict comparison, but the
+corrected bytes agree. Only consider refresh after a complete check with
+no unsafe reads. Repair runs its own checks before writing.
 
 With /mnt/data already mounted read-only, `axe-nand verify data` previews
 the data refresh plan without remounting or writing NAND. Allow about

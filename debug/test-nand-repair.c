@@ -336,6 +336,8 @@ int main(void)
     assert(p.corrected[1] == 1);
     verify_mode = 4;
     reads = 0;
+    assert(verify_slot_reads(100, 1) == 1 && reads == 3 && !erases);
+    reads = 0;
     assert(firmware_plan(100, 1, &p, copy) == 2 && reads == 3 && !erases);
     failed = SLOT-PAGE;
     assert(firmware_plan(100, 1, &p, copy) == 1 && !erases);
