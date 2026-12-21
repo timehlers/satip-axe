@@ -421,6 +421,22 @@ Expect DHCP, `RAM 20` in /tmp/axe-config-source, and a different SSH host
 key on every boot. Use a separate known_hosts file. This does not test
 JFFS2 persistence. Check the real USB boot marker before assuming isolation.
 
+### Local time
+
+The receiver displays UTC by default. Chrony synchronizes the clock but
+does not select a time zone. To use German local time, including daylight
+saving time, run these commands on a Linux host with `tzdata` installed.
+Replace `192.0.2.1` with the receiver's address:
+
+    scp /usr/share/zoneinfo/Europe/Berlin root@192.0.2.1:/etc/sysconfig/localtime
+    ssh root@192.0.2.1 'cp /etc/sysconfig/localtime /etc/localtime && date && date -u'
+
+The second command applies the change immediately and shows local time
+followed by UTC. For another region, choose its file under `/usr/share/zoneinfo`.
+At boot the receiver copies `/etc/sysconfig/localtime` to `/etc/localtime`
+only if it is a regular file, not a symlink. The setting persists on
+writable NAND but is lost on reboot in the disposable RAM test.
+
 ## Upgrading from Linux 2.6
 
 Before trying USB boot, check access on the **old** firmware. The new
