@@ -83,10 +83,17 @@ cron)
             n=$((n+1))
         done
         if [ ! -d "$state/ready" ]; then
-            logger -t axe-time "no clock update after 30s, releasing cron" || :
+            logger -t axe-time "no clock update after 30s, releasing cron; NAND fallback deferred until 300s" || :
+            # The monitor schedules the dated check on first sync. Keep the
+            # undated fallback independent of both cron and chronyd startup.
+            (
+                sleep 270
+                [ ! -d "$state/ready" ] || exit 0
+                logger -t axe-time "still unsynchronized after 300s, requesting NAND boot check" || :
+                exec /bin/nice -n 19 /bin/axe-nand-health --boot
+            ) </dev/null >/dev/null 2>&1 &
         fi
-    fi
-    if [ ! -d "$state/ready" ]; then
+    else
         /bin/nice -n 19 /bin/axe-nand-health --boot </dev/null >/dev/null 2>&1 &
     fi
     exec /bin/axe-cron

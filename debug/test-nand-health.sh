@@ -126,6 +126,9 @@ status=repaired
 check
 test ! -d pending
 test -f run/health-scanned
+check_again() ( set -- --refresh; . ./script )
+check_again
+grep -Fq 'daemon.notice -t axe-nand /dev/mtd3ro bad_blocks=0(+0) corrected=0(+0) failed=0(+0) status=OK' messages
 sh script --alerts > alerts
 grep -q '^NAND last_scan=.* fw1 CRITICAL' alerts
 grep -q 'Do not boot this slot' alerts

@@ -54,7 +54,9 @@ New configurations use Google Public NTP (`NTPD_OPTS="-p time.google.com"`).
 Replace the hostname with a local NTP server or comment out the line to
 disable synchronization. Existing configurations are not changed. Without
 NTP, one background scan runs at boot. With NTP configured, the same
-fallback runs if synchronization has not succeeded after 30 seconds.
+fallback runs if synchronization has not succeeded after five minutes.
+Cron still waits at most 30 seconds. If time becomes available before
+the fallback, the normal interval applies, even for a critical slot.
 The undated report stays in RAM (`last_scan=boot`); it never overwrites
 the dated NAND record. Late synchronization resumes scheduling without
 repeating the scan that UTC day.

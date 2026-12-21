@@ -240,7 +240,7 @@ awk '
         level=daemon.notice
         case "$line" in
             *status=CRITICAL) level=daemon.err ;;
-            *status=WARNING|*status=TAIL|*"(+"*) level=daemon.warning ;;
+            *status=WARNING|*status=TAIL|*"(+"[1-9]*) level=daemon.warning ;;
         esac
         logger -p "$level" -t axe-nand "$line" || :
     done
