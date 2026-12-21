@@ -16,6 +16,15 @@
 #define CHUNK (128 * 188)
 static unsigned char buf[262144];
 static char paths[4][64];
+#ifdef AXE_LEGACY
+// The shell owns the temporary directory and handles interruption.
+static void finish(int status)
+{
+    fflush(NULL);
+    _exit(status);
+}
+#else
+#define finish exit
 static volatile sig_atomic_t interrupted;
 
 static void stop(int sig) { interrupted = sig; }
@@ -26,15 +35,18 @@ static void cleanup(void)
         if (paths[i][0] && unlink(paths[i]))
             perror(paths[i]);
 }
+#endif
 
 static void check(int failed, const char *what)
 {
     if (failed) {
         perror(what);
-        exit(1);
+        finish(1);
     }
+#ifndef AXE_LEGACY
     if (interrupted)
-        exit(128 + interrupted);
+        finish(128 + interrupted);
+#endif
 }
 
 static double now(void)
@@ -53,7 +65,7 @@ static struct cpu cpu(void)
     unsigned long long u, n, s, idle, wait, irq, soft, steal;
     if (fscanf(f, "cpu %llu %llu %llu %llu %llu %llu %llu %llu",
                &u, &n, &s, &idle, &wait, &irq, &soft, &steal) != 8)
-        exit(1);
+        finish(1);
     fclose(f);
     unsigned long long busy = u+n+s+irq+soft+steal;
     return (struct cpu){busy, s+irq+soft, wait, busy+idle+wait};
@@ -65,7 +77,7 @@ static void run(int bulk, int block, int discard)
     int rounds = bulk ? 256 : 768;
     int size = bulk ? sizeof(buf) : CHUNK;
     int fd[4];
-    printf("%s files=%d write=%d ", discard ? "null" : "NFS", files, block);
+    printf("%s files=%d block=%d ", discard ? "null" : "NFS", files, block);
     fflush(stdout);
     for (int i = 0; i < files; i++) {
         if (discard)
@@ -94,7 +106,7 @@ static void run(int bulk, int block, int discard)
                 check(n < 0, "write");
                 if (n != block) {
                     fprintf(stderr, "short write: %zd/%d\n", n, block);
-                    exit(1);
+                    finish(1);
                 }
             }
         double end = now();
@@ -124,8 +136,11 @@ static void run(int bulk, int block, int discard)
 
 int main(int argc, char **argv)
 {
+    static const char entered[] = "NFS probe: entered main\n";
+    if (write(STDERR_FILENO, entered, sizeof(entered)-1) < 0) return 1;
     if (argc > 2) return 2;
     check(chdir(argc == 2 ? argv[1] : "/mnt/mnt/axe-vdr-2.8.4/video"), "NFS video directory");
+    fprintf(stderr, "Checking NFS and free space\n");
     struct statfs fs;
     struct statvfs space;
     check(statfs(".", &fs) || statvfs(".", &space), "filesystem");
@@ -133,19 +148,32 @@ int main(int argc, char **argv)
         fprintf(stderr, "Requires NFS and at least 256 MiB available.\n");
         return 1;
     }
-    atexit(cleanup);
+#ifndef AXE_LEGACY
+    fprintf(stderr, "Installing cleanup handlers\n");
+    if (atexit(cleanup)) return 1;
     signal(SIGINT, stop);
     signal(SIGTERM, stop);
     signal(SIGHUP, stop);
+#endif
+    fprintf(stderr, "Preparing 256 KiB from /dev/urandom\n");
     int random = open("/dev/urandom", O_RDONLY);
     check(random < 0, "urandom");
     for (size_t i = 0; i < sizeof(buf); i += 256)
         check(read(random, buf+i, 256) != 256, "random data");
     close(random);
+    fprintf(stderr, "Checking clock and CPU counters\n");
+    (void)now();
+    (void)cpu();
+    fprintf(stderr, "Ready\n");
     puts("Bulk then 4 interleaved streams at 48.128 Mbit/s; total includes final flush.");
     run(1, sizeof(buf), 0);
     run(0, CHUNK, 0);
     run(0, 188, 0);
+#ifdef AXE_LEGACY
+    run(0, 188, 1);
+    finish(0);
+#else
     if (argc == 1) run(0, 188, 1);
+#endif
     return 0;
 }
