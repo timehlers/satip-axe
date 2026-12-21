@@ -151,8 +151,8 @@ test ! -e run/boot-report
 status=1
 boot
 test ! -d clock
-sh script --show | grep -q '^NAND last_scan=boot fw2 CRITICAL'
-sh script --alerts | grep -q '^NAND last_scan=boot data WARNING'
+sh script --show | grep -q '^NAND last_scan=boot .*fw2 CRITICAL'
+sh script --alerts | grep -q '^NAND last_scan=boot .*data WARNING'
 boot
 mkdir clock
 boot
@@ -208,6 +208,22 @@ grep -q 'Inspect: axe-nand pages data' login
 grep -q 'If confirmed by a new check: axe-nand repair data' login
 grep -q 'remounts /mnt/data read-only until reboot' login
 if grep -q 'repair fw1' login; then exit 1; fi
+mkdir pending
+rmdir clock/ready
+sh script --login > login
+grep -q 'boot check pending' login
+grep -q 'fw1 CRITICAL' login
+if grep -Eq 'refresh|axe-nand check|repair data|data WARNING' login; then exit 1; fi
+(
+    exec 8>run/health.lock
+    flock -n 8
+    sh script --login > login
+    grep -q 'scan in progress' login
+    grep -q 'fw1 CRITICAL' login
+    if grep -Eq 'refresh|axe-nand check|repair data|data WARNING' login; then exit 1; fi
+)
+rmdir pending
+mkdir clock/ready
 sed -i '4s/failed=0 blocks=2 status=WARNING/failed=1 blocks=2 status=CRITICAL/' data/nand-health
 sh script --login > login
 grep -q 'Do not refresh' login

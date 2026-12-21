@@ -20,7 +20,21 @@ show() {
         if [ -f "$run/boot-report" ]; then report=$run/boot-report; fi
         if [ -f "$run/manual-report" ]; then report=$run/manual-report; fi
         historical=0
-        if [ -e "$stale" ] || [ -e "$run/rechecking" ] ||
+        waiting=0
+        if [ "$busy" = 1 ]; then
+            echo 'NAND health scan in progress. View the result afterwards: axe-nand-health --show'
+            waiting=1
+        elif [ -d "$pending" ] && [ "$report" = "$state" ] &&
+             [ ! -e "$stale" ] && [ ! -d "$clock/ready" ] &&
+             grep -q '^mtd:nand-data /mnt/data jffs2 rw,' /proc/mounts &&
+             ! grep -Eq '^[[:space:]]*NAND_CHECK_DAYS="0"' "$cfg" 2>/dev/null; then
+            echo 'NAND post-maintenance boot check pending. View the result afterwards: axe-nand-health --show'
+            waiting=1
+        fi
+        if [ "$waiting" = 1 ]; then
+            historical=1
+            login=0
+        elif [ -e "$stale" ] || [ -e "$run/rechecking" ] ||
            { [ -d "$pending" ] && [ "$report" = "$state" ]; }; then
             echo 'NAND stale after maintenance; run axe-nand-health --refresh'
             historical=1
@@ -28,7 +42,9 @@ show() {
         elif [ "$report" = "$state" ] && [ ! -f "$run/health-scanned" ]; then
             historical=1
         fi
-        if grep -Eq '^[[:space:]]*NAND_CHECK_DAYS="0"[[:space:]]*(#.*)?$' "$cfg" 2>/dev/null; then
+        if [ "$waiting" = 1 ]; then
+            :
+        elif grep -Eq '^[[:space:]]*NAND_CHECK_DAYS="0"[[:space:]]*(#.*)?$' "$cfg" 2>/dev/null; then
             [ "$1" != --show ] || echo 'NAND automatic checks disabled'
         elif ! grep -q '^mtd:nand-data /mnt/data jffs2 rw,' /proc/mounts; then
             echo 'NAND automatic checks require writable data'
@@ -51,7 +67,7 @@ show() {
                 *) scanned=$(date -u -d "@$stamp" '+%Y-%m-%d %H:%M UTC' 2>/dev/null || :) ;;
             esac
         fi
-        awk -v mode="$1" -v login="$login" -v historical="$historical" -v scanned="$scanned" -v ram="$run/boot-report" -v manual="$run/manual-report" '
+        awk -v mode="$1" -v waiting="$waiting" -v login="$login" -v historical="$historical" -v scanned="$scanned" -v ram="$run/boot-report" -v manual="$run/manual-report" '
             NR==1 && FILENAME==manual && $0=="boot" {stamp="boot"}
             NR==1 && FILENAME==ram && $0=="boot" {stamp="boot"}
             NR==1 && /^[0-9]+$/ {stamp=$1}
@@ -61,12 +77,14 @@ show() {
                 split($NF,s,"=")
                 if (s[2]=="OK" && $3=="corrected=0" && $4=="failed=0") healthy++
                 if (mode=="--alerts" && s[2]=="OK") next
+                if (waiting && s[2]!="CRITICAL") next
                 label=NR==4 ? "data" : "fw" (NR-1)
                 if (historical) {
                     if (!notified++)
                         print "NAND previous scan (" (scanned ? scanned : stamp) "), not current:"
                     msg=""
-                    if (s[2]!="OK") {
+                    if (waiting) msg=NR==4 ? "Check backups." : "Do not boot this slot until verified."
+                    else if (s[2]!="OK") {
                         hint=1
                         msg=NR==4 ? "Inspect: axe-nand pages data" : "Verify: axe-nand verify " label
                     }
@@ -75,7 +93,10 @@ show() {
                 } else if (mode=="check") {
                     print label ": " $0
                 } else {
-                    print (FILENAME==manual ? "NAND manual last_scan=" : "NAND last_scan=") stamp, label, s[2], $3, $4
+                    if (stamp=="boot" && FILENAME==ram)
+                        print "NAND last_scan=boot (no synchronized time)", label, s[2], $3, $4
+                    else
+                        print (FILENAME==manual ? "NAND manual last_scan=" : "NAND last_scan=") stamp, label, s[2], $3, $4
                 }
                 if (s[2]=="OK") next
                 if (login) hint=1
@@ -105,8 +126,12 @@ show() {
                 if (hint) print "For a current read-only check: axe-nand check"
             }' "$report"
 }
+busy=0
 case "${1:-}" in
-    --show|--alerts|--login) show "$1"; exit 0 ;;
+    --show|--alerts|--login)
+        # Probe only on external display calls, never against our own scan lock.
+        if [ -f "$run/health.lock" ] && ! (flock -sn 7) 7<"$run/health.lock"; then busy=1; fi
+        show "$1"; exit 0 ;;
     ''|--refresh|--boot|--check) ;;
     *) exit 2 ;;
 esac
@@ -120,7 +145,7 @@ mkdir -p "$run"
 exec 8>"$run/health.lock"
 if ! flock -n 8; then
     [ "$manual" = 1 ] || exit 0
-    echo 'NAND health scan busy. Try again later.' >&2
+    echo 'NAND health scan in progress. View the result afterwards: axe-nand-health --show' >&2
     exit 2
 fi
 scan_all() {
