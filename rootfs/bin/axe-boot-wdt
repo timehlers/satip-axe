@@ -22,7 +22,7 @@ wd_requested() {
     ' /etc/axe-active.config
 }
 
-wd_begin() {
+wd_check() {
     wd_recovery=yes
     insmod /axe_wdt_reset.ko boot_check=1 || return 1
     wd_marker=$(cat /sys/module/axe_wdt_reset/parameters/marker) || wd_marker=-1
@@ -32,6 +32,12 @@ wd_begin() {
         rmmod axe_wdt_reset
         return
     fi
+    wd_recovery=no
+}
+
+wd_begin() {
+    [ "$wd_recovery" = no ] || return 0
+    wd_recovery=yes
     wd_requested || {
         wd_recovery=no
         echo 'AXE boot WDT off'

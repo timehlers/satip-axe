@@ -14,7 +14,8 @@ else
     /bin/axe-stick || echo 'AXE USB unavailable, trying NAND'
 fi
 boot_result=ok
-if [ -e "$wd_pending" ] || [ -e "$wd_usb/axe.safe" ] || wd_requested; then
+wd_check || echo 'AXE boot WDT marker check failed'
+if [ "$wd_recovery" = yes ] || wd_requested; then
     echo 'AXE early WDT: checking before NAND'
     wd_begin || echo 'AXE early WDT setup failed'
     if [ "$wd_recovery" = yes ]; then
