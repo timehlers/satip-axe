@@ -615,7 +615,10 @@ It does not check SSH keys or test services. Keep a private external backup.
   set `OSCAMD="yes"` and include the matching DVBAPI endpoint in
   MINISATIP_OPTS (e.g. `-o 127.0.0.1:9000`). No default password is installed.
 - Set `NFS_SHARE="server:/export"` for the optional NFSv3 mount at
-  `/mnt/mnt`. Without it the client mount is disabled.
+  `/mnt/mnt`. The client waits for Ethernet link and IPv4, then mounts
+  over TCP with locking and `exec,nosuid,nodev`. Use a trusted export:
+  compatible SH4 programs can run directly from it. Without this setting
+  the client mount is disabled.
 - Chrony is the boot clock service. The existing `NTPD_OPTS="-p HOST"`
   selects one IPv4 time source. Missing or disabled settings stay off.
   The generated /etc/chrony.conf does not import legacy daemon directives.

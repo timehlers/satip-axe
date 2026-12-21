@@ -230,6 +230,15 @@ nfs|retry)
         *) exit 1 ;;
     esac
     dst=/mnt/mnt
+    # DHCP can still be pending, and a static address can precede carrier.
+    # Wait outside the mount lock so shutdown and SAT>IP can proceed.
+    while ! grep -qx 1 /sys/class/net/eth0/carrier 2>/dev/null ||
+          ! ip -4 addr show dev eth0 | grep -q 'inet '; do
+        [ ! -e "$state/shutdown" ] || exit 0
+        echo 'waiting for eth0 link and IPv4 address' > "$state/nfs"
+        sleep 1
+    done
+    echo mounting > "$state/nfs"
     mounted() {
         awk -v src="$share" '$2=="/mnt/mnt" {
             opts="," $4 ","
@@ -241,7 +250,7 @@ nfs|retry)
         flock -n 9 || exit 1
         [ ! -e "$state/shutdown" ] || exit 0
         if ! grep -q ' /mnt/mnt ' /proc/mounts; then
-            timeout -s KILL 7 mount.nfs "$share" "$dst" -o vers=3,proto=tcp,lock,nosuid,nodev,noexec,retry=0 9>&- || :
+            timeout -s KILL 7 mount.nfs "$share" "$dst" -o vers=3,proto=tcp,lock,nosuid,nodev,exec,retry=0 9>&- || :
         fi
         if mounted; then
             exec 9>&-
