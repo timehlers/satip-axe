@@ -122,11 +122,22 @@ not trusted firmware, even if its backup checksum passes.
 ## Direct U-Boot install
 
 **Experimental, host simulation only. Do not deploy on production hardware.**
-This route does not run Linux or `upgrade-fw`. The two scripts write NAND
-and change the saved SPI boot environment without interactive confirmation.
+This route does not require Linux or `upgrade-fw`. All four scripts can
+write NAND and select the target slot without interactive confirmation.
 Use only with serial console, stable power, external backups, a tested USB
 RAM recovery stick and an independent way to recover the SPI environment.
 Power loss during `saveenv` can affect USB recovery too.
+
+| Script to copy as `idl4k.scr` | Target | When already the default |
+| --- | --- | --- |
+| `flash-inactive-fw1.scr` | FW1 | Refuse to flash |
+| `flash-inactive-fw2.scr` | FW2 | Refuse to flash |
+| `flash-fw1.scr` | FW1 | Erase and rewrite every boot |
+| `flash-fw2.scr` | FW2 | Erase and rewrite every boot |
+
+Prefer the inactive-only scripts. The other two can destroy the working
+default if power fails. Verify independent recovery before using them.
+All four require a recognized USB-first boot command.
 
 1. Complete the backup and slot identification steps above. Confirm the
    working default slot and standard rev47 partition map, USB-first
@@ -138,18 +149,21 @@ Power loss during `saveenv` can affect USB recovery too.
 2. Verify the NAND ZIP against its trusted digest, extract on a computer
    and run `sha256sum -c SHA256SUMS`. Use a separate blank FAT32 stick.
    Copy the unchanged `satip-axe-BUILD-nand.fw` to its root. Choose **one**
-   script from that same archive and copy it to the root as `idl4k.scr`:
-   `flash-fw1.scr` targets FW1 when FW2 is the default; `flash-fw2.scr`
-   targets FW2 when FW1 is the default. Neither name runs automatically.
+   script from the table in that same archive and copy it to the root as
+   `idl4k.scr`. None of the four original filenames runs automatically.
 3. Cold boot with this stick in USB0. The script checks the boot command,
    partition map, file length, build-specific CRC32 and uImage integrity.
-   It skips programming an identical image. Otherwise it erases the entire
+   Only the inactive-only scripts skip programming an identical image.
+   Otherwise the script erases the entire
    target slot, writes the page-padded image and compares a fresh readback
-   byte for byte. Only after verification does it set and save
-   `bootcmd=run updatefw;nboot.jffs2 $load_addr fwN-nand0` and reset.
+   byte for byte. Only after verification, and only if switching slots,
+   it saves `bootcmd=run updatefw;nboot.jffs2 $load_addr fwN-nand0`.
    It leaves `bootargs` and the USB recovery command unchanged.
-4. Monitor serial output. Once the target is the saved default the script
-   refuses to erase it again. Remove the flash stick after shutdown and
+4. Monitor serial output. Inactive-only scripts reset after selection.
+   The unconditional scripts boot the verified readback directly to avoid
+   an immediate reflash loop. **Any subsequent reset with the unconditional
+   script still present can flash again**, including a watchdog reset.
+   Remove the flash stick after shutdown and
    confirm a normal boot without USB. Do not reuse the armed stick.
    On failure, do not assume a successful login proves installation:
    U-Boot may continue with the old slot. Inspect the environment and

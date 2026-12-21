@@ -16,19 +16,21 @@ UPDATE = ('usb start;set filesize;fatload usb 0 $load_addr idl4k.scr;'
           'if test "${filesize}" != ""; then autoscr $load_addr; fi')
 
 
-def flash_script(slot, name, data):
+def flash_script(slot, name, data, *, inactive_only):
     if slot not in ("fw1", "fw2"):
         raise ValueError("invalid firmware slot")
     peer = "fw2" if slot == "fw1" else "fw1"
     old = f"run updatefw;nboot.jffs2 $load_addr {peer}-nand0"
     factory = f"run updatefw; nboot.jffs2 $load_addr {peer}-nand0;"
     new = f"run updatefw;nboot.jffs2 $load_addr {slot}-nand0"
+    active_factory = f"run updatefw; nboot.jffs2 $load_addr {slot}-nand0;"
+    active = f"""test "$bootcmd" = '{new}' || test "$bootcmd" = '{active_factory}'"""
+    inactive = f"""test "$bootcmd" = '{old}' || test "$bootcmd" = '{factory}'"""
     size = len(data)
     padded = (size + 2047) & ~2047
     # Script at 84000000; CRC scratch at 84010000. Use separate 32 MiB
     # windows for the USB image and the independent NAND readback.
     guards = [
-        f"""test "$bootcmd" = '{old}' || test "$bootcmd" = '{factory}'""",
         'test "$autostart" = yes',
         'test "$load_addr" = 0x84000000',
         f"""test "$updatefw" = '{UPDATE} '""",
@@ -45,22 +47,29 @@ def flash_script(slot, name, data):
         guards.append(f"mw.b {0x85000000+size:x} ff {padded-size:x}")
     read = f"nand read.jffs2 87000000 {slot}-nand0 {padded:x}"
     compare = f"cmp.b 85000000 87000000 {padded:x}"
-    lines = [f"echo AXE checking inactive {slot}"]
+    mode = "inactive" if inactive_only else "always"
+    lines = [f"echo AXE flash {mode} {slot}"]
+    if inactive_only:
+        guards.insert(0, inactive)
+    else:
+        lines += [f"if {active}; then", "echo AXE overwriting default slot",
+                  "else", f"if {inactive}; then", "echo AXE switching slots",
+                  "else", "echo AXE unknown bootcmd", "exit", "fi", "fi"]
     for guard in guards:
         lines.append(f"if {guard}; then")
     # A previous saveenv may have failed after a successful write.
     # Require a fresh read/compare even when skipping the erase.
+    if inactive_only:
+        lines += [f"if {read} && {compare}; then", "echo AXE image already present", "else"]
     lines += [
-        f"if {read} && {compare}; then",
-        "echo AXE image already present",
-        "else",
         f"if nand erase {slot}-nand0; then",
         f"if nand write.jffs2 85000000 {slot}-nand0 {padded:x}; then",
         "echo AXE written",
         "else", "echo AXE write failed", "exit", "fi",
         "else", "echo AXE erase failed", "exit", "fi",
-        "fi",
     ]
+    if inactive_only:
+        lines.append("fi")
     verify = [
         f"mw.b 87000000 00 {padded:x}",
         read,
@@ -68,17 +77,29 @@ def flash_script(slot, name, data):
         f"crc32 87000000 {size:x} 84010000",
         f"itest.l *84010000 == {zlib.crc32(data):08x}",
         "iminfo 87000000",
-        f"setenv bootcmd '{new}'",
-        f"""test "$bootcmd" = '{new}'""",
-        "saveenv",
     ]
     for guard in verify:
         lines.append(f"if {guard}; then")
-    lines += [f"echo AXE verified and selected {slot}", "reset"]
+    # Never reset into an armed unconditional script. Boot verified RAM
+    # readback directly, even on the first boot after switching slots.
+    success = [f"echo AXE verified and selected {slot}"]
+    if inactive_only:
+        success.append("reset")
+    else:
+        success += ["setenv verify yes", "bootm 87000000"]
+        lines += [f"if {active}; then", *success, "else"]
+    lines += [f"if setenv bootcmd '{new}'; then",
+              f"""if test "$bootcmd" = '{new}'; then""",
+              "if saveenv; then", *success,
+              "else", "echo AXE saveenv failed", "fi",
+              "else", "echo AXE bootcmd mismatch", "fi",
+              "else", "echo AXE setenv failed", "fi"]
+    if not inactive_only:
+        lines.append("fi")
     for guard in reversed(guards + verify):
         lines += ["else", f"echo AXE stopped at {guard.split()[0]}", "fi"]
     return autoscr(("\n".join(lines) + "\n").encode("ascii"),
-                   f"AXE IDL4K flash {slot}".encode("ascii"))
+                   f"AXE IDL4K flash {mode} {slot}".encode("ascii"))
 
 
 def package(image):
@@ -90,7 +111,8 @@ def package(image):
         raise ValueError("expected IDL4K NAND image within slot size")
     files = {image.name: data}
     for slot in ("fw1", "fw2"):
-        files[f"flash-{slot}.scr"] = flash_script(slot, image.name, data)
+        files[f"flash-{slot}.scr"] = flash_script(slot, image.name, data, inactive_only=False)
+        files[f"flash-inactive-{slot}.scr"] = flash_script(slot, image.name, data, inactive_only=True)
     manifest = "".join(f"{hashlib.sha256(blob).hexdigest()}  {name}\n"
                        for name, blob in files.items())
     with zipfile.ZipFile(image.with_suffix(".zip"), "w") as archive:

@@ -1,6 +1,7 @@
 """Exercise the generated scripts only with simulated U-Boot commands."""
 import gzip
 import hashlib
+from itertools import product
 from pathlib import Path
 import struct
 import subprocess
@@ -33,16 +34,17 @@ nand() {
     echo "nand $*"
     if test "$1" = read.jffs2; then
         reads=$((reads+1))
-        if test "$reads" = 1; then test "$FAIL" != unreadable; return; fi
+        if test "$reads" = "$PRE"; then test "$FAIL" != unreadable; return; fi
     fi
     test "$FAIL" != "$1"
 }
 cmp() {
     echo "cmp $*"
-    if test "$reads" = 1; then test "$FAIL" = identical; else test "$FAIL" != mismatch; fi
+    if test "$reads" = "$PRE"; then test "$FAIL" = identical; else test "$FAIL" != mismatch; fi
 }
 saveenv() { echo "save $bootcmd"; test "$FAIL" != save; }
 reset() { echo reboot; }
+bootm() { echo "boot $*"; }
 """
 
 with tempfile.TemporaryDirectory() as tmp:
@@ -61,12 +63,13 @@ with tempfile.TemporaryDirectory() as tmp:
         assert "idl4k.scr" not in archive.namelist()
         assert archive.read(image.name) == data
         manifest = archive.read("SHA256SUMS").decode().splitlines()
-        assert len(manifest) == 3
+        assert len(manifest) == 5
         for line in manifest:
             digest, name = line.split()
             assert digest == hashlib.sha256(archive.read(name)).hexdigest()
-        for slot in ("fw1", "fw2"):
-            blob = archive.read(f"flash-{slot}.scr")
+        for slot, protected in product(("fw1", "fw2"), (False, True)):
+            prefix = "flash-inactive" if protected else "flash"
+            blob = archive.read(f"{prefix}-{slot}.scr")
             assert struct.unpack(">II", blob[64:72]) == (len(blob)-72, 0)
             assert struct.unpack_from(">I", blob, 24)[0] == zlib.crc32(blob[64:])
             commands = blob[72:].decode()
@@ -74,16 +77,17 @@ with tempfile.TemporaryDirectory() as tmp:
             target = f"run updatefw;nboot.jffs2 $load_addr {slot}-nand0"
             cmd = f"run updatefw;nboot.jffs2 $load_addr {peer}-nand0"
             commands = commands.replace("itest.l", "itest").replace("mw.b", "fill").replace("cmp.b", "cmp")
-            for fail in ("none", "factory", "active", "unknown", "layout", "usb", "load", "size",
+            for fail in ("none", "factory", "active", "active_factory", "unknown", "layout", "usb", "load", "size",
                          "crc", "checksum", "85000000", "pad", "unreadable", "identical",
                          "erase", "write.jffs2", "read.jffs2", "mismatch", "87000000", "save"):
                 env = dict(PATH="/nonexistent", FAIL=fail, autostart="yes", load_addr="0x84000000",
-                           updatefw=UPDATE + " " if fail != "usb" else "unknown",
+                           PRE=str(int(protected)), updatefw=UPDATE + " " if fail != "usb" else "unknown",
                            mtdids="nand0=gen_nand.1", mtdparts=LAYOUT, bootcmd=cmd, SIZE=f"{len(data):x}")
-                if fail == "active":
+                active = fail in ("active", "active_factory")
+                if active:
                     env["bootcmd"] = target
-                if fail == "factory":
-                    env["bootcmd"] = cmd.replace(";", "; ") + ";"
+                if fail in ("factory", "active_factory"):
+                    env["bootcmd"] = env["bootcmd"].replace(";", "; ") + ";"
                 if fail == "unknown":
                     env["bootcmd"] = "run custom"
                 if fail == "layout":
@@ -93,16 +97,23 @@ with tempfile.TemporaryDirectory() as tmp:
                 result = subprocess.run(["/bin/sh", "-fc", stub + commands], text=True,
                                         stdout=subprocess.PIPE, env=env, check=True).stdout
                 ok = fail in ("none", "factory", "identical", "unreadable")
-                assert ("reboot" in result) == ok, (fail, result)
-                assert ("save " in result) == (ok or fail == "save"), (fail, result)
+                ok = ok or (active and not protected)
+                assert ("reboot" in result) == (ok and protected), (fail, result)
+                assert ("boot 87000000" in result) == (ok and not protected), (fail, result)
+                assert ("save " in result) == ((ok and not active) or fail == "save"), (fail, result)
+                if active:
+                    assert "set bootcmd" not in result
                 assert f"{peer}-nand0" not in result
-                if fail in ("active", "unknown", "layout", "usb", "load", "size", "crc",
-                            "checksum", "85000000", "pad", "identical"):
+                skip = protected and (active or fail == "identical")
+                if skip or fail in ("unknown", "layout", "usb", "load", "size", "crc",
+                                    "checksum", "85000000", "pad"):
                     assert "nand erase" not in result and "nand write" not in result
                 if ok:
-                    assert f"save {target}" in result
+                    if not active:
+                        assert result.index("check 87000000") < result.index(f"save {target}")
                     assert f"compare *84010000 == {zlib.crc32(data):08x}" in result
                     assert f"nand read.jffs2 87000000 {slot}-nand0 800" in result
-                    if fail != "identical":
+                    if not skip:
+                        assert result.count(f"nand erase {slot}-nand0") == 1
                         assert f"nand write.jffs2 85000000 {slot}-nand0 800" in result
-print("PASS NAND archive and both flash scripts, including failure and repeat paths")
+print("PASS NAND archive and all four flash scripts, including failure and repeat paths")
