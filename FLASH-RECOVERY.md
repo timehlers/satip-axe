@@ -1,7 +1,7 @@
 # IDL4K flashing and recovery
 
 Experimental Linux 6.12 tools. The hardware example used 100-rc3;
-the RC12 USB test is not a NAND release. Not for production
+the RC20 USB test is not a NAND release. Not for production
 receivers. These are **manual checkpoints**, not a script. Stop on any
 unexpected result. If a write has already failed, **keep power connected,
 stay in the running recovery system and do not boot the target slot**.
@@ -31,7 +31,8 @@ Go to [readback failures](#readback-failures).
    box `run updatefw;nboot.jffs2 $load_addr fw2-nand0` means USB first,
    then FW2. Other boxes select FW1. Neither `/proc/cmdline`, a slot's
    health, nor the name `nand-env` proves boot selection. Do not write
-   if uncertain. Never change the saved environment for this procedure.
+   if uncertain. The Linux updater never changes the saved environment.
+   The [direct U-Boot procedure](#direct-u-boot-install) explicitly does.
 3. Use the [USB RAM boot instructions](README.md#usb-ram-test-no-serial-console-required).
    Verify the trusted USB ZIP, extract it to the root of the first FAT32
    partition, check `sha256sum -c SHA256SUMS` there and cold boot via USB0.
@@ -117,6 +118,42 @@ These reads do not save spare bytes or SPI flash. In particular,
 `env.bin` is not a backup of the SPI U-Boot environment. Do not write
 these dumps back as firmware. A damaged slot dump is evidence,
 not trusted firmware, even if its backup checksum passes.
+
+## Direct U-Boot install
+
+**Experimental, host simulation only. Do not deploy on production hardware.**
+This route does not run Linux or `upgrade-fw`. The two scripts write NAND
+and change the saved SPI boot environment without interactive confirmation.
+Use only with serial console, stable power, external backups, a tested USB
+RAM recovery stick and an independent way to recover the SPI environment.
+Power loss during `saveenv` can affect USB recovery too.
+
+1. Complete the backup and slot identification steps above. Confirm the
+   working default slot and standard rev47 partition map, USB-first
+   `updatefw`, `autostart=yes` and `load_addr=0x84000000`. Confirm no bad
+   blocks in the target with `nand bad` at the U-Boot console. The script
+   cannot enforce this check or diagnose corrected ECC like Linux. A failed
+   initial target read does **not** prevent erase. Prefer the Linux updater
+   below if in doubt. Never attempt this on an unknown layout.
+2. Verify the NAND ZIP against its trusted digest, extract on a computer
+   and run `sha256sum -c SHA256SUMS`. Use a separate blank FAT32 stick.
+   Copy the unchanged `satip-axe-BUILD-nand.fw` to its root. Choose **one**
+   script from that same archive and copy it to the root as `idl4k.scr`:
+   `flash-fw1.scr` targets FW1 when FW2 is the default; `flash-fw2.scr`
+   targets FW2 when FW1 is the default. Neither name runs automatically.
+3. Cold boot with this stick in USB0. The script checks the boot command,
+   partition map, file length, build-specific CRC32 and uImage integrity.
+   It skips programming an identical image. Otherwise it erases the entire
+   target slot, writes the page-padded image and compares a fresh readback
+   byte for byte. Only after verification does it set and save
+   `bootcmd=run updatefw;nboot.jffs2 $load_addr fwN-nand0` and reset.
+   It leaves `bootargs` and the USB recovery command unchanged.
+4. Monitor serial output. Once the target is the saved default the script
+   refuses to erase it again. Remove the flash stick after shutdown and
+   confirm a normal boot without USB. Do not reuse the armed stick.
+   On failure, do not assume a successful login proves installation:
+   U-Boot may continue with the old slot. Inspect the environment and
+   readback before retrying. Do not interrupt power during any write.
 
 ## Install firmware
 
@@ -221,12 +258,11 @@ Require `PASS read-only verify`, zero different, corrected and failed
 pages, target status OK and no FLEX errors. Review other partitions too.
 Do not boot a failed target.
 
-**Boot is separate from writing.** The recovery stick still starts RAM
-Linux. Without it U-Boot uses its saved selection. On the tested FW2-default
-unit only, [the FW1 test script](debug/pack-fw1-test.py) temporarily loads
-FW1 via USB. It runs on **every** boot with that script present and does
-not save a new default. Do not use it to test FW2 or assume automatic
-fallback. If no verified way to select the target exists, stop here.
+**Boot is separate from writing with the Linux updater.** Keep the USB RAM
+recovery stick intact. Without it U-Boot uses its saved selection. On the
+tested FW2-default unit only, [the FW1 test script](debug/pack-fw1-test.py)
+temporarily loads FW1 via USB. Unlike the flash scripts it does not save
+a new default. If no verified way to select the target exists, stop here.
 
 After shutdown, prepare the appropriate boot medium. If the test fails,
 restore the original USB RAM ZIP on a computer and boot from USB0.

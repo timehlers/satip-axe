@@ -265,7 +265,7 @@ Zero gaps with no increase in `cc_packets` is not a successful test.
 
 ## Native build
 
-Build 100-rc18 is a [test image, not a release](RELEASE-CHECKLIST.md). Do not use
+Build 100-rc20 is a [test image, not a release](RELEASE-CHECKLIST.md). Do not use
 the legacy flash scripts or assume module compatibility with Stage 116.
 
 Use a Linux host with GNU make, GCC, binutils, flex, bison, bc, Perl,
@@ -278,8 +278,8 @@ No Docker, STLinux installation, root privileges or previous build is required.
 
 ```sh
 make -j4 dist
-(cd out && sha256sum -c satip-axe-100-rc18-nand.fw.sha256)
-python3 tools/check_image.py out/satip-axe-100-rc18-nand.fw
+(cd out && sha256sum -c satip-axe-100-rc20-nand.fw.sha256)
+python3 tools/check_image.py out/satip-axe-100-rc20-nand.fw
 ```
 
 The build uses an existing `sh4-linux-gcc` and `sh4-linux-g++` on PATH
@@ -288,10 +288,12 @@ SHA256 before extraction and installs it locally under `out/`. This
 requires an x86-64 Linux host and the `file` utility. Run `make toolchain`
 to prepare it separately. The archive is cached in `out/downloads/`.
 
-`make dist` builds two public archives sequentially: `out/satip-axe-100-rc18-usb.zip`
-for RAM boot and `out/satip-axe-100-rc18-nand.zip` for the manual updater.
+`make dist` builds two public archives sequentially: `out/satip-axe-100-rc20-usb.zip`
+for RAM boot and `out/satip-axe-100-rc20-nand.zip` for the manual updater.
 It excludes personalized keys and RAM rehearsal flags. The NAND ZIP contains
-the image and its SHA256 file, not an automatic flash or slot selection script.
+the image, SHA256 checksums and two optional [U-Boot flash scripts](FLASH-RECOVERY.md#direct-u-boot-install).
+Renaming one to `idl4k.scr` **arms an unattended erase and boot-slot change**.
+The separate Linux updater does not change the default slot.
 Use `make release` for NAND alone. It also leaves the uncompressed archive
 contents in `out/`, including the gzip uImage with embedded initramfs.
 These checks cover the image format, not operation on hardware. The build
@@ -357,7 +359,7 @@ After reboot check for `armed=Y runtime=Y` and increasing pings in two
 startup is not the same as a deliberately disabled watchdog.
 
 For supervised USB tests only, `make usb USB_WDT=1` creates a separate
-`satip-axe-100-rc18-usb-wdt.zip`. Use the USB instructions below with this
+`satip-axe-100-rc20-usb-wdt.zip`. Use the USB instructions below with this
 archive and its matching filenames. On a successful configured boot it
 overrides WATCHDOG_RUNTIME even if set to no. Check `axe-status` for
 increasing pings. A stalled feeder may reset the box after about 86 s;
@@ -397,9 +399,9 @@ Stop the receiver with Ctrl+C. This does not change remote syslog.
 
 ## USB RAM test (no serial console required)
 
-Run `make usb`. Extract `out/satip-axe-100-rc18-usb.zip` at the root of
+Run `make usb`. Extract `out/satip-axe-100-rc20-usb.zip` at the root of
 the first partition of a separate empty FAT32 stick. Keep the filenames
-`satip-axe-100-rc18-usb.fw`, `idl4k.scr` and `SHA256SUMS` unchanged.
+`satip-axe-100-rc20-usb.fw`, `idl4k.scr` and `SHA256SUMS` unchanged.
 Verify with `sha256sum -c SHA256SUMS` from the stick. Do not add the NAND image.
 On IDL4K units configured to run updatefw before booting NAND, cold boot
 with the stick in USB0. The script loads the test kernel into RAM, without
@@ -413,7 +415,7 @@ cat /sys/module/idl4k_nim/version
 axe-status
 ```
 
-For stock RC18 expect `100` and `100-rc18-21504`. A warm reboot can
+For stock RC20 expect `100` and `100-rc20-21504`. A warm reboot can
 miss USB and start NAND instead. If the marker is missing, stop; do
 not start maintenance. After a clean shutdown, retry a cold USB boot.
 

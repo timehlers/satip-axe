@@ -92,4 +92,4 @@ usb release: kernel userspace
 		(cd $(dest) && sha256sum $(image) idl4k.scr > SHA256SUMS) && \
 		python3 -m zipfile -c out/satip-axe-$(version)-$(usb_suffix).zip $(dest)/$(image) $(dest)/idl4k.scr $(dest)/SHA256SUMS; \
 	else (cd $(dest) && sha256sum $(image) > $(image).sha256 && \
-		python3 -m zipfile -c $(basename $(image)).zip $(image) $(image).sha256); fi
+		python3 -B ../tools/pack_nand.py $(image)); fi
