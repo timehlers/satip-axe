@@ -46,7 +46,7 @@ kernel: kernel-config $(payload)
 
 packages := base tools admin editor minisatip sat nfs openssl
 programs := $(patsubst tools/target/%.c,out/userspace/bin/%,$(wildcard tools/target/*.c))
-.PHONY: userspace release usb
+.PHONY: userspace release usb dist
 userspace: $(packages:%=out/pkg/%.done) $(programs)
 
 out/pkg/%.done: packages/%.sh packages/build.sh packages/sources | toolchain
@@ -67,11 +67,15 @@ out/userspace/bin/%: tools/target/%.c | prepare toolchain
 	mkdir -p $(@D)
 	$(CROSS_COMPILE)gcc -Os -static -s -D__user= -I$(src)/include/uapi/mtd $< -o $@
 
-ifeq ($(words $(filter usb release,$(MAKECMDGOALS))),2)
-$(error Build usb and release separately)
+ifneq ($(word 2,$(filter usb release dist,$(MAKECMDGOALS))),)
+$(error Use make dist or build usb and release separately)
 endif
 
 version := 100-rc18
+# USB and NAND share the kernel build tree and must be packed sequentially.
+dist:
+	$(MAKE) usb USB_FIRSTBOOT=0 USB_WDT=0 AXE_FIRST_KEY=
+	$(MAKE) release
 usb_suffix := usb$(if $(filter 1,$(USB_WDT)),-wdt)$(if $(filter 1,$(USB_FIRSTBOOT)),-firstboot)$(if $(AXE_FIRST_KEY),-personal)
 usb: dest := out/$(usb_suffix)
 usb: image := satip-axe-$(version)-$(usb_suffix).fw
@@ -87,4 +91,5 @@ usb release: kernel userspace
 		python3 -B tools/pack_usb_boot.py $(dest)/$(image) && \
 		(cd $(dest) && sha256sum $(image) idl4k.scr > SHA256SUMS) && \
 		python3 -m zipfile -c out/satip-axe-$(version)-$(usb_suffix).zip $(dest)/$(image) $(dest)/idl4k.scr $(dest)/SHA256SUMS; \
-	else (cd $(dest) && sha256sum $(image) > $(image).sha256); fi
+	else (cd $(dest) && sha256sum $(image) > $(image).sha256 && \
+		python3 -m zipfile -c $(basename $(image)).zip $(image) $(image).sha256); fi

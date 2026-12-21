@@ -224,7 +224,7 @@ host toolchain is [Bootlin SH4 musl 2025.08-1](https://toolchains.bootlin.com/do
 No Docker, STLinux installation, root privileges or previous build is required.
 
 ```sh
-make -j4 release
+make -j4 dist
 (cd out && sha256sum -c satip-axe-100-rc18-nand.fw.sha256)
 python3 tools/check_image.py out/satip-axe-100-rc18-nand.fw
 ```
@@ -235,7 +235,12 @@ SHA256 before extraction and installs it locally under `out/`. This
 requires an x86-64 Linux host and the `file` utility. Run `make toolchain`
 to prepare it separately. The archive is cached in `out/downloads/`.
 
-The result is `out/satip-axe-100-rc18-nand.fw`, a gzip uImage with the initramfs embedded.
+`make dist` builds two public archives sequentially: `out/satip-axe-100-rc18-usb.zip`
+for RAM boot and `out/satip-axe-100-rc18-nand.zip` for the manual updater.
+It excludes personalized keys and RAM rehearsal flags. The NAND ZIP contains
+the image and its SHA256 file, not an automatic flash or slot selection script.
+Use `make release` for NAND alone. It also leaves the uncompressed archive
+contents in `out/`, including the gzip uImage with embedded initramfs.
 These checks cover the image format, not operation on hardware. The build
 never flashes a device. Use `make kernel` for the kernel and modules only,
 or `make kernel-config` to stop after configuration.
@@ -365,6 +370,9 @@ five MTD partitions writable after validation, as in the legacy firmware.
 Only data is mounted. No firmware slot is flashed automatically. Check
 axe-data status for data_rw=Y, all_rw=Y and a writable mount. Use axe-data
 ro for backups; this remount does not write-protect raw MTD devices.
+Networking defaults to DHCP, MTU 1500 and a transmit queue length of 2000.
+Boot requests scatter-gather and GRO on, GSO off, and applies the network
+sysctls in /init without requiring custom hooks.
 At boot and on hotplug both USB ports mount supported filesystems read/write
 under /media/LABEL (spaces become underscores). Missing, unsafe or duplicate
 labels fall back to the device name, e.g. /media/sda1. FAT uses umask=0.
