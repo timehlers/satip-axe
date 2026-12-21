@@ -2,6 +2,7 @@
 """RC16/RC20 .13: compare FE1 DMA counters with client CC after SCR standby."""
 import argparse
 import json
+import re
 import runpy
 import subprocess
 import tempfile
@@ -64,7 +65,7 @@ def compare(box, guard, runs):
         before = snapshot(box, prefix + ".before", mode)
         path = box.out / (prefix + ".ts")
         gaps = []
-        print("Standby verified; ARD UB5 20s", flush=True)
+        print(f"Standby verified; ARD {box.band} 20s", flush=True)
         result = series["capture"](f"http://{box.host}:8080/?{series['QUERY']}", path, 20, gaps)
         after = snapshot(box, prefix + ".after", mode)
         diff = [a-b for a, b in zip(after[0], before[0])]
@@ -88,6 +89,18 @@ def compare(box, guard, runs):
     print("Comparison complete; standby verified")
 
 
+def scr_band(slots, log):
+    mappings = re.findall(r"(?:^|\s)-u\s+(\S+)", log)
+    if slots not in ("0,1,2,3", "4,1,2,3") or not mappings:
+        raise ValueError("expected FE1 slot 0 or 4 and peer slots 1,2,3 with minisatip -u")
+    slot = slots[0]
+    pattern = ",".join(f"{i}:{n}-([0-9]+)" for i, n in enumerate(slots.split(",")))
+    match = re.fullmatch(pattern, mappings[-1])
+    if not match or (slot == "4" and match.groups() != ("1175", "1025", "1075", "1125")):
+        raise ValueError(f"unexpected SCR mapping for slots {slots}: {mappings[-1]}")
+    return f"UB{int(slot)+1} ({match[1]} MHz)"
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--runs", type=int, default=40)
@@ -104,10 +117,9 @@ def main():
     box = suite["Suite"]("192.168.1.13", out)
     s = box.sample()
     if (s["version"] not in ("100-rc16-21504", "100-rc20-21504") or
-            (s["profile"], s.get("slots"), s.get("input"), s["idle_pm"]) !=
-            ("SCR", "4,1,2,3", "1", "Y")):
-        raise ValueError("need RC16 or RC20 SCR UB5 on input 1")
-    box.remote("grep -Fq ' -u 0:4-1175,1:1-1025,2:2-1075,3:3-1125 ' /var/run/axe-satip/mini.log")
+            (s["profile"], s.get("input"), s["idle_pm"]) != ("SCR", "1", "Y")):
+        raise ValueError("need RC16 or RC20 SCR on input 1 with idle PM")
+    box.band = scr_band(s.get("slots"), box.remote("cat /var/run/axe-satip/mini.log"))
     box.wait_idle()
     boot = box.remote("cat /proc/sys/kernel/random/boot_id").strip()
     guard = f'set -e\ntest "$(cat /proc/sys/kernel/random/boot_id)" = "{boot}"\n'
@@ -132,7 +144,7 @@ def main():
             box.phase = f"ARD {i}/{args.runs}"
             print(box.phase, "waiting for standby", flush=True)
             box.wait_idle()
-            print("Standby verified; ARD UB5 20s", flush=True)
+            print(f"Standby verified; ARD {box.band} 20s", flush=True)
             trial(box, i)
         box.wait_idle()
         print(f"PASS {args.runs} ARD starts; standby verified")
