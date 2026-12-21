@@ -1,5 +1,6 @@
 #!/bin/sh
 set -eu
+umask 022
 cd "$(dirname "$0")/.."
 t=$(mktemp -d)
 trap 'rm -rf "$t"' EXIT
@@ -36,6 +37,8 @@ if command -v /usr/sbin/chronyd >/dev/null; then
 fi
 test ! -d axe-time/ready
 grep -qx chronyd-unsynced axe-time/status
+test "$(stat -c %a chrony)" = 700
+chmod 755 chrony
 sh time cron
 test "$(grep -c 'check --boot' checks)" = 2
 echo 'Stratum : 2
@@ -46,8 +49,14 @@ sh time start 192.0.2.123 || test "$?" = 1
 grep -qx 'server 192.0.2.123 iburst' etc/chrony.conf
 if grep -q '^driftfile ' etc/chrony.conf; then exit 1; fi
 test -d axe-time/ready
+test "$(stat -c %a chrony)" = 700
 grep -q '^chronyd-synced ' axe-time/status
 sh time cron
 test "$(wc -l < checks)" = 3
 test "$(wc -l < args)" = 2
-echo 'PASS Chrony config, disabled, unsynced, synced, cron and NAND triggers'
+mv axe-time synced
+mv tracking unavailable
+sh time start 192.0.2.123 || test "$?" = 1
+grep -qx chronyd-unreachable axe-time/status
+test ! -d axe-time/ready
+echo 'PASS Chrony socket permissions, config, disabled, unreachable, unsynced, synced, cron and NAND triggers'
