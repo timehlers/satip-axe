@@ -48,9 +48,12 @@ case "$1" in
         publish /etc/config.default config ;;
     hostkey)
         [ -f /tmp/axe-profile-ready ]
-        key=/etc/dropbear/dropbear_ed25519_host_key
-        dropbearkey -t ed25519 -f "$key" >/dev/null
+        case "$2" in ed25519|rsa) ;; *) exit 2 ;; esac
+        file=dropbear_${2}_host_key
+        [ ! -e "$file" ] && [ ! -L "$file" ]
+        key=/etc/dropbear/$file
+        dropbearkey -t "$2" -f "$key" >/dev/null
         dropbearkey -y -f "$key" >/dev/null
-        publish "$key" dropbear_ed25519_host_key ;;
+        publish "$key" "$file" ;;
     *) exit 2 ;;
 esac

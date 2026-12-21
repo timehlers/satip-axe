@@ -50,8 +50,9 @@ or uncommitted DiSEqC commands or Mini-DiSEqC (ToneBurst A/B).
 
 After NTP synchronization the receiver checks once per UTC day whether
 a firmware and data scan is due. No cron service or external host is required.
-Configure a reachable time server with `NTPD_OPTS="-p 0.pool.ntp.org"`
-or a local NTP server. The template comments this setting out. Without
+New configurations use Google Public NTP (`NTPD_OPTS="-p time.google.com"`).
+Replace the hostname with a local NTP server or comment out the line to
+disable synchronization. Existing configurations are not changed. Without
 NTP, one background scan runs at boot. With NTP configured, the same
 fallback runs if synchronization has not succeeded after 30 seconds.
 The undated report stays in RAM (`last_scan=boot`); it never overwrites
@@ -397,8 +398,9 @@ Ed25519 or RSA public key (requires ssh-keygen on the build host).
 Only when creating a missing config will this install a missing
 `authorized_keys`. Never distribute personalized images. Without a key
 use the serial console to install a root-owned mode 0600 authorized_keys
-and reboot. With SSH enabled and no host key, a new Ed25519 host key is
-generated locally and saved in sysconfig. Verify its fingerprint locally.
+and reboot. With SSH enabled, each missing Ed25519 and RSA host key is
+generated locally and saved in sysconfig with mode 0600. Existing keys
+are not replaced. ECDSA keys are loaded if present. Verify fingerprints locally.
 
 For a **disposable rehearsal**, add `USB_FIRSTBOOT=1` to that command.
 The `-firstboot-personal.zip` image uses tmpfs instead of probing NAND.

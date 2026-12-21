@@ -26,13 +26,11 @@ trusted() {
 }
 mkdir -p /etc/dropbear
 if [ "$nand" = yes ] && [ -f /tmp/axe-profile-ready ]; then
-    missing=yes
-    for file in "$cfg"/dropbear_*_host_key; do
-        if [ -e "$file" ] || [ -L "$file" ]; then missing=no; fi
+    for type in ed25519 rsa; do
+        file=$cfg/dropbear_${type}_host_key
+        [ ! -e "$file" ] && [ ! -L "$file" ] || continue
+        /bin/axe-firstboot hostkey "$type" || echo "AXE SSH: cannot install $type host key"
     done
-    if [ "$missing" = yes ]; then
-        /bin/axe-firstboot hostkey || echo 'AXE SSH: cannot install host key'
-    fi
 fi
 if trusted "$cfg/authorized_keys" && cp "$cfg/authorized_keys" "$auth"; then
     echo 'AXE SSH: sysconfig authorized_keys'

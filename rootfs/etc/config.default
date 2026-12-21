@@ -7,7 +7,7 @@ IPV4="dhcp"
 #IPV4_GATEWAY="192.168.1.1"
 ETH_MTU="1500"
 ETH_TXQUEUELEN="2000"
-#NTPD_OPTS="-p 0.pool.ntp.org"
+NTPD_OPTS="-p time.google.com"
 #SYSLOGD_OPTS="-R 192.168.1.1:514"
 
 DROPBEAR="yes"

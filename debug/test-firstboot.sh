@@ -25,7 +25,7 @@ for file in axe-config axe-firstboot axe-startup axe-ssh axe-cron; do
 done
 mkdir "$t/auth"
 export PATH="$t/bin:/usr/bin:/bin"
-printf '%s\n' '#!/bin/sh' 'case "$1" in -t) echo TEST > "$4";; -y) grep -qx TEST "$3";; esac' > "$t/bin/dropbearkey"
+printf '%s\n' '#!/bin/sh' 'case "$1" in -t) echo "$2" > "$4";; -y) test -s "$3";; esac' > "$t/bin/dropbearkey"
 printf '%s\n' '#!/bin/sh' 'exit 0' > "$t/bin/sync"
 chmod +x "$t/bin/dropbearkey" "$t/bin/sync"
 boot() {
@@ -48,6 +48,7 @@ test ! -e "$cfg"
 echo 'reads=2 errors=0' > "$t/params/data_stats"
 boot
 cmp "$cfg/config" rootfs/etc/config.default
+awk 'NR==2 && $9=="time.google.com" {ok=1} END {exit !ok}' "$t/tmp/axe-settings"
 grep -qx 'NAND 20' "$t/tmp/axe-config-source"
 test "$(stat -c %a "$cfg/config")" = 600
 for option in WATCHDOG_BOOT WATCHDOG_RUNTIME CRON_IMPORT; do
@@ -64,9 +65,11 @@ chmod 666 "$cfg/crontabs/root"
 if cron; then exit 1; fi
 rm "$cfg/crontabs/root"
 if "$t/bin/axe-ssh"; then exit 1; fi
-key=$cfg/dropbear_ed25519_host_key
-grep -qx TEST "$key"
-test "$(stat -c %a "$key")" = 600
+for type in ed25519 rsa; do
+    key=$cfg/dropbear_${type}_host_key
+    grep -qx "$type" "$key"
+    test "$(stat -c %a "$key")" = 600
+done
 echo existing > "$cfg/authorized_keys"
 echo different > "$t/etc/axe-first.pub"
 rm "$cfg/config"
@@ -75,6 +78,14 @@ boot
 grep -qx existing "$cfg/authorized_keys"
 "$t/bin/axe-ssh" | grep -q '^-F -s '
 cmp "$cfg/authorized_keys" "$t/auth/authorized_keys"
+for pair in 'rsa ed25519' 'ed25519 rsa'; do
+    set -- $pair
+    echo preserved > "$cfg/dropbear_${1}_host_key"
+    rm "$cfg/dropbear_${2}_host_key" "$t/etc/dropbear/dropbear_${2}_host_key"
+    "$t/bin/axe-ssh" | grep -q '^-F -s .*dropbear_ed25519_host_key .*dropbear_rsa_host_key'
+    grep -qx preserved "$cfg/dropbear_${1}_host_key"
+    grep -qx "$2" "$cfg/dropbear_${2}_host_key"
+done
 cp rootfs/etc/config.default.15 "$cfg/config"
 boot
 cmp rootfs/etc/config.default.15 "$cfg/config"
