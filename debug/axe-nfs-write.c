@@ -56,6 +56,10 @@ static double now(void)
     return ts.tv_sec + ts.tv_nsec / 1e9;
 }
 
+#ifdef AXE_PROFILE
+#include "axe-nfs-profile.h"
+#endif
+
 struct cpu { unsigned long long busy, sys, wait, total; };
 
 static struct cpu cpu(void)
@@ -90,6 +94,9 @@ static void run(int bulk, int block, int discard)
         }
         check(fd[i] < 0, "open");
     }
+#ifdef AXE_PROFILE
+    profile_start();
+#endif
     struct cpu a = cpu();
     double start = now(), worst = 0, behind = 0;
     for (int r = 0; r < rounds; r++) {
@@ -128,6 +135,9 @@ static void run(int bulk, int block, int discard)
            mbits/(written-start), mbits/(end-start), (b.busy-a.busy)*pct,
            (b.sys-a.sys)*pct, ((double)b.wait-a.wait)*pct,
            worst*1000, behind*1000, (end-written)*1000);
+#ifdef AXE_PROFILE
+    profile_end(rounds * files * (size / block));
+#endif
     for (int i = 0; !discard && i < files; i++) {
         check(unlink(paths[i]), paths[i]);
         paths[i][0] = 0;
@@ -165,6 +175,11 @@ int main(int argc, char **argv)
     (void)now();
     (void)cpu();
     fprintf(stderr, "Ready\n");
+#ifdef AXE_PROFILE
+    puts("4 interleaved streams at 48.128 Mbit/s; total includes final flush.");
+    run(0, CHUNK, 0);
+    run(0, 188, 0);
+#else
     puts("Bulk then 4 interleaved streams at 48.128 Mbit/s; total includes final flush.");
     run(1, sizeof(buf), 0);
     run(0, CHUNK, 0);
@@ -174,6 +189,7 @@ int main(int argc, char **argv)
     finish(0);
 #else
     if (argc == 1) run(0, 188, 1);
+#endif
 #endif
     return 0;
 }
