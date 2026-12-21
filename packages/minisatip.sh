@@ -15,6 +15,8 @@ checkout minisatip https://github.com/catalinii/minisatip.git c810d6f21b7e4d26d7
 patch -d minisatip -p1 -F0 < "$root/patches/minisatip-pid-lookup.patch"
 patch -d minisatip -p1 -F0 < "$root/patches/minisatip-stream-batching.patch"
 patch -d minisatip -p1 -F0 < "$root/patches/minisatip-pmt-index.patch"
+patch -d minisatip -p1 -F0 < "$root/patches/minisatip-axe-standby.patch"
+patch -d minisatip -p1 -F0 < "$root/patches/minisatip-axe-sources.patch"
 cmake -S minisatip -B build -DCMAKE_SYSTEM_NAME=Linux -DCMAKE_SYSTEM_PROCESSOR=sh4 \
     -DCMAKE_C_COMPILER=sh4-linux-gcc -DCMAKE_CXX_COMPILER=sh4-linux-g++ \
     -DCMAKE_BUILD_TYPE=MinSizeRel -DCMAKE_PREFIX_PATH="$prefix" -DCMAKE_CXX_FLAGS="-I$prefix/include" -DSTATIC=ON -DLINUXDVB=ON -DSRT=ON \

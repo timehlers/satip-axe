@@ -1,0 +1,180 @@
+--- a/src/adapter.cpp
++++ b/src/adapter.cpp
+@@ -434,6 +434,19 @@
+     mark_pids_deleted(na, PID_STREAM_ID_UNDEFINED, NULL);
+     update_pids(na);
+     ad->enabled = 0;
++    // Park only on actual adapter close, after timeout and master checks.
++    if (ad->sid_cnt == 0 && na >= 0 && na < 4 &&
++        (ad->diseqc_param.switch_type == SWITCH_UNICABLE ||
++         ad->diseqc_param.switch_type == SWITCH_JESS)) {
++        int fd = open("/proc/axe_sec", O_WRONLY | O_CLOEXEC);
++        if (fd >= 0) {
++            char msg[] = "park:0";
++            msg[5] += na;
++            if (write(fd, msg, sizeof(msg)-1) != sizeof(msg)-1)
++                LOG("AXE park failed adapter %d", na);
++            close(fd);
++        }
++    }
+     if (ad->close)
+         ad->close(ad);
+     //      if(ad->dmx>0)close(ad->dmx);
+--- a/src/dvb.cpp
++++ b/src/dvb.cpp
+@@ -942,17 +942,21 @@ int dvb_open_device(adapter *ad) {
+     return 0;
+ }
+ 
+-void diseqc_cmd(int fd, int times, const char *str,
++bool diseqc_cmd(int fd, int times, const char *str,
+                 struct dvb_diseqc_master_cmd *cmd, diseqc *d) {
++    bool ok = true;
+     int i;
+     sleep_msec(d->before_cmd);
+     for (i = 0; i < times; i++) {
+-        if (ioctl(fd, FE_DISEQC_SEND_MASTER_CMD, cmd) == -1)
++        if (ioctl(fd, FE_DISEQC_SEND_MASTER_CMD, cmd) == -1) {
++            ok = false;
+             LOG("send_diseqc: FE_DISEQC_SEND_MASTER_CMD %s failed for fd %d: "
+                 "%s",
+                 str, fd, strerror(errno));
++        }
+         sleep_msec(i > 0 ? d->after_repeated_cmd : d->after_cmd);
+     }
++    return ok;
+ }
+ 
+ int send_diseqc(adapter *ad, int fd, int pos, int pos_change, int pol,
+@@ -1033,13 +1037,45 @@ int send_diseqc(adapter *ad, int fd, int pos, int pos_change, int pol,
+     return 0;
+ }
+ 
++static bool valid_user_band(const diseqc *d) {
++    return d->ufreq >= MIN_FRQ_DVBS / 1000 && d->ufreq <= MAX_FRQ_DVBS / 1000 &&
++           d->committed_no > 0;
++}
++
++static int send_user_band(adapter *ad, int fd, const char *name,
++                          dvb_diseqc_master_cmd *cmd, diseqc *d) {
++    if (ad->wakeup)
++        ad->wakeup(ad, fd, SEC_VOLTAGE_13);
++    if (!ad->tune_time) {
++        if (ioctl(fd, FE_SET_VOLTAGE, SEC_VOLTAGE_13) == -1 ||
++            ioctl(fd, FE_SET_TONE, SEC_TONE_OFF) == -1) {
++            LOG("%s: SEC initialization failed: %s", name, strerror(errno));
++            return -1;
++        }
++        sleep_msec(d->after_tone);
++    }
++
++    // Always request the shared supply baseline, even on a failed burst.
++    bool ok = d->only13v || ioctl(fd, FE_SET_VOLTAGE, SEC_VOLTAGE_18) != -1;
++    if (ok)
++        ok = diseqc_cmd(fd, d->committed_no, name, cmd, d);
++    else {
++        LOG("%s: setting 18 V failed: %s", name, strerror(errno));
++    }
++    if (ioctl(fd, FE_SET_VOLTAGE, SEC_VOLTAGE_13) == -1) {
++        LOG("%s: restoring 13 V failed: %s", name, strerror(errno));
++        return -1;
++    }
++    return ok ? d->ufreq * 1000 : -1;
++}
++
+ int send_unicable(adapter *ad, int fd, int freq, int pos, int pol, int hiband,
+                   diseqc *d) {
+     struct dvb_diseqc_master_cmd cmd = {{0xe0, 0x10, 0x5a, 0x00, 0x00}, 5};
+-    int t;
+-    int committed_no = d->committed_no;
+-
+-    t = (freq + d->ufreq + 2) / 4 - 350;
++    if (freq < 950 || freq > 2150 || pos < 0 || pos > 1 ||
++        d->uslot < 0 || d->uslot > 7 || !valid_user_band(d))
++        return -1;
++    int t = (freq + d->ufreq + 2) / 4 - 350;
+ 
+     cmd.msg[1] = d->addr;
+     cmd.msg[3] = static_cast<uint8_t>(((t & 0x0300) >> 8) | (d->uslot << 5) |
+@@ -1057,36 +1093,17 @@ int send_unicable(adapter *ad, int fd, int freq, int pos, int pol, int hiband,
+          "%d, slot %d, pin %d, diseqc => %02x %02x %02x %02x %02x",
+          fd, freq, d->ufreq, pos, pol, hiband, d->uslot, d->pin, cmd.msg[0],
+          cmd.msg[1], cmd.msg[2], cmd.msg[3], cmd.msg[4]);
+-    if (ad->wakeup)
+-        ad->wakeup(ad, fd, SEC_VOLTAGE_13);
+-    if (!ad->tune_time) {
+-        if (ioctl(fd, FE_SET_VOLTAGE, SEC_VOLTAGE_13) == -1)
+-            LOG("send_unicable: pre voltage  SEC_VOLTAGE_13 failed for fd %d: "
+-                "%s",
+-                fd, strerror(errno));
+-        if (ioctl(fd, FE_SET_TONE, SEC_TONE_OFF) == -1)
+-            LOG("send_unicable: FE_SET_TONE failed for fd %d: %s", fd,
+-                strerror(errno));
+-        sleep_msec(d->after_tone);
+-    }
+-    if (!d->only13v && ioctl(fd, FE_SET_VOLTAGE, SEC_VOLTAGE_18) == -1)
+-        LOG("send_unicable: FE_SET_VOLTAGE failed for fd %d: %s", fd,
+-            strerror(errno));
+-    diseqc_cmd(fd, committed_no, "unicable", &cmd, d);
+-    if (ioctl(fd, FE_SET_VOLTAGE, SEC_VOLTAGE_13) == -1)
+-        LOG("send_unicable: FE_SET_VOLTAGE failed for fd %d: %s", fd,
+-            strerror(errno));
+-
+-    return d->ufreq * 1000;
++    return send_user_band(ad, fd, "unicable", &cmd, d);
+ }
+ 
+ int send_jess(adapter *ad, int fd, int freq, int pos, int pol, int hiband,
+               diseqc *d) {
+     struct dvb_diseqc_master_cmd cmd = {{0x70, 0x00, 0x00, 0x00, 0x00}, 4};
+ 
+-    int committed_no = d->committed_no;
+-
+-    //	int t = (freq / 1000) - 100;
++    // EN 50607 T is 11 bits; 2148 MHz would encode a UB release.
++    if (freq < 950 || freq > 2147 || pos < 0 || pos > 63 ||
++        d->uslot < 0 || d->uslot > 31 || !valid_user_band(d))
++        return -1;
+     int t = freq - 100;
+ 
+     cmd.msg[1] = static_cast<uint8_t>((d->uslot << 3) | ((t >> 8) & 0x07));
+@@ -1104,29 +1121,7 @@ int send_jess(adapter *ad, int fd, int freq, int pos, int pol, int hiband,
+          fd, freq, d->ufreq, pos, pol, hiband, d->uslot, d->pin, cmd.msg[0],
+          cmd.msg[1], cmd.msg[2], cmd.msg[3], cmd.msg[4]);
+ 
+-    if (ad->wakeup)
+-        ad->wakeup(ad, fd, SEC_VOLTAGE_13);
+-
+-    if (!ad->tune_time) {
+-        if (ioctl(fd, FE_SET_VOLTAGE, SEC_VOLTAGE_13) == -1)
+-            LOG("send_jess: pre voltage  SEC_VOLTAGE_13 failed for fd %d: %s",
+-                fd, strerror(errno));
+-        if (ioctl(fd, FE_SET_TONE, SEC_TONE_OFF) == -1)
+-            LOG("send_jess: FE_SET_TONE failed for fd %d: %s", fd,
+-                strerror(errno));
+-        sleep_msec(d->after_tone);
+-    }
+-
+-    if (!d->only13v && ioctl(fd, FE_SET_VOLTAGE, SEC_VOLTAGE_18) == -1)
+-        LOG("send_jess: FE_SET_VOLTAGE failed for fd %d: %s", fd,
+-            strerror(errno));
+-    diseqc_cmd(fd, committed_no, "jess", &cmd, d);
+-
+-    if (ioctl(fd, FE_SET_VOLTAGE, SEC_VOLTAGE_13) == -1)
+-        LOG("send_jess: FE_SET_VOLTAGE failed for fd %d: %s", fd,
+-            strerror(errno));
+-
+-    return d->ufreq * 1000;
++    return send_user_band(ad, fd, "jess", &cmd, d);
+ }
+ 
+ int setup_switch(adapter *ad, bool force) {
+@@ -1217,6 +1212,8 @@ int setup_switch(adapter *ad, bool force) {
+             LOGM("Slave adapter %d not sending switch updates using master %d",
+                  ad->id, master->id);
+     }
++    if (freq < 0)
++        return freq;
+     // update master if exists, otherwise the current adapter is updated
+     if (ad != master) {
+         master->old_pol = pol;

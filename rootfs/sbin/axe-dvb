@@ -2,7 +2,11 @@
 set -eu
 export PATH=/bin:/sbin:/usr/bin:/usr/sbin
 exec 7>/var/run/axe-dvb.lock
-flock -n 7 || exit 1
+if ! flock -n 7; then
+    [ "${1:-}" = unload ] && [ "${2:-}" = --wait ] || exit 1
+    echo 'Waiting for DVB control...' >&2
+    flock 7
+fi
 
 gain_db() {
     [ -r /etc/axe-active.config ] || { echo 16; return; }

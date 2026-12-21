@@ -2,12 +2,12 @@
 set -eu
 cd /
 exec 7>/var/run/axe-nand.lock
-flock -n 7 || { echo 'NAND busy, retry shutdown later' >&2; exit 1; }
+flock -n 7 || { echo 'Waiting for NAND lock...' >&2; flock 7; }
 if [ -d /var/run/axe-satip/started ]; then
     touch /var/run/axe-satip/shutdown
-    /sbin/axe-satip stop
+    /sbin/axe-satip stop --wait
     exec 9>/var/run/axe-satip/mount.lock
-    flock -n 9 || { echo 'NFS setup in progress, retry shutdown' >&2; exit 1; }
+    flock -n 9 || { echo 'Waiting for NFS setup...' >&2; flock 9; }
 fi
 if grep -q ' /mnt/mnt nfs[4]* ' /proc/mounts; then
     umount /mnt/mnt
@@ -15,6 +15,9 @@ fi
 if grep -q ' nfs[4]* ' /proc/mounts; then
     echo 'AXE stop cancelled: unmount remaining NFS shares first' >&2
     exit 1
+fi
+if [ -d /sys/module/idl4k_nim ]; then
+    /sbin/axe-dvb unload --wait
 fi
 /bin/axe-media stop
 exec /bin/axe-power "${0##*/}" "$@"

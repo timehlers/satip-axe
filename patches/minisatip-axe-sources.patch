@@ -1,0 +1,125 @@
+--- a/src/adapter.cpp
++++ b/src/adapter.cpp
+@@ -695,7 +695,7 @@ int source_enabled_for_adapter(adapter *ad, transponder *tp) {
+         return 1;
+     int src = tp->diseqc.value_or(0);
+     if (src <= 0 || src > MAX_SOURCES)
+-        return 1;
++        return 0;
+     return ad->absolute_table[src - 1];
+ }
+ 
+@@ -750,7 +750,8 @@ int get_free_adapter(transponder *tp) {
+     dump_adapters();
+ 
+     if (fe >= 0) {
+-        if (ad && delsys_match(ad, msys)) {
++        if (ad && delsys_match(ad, msys) &&
++            source_enabled_for_adapter(ad, tp)) {
+             match = 0;
+             if (ad->sid_cnt == 0)
+                 match = 1;
+@@ -1414,8 +1415,8 @@ int set_adapter_parameters(int aid, int sid, transponder *tp) {
+     }
+ 
+     copy_dvb_parameters(tp, &ad->tp);
+-    // FE= is not specified by the client
+-    if (ad->tp.fe.value_or(0) < 1) {
++    // A frontend pin selects a tuner, not a physical switch position.
++    if (absolute_switch || ad->tp.fe.value_or(0) < 1) {
+         ad->tp.diseqc =
+             get_absolute_source_for_adapter(ad->id, ad->tp.diseqc.value_or(0),
+                                             ad->tp.sys.value_or(SYS_UNDEFINED));
+@@ -1501,7 +1502,9 @@ char *describe_adapter(int sid, int aid, char *dad, size_t ld) {
+         len = snprintf(
+             dad, ld,
+             "ver=1.0;src=%d;tuner=%d,%d,%d,%d,%d,%s,%s,%s,%s,%s,%d,%s;pids=",
+-            t->diseqc.value_or(0),
++            // SES1 reports the client source, not the mapped switch position.
++            absolute_switch && ss ? ss->tp.diseqc.value_or(1)
++                                  : t->diseqc.value_or(0),
+             (ad && ad->tp.fe.value_or(0) > 0) ? ad->tp.fe.value_or(0) : aid + 1,
+             strength, status, snr, t->freq.value_or(0) / 1000,
+             fe_pol_map.reverse_lookup(t->pol.value_or(0)).data(),
+--- a/tests/test_adapter.cpp
++++ b/tests/test_adapter.cpp
+@@ -709,6 +709,71 @@ int test_get_adapter_ccerrs2() {
+     return 0;
+ }
+ 
++static int test_fixed_feeds() {
++    auto saved = a;
++    char previous = absolute_switch;
++    static adapter inputs[3]{};
++    int pins[3];
++    a.fill(nullptr);
++    for (int i = 0; i < 3; i++) {
++        pins[i] = fe_map[i];
++        fe_map[i] = i;
++        a[i] = &inputs[i];
++        a[i]->id = i;
++        a[i]->enabled = 1;
++        a[i]->sys[0] = SYS_DVBS2;
++        a[i]->master_source = -1;
++    }
++    char map[] = "0:0:0,0:1:0,1:2:0";
++    set_absolute_src(map);
++    transponder tp{};
++    tp.sys = SYS_DVBS2;
++    tp.diseqc = 1;
++    tp.freq = 11493000;
++    ASSERT_EQUAL(get_free_adapter(&tp), 0, "first Astra feed");
++    a[0]->tp = tp;
++    a[0]->sid_cnt = 1;
++    tp.freq = 11361000;
++    ASSERT_EQUAL(get_free_adapter(&tp), 1, "second Astra feed");
++    tp.freq = 11493000;
++    tp.diseqc = 2;
++    ASSERT_EQUAL(get_free_adapter(&tp), 2, "same frequency on Hotbird");
++    tp.fe = 1;
++    ASSERT_EQUAL(get_free_adapter(&tp), -1, "wrong feed pinned");
++    tp.fe = 3;
++    ASSERT_EQUAL(get_free_adapter(&tp), 2, "Hotbird pinned");
++    tp.fe = 0;
++    a[2]->tp = tp;
++    a[2]->tp.diseqc = get_absolute_source_for_adapter(2, 2, SYS_DVBS2);
++    a[2]->sid_cnt = 1;
++    ASSERT_EQUAL(get_free_adapter(&tp), 2, "reuse Hotbird");
++    int sid = streams_add();
++    auto *ss = get_sid(sid);
++    ASSERT_EQUAL(ss != nullptr, true, "allocate Hotbird stream");
++    ss->adapter = 2;
++    ss->do_play = 1;
++    for (int pin : {0, 3}) {
++        ss->tp = tp;
++        ss->tp.fe = a[2]->tp.fe = pin;
++        char desc[512];
++        describe_adapter(sid, 2, desc, sizeof(desc));
++        ASSERT_EQUAL(strstr(desc, ";src=2;") != nullptr, true, "PLAY source");
++        ASSERT_EQUAL(a[2]->tp.diseqc.value_or(0), 1, "local position");
++    }
++    ss->enabled = false;
++    tp.freq = 11361000;
++    ASSERT_EQUAL(get_free_adapter(&tp), -1, "Hotbird busy");
++    tp.diseqc = 3;
++    ASSERT_EQUAL(get_free_adapter(&tp), -1, "unmapped source");
++    tp.diseqc = MAX_SOURCES + 1;
++    ASSERT_EQUAL(get_free_adapter(&tp), -1, "invalid source");
++    for (int i = 0; i < 3; i++)
++        fe_map[i] = pins[i];
++    a = saved;
++    absolute_switch = previous;
++    return 0;
++}
++
+ int main() {
+     opts.log = 1;
+     opts.debug = 255;
+@@ -755,6 +820,7 @@ int main() {
+               "test post-processing cc errors are exported as ad_ccerr2");
+     TEST_FUNC(test_get_adapter_ccerrs(),
+               "test pre-processing cc errors are exported as ad_ccerr");
++    TEST_FUNC(test_fixed_feeds(), "fixed satellite feeds");
+ 
+     return 0;
+ }

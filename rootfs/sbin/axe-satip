@@ -29,28 +29,82 @@ running() {
     esac
     return 1
 }
+drivers_idle() {
+    grep -q '^enabled=0 ' /proc/axe_sec && grep -q '^0 0 0 ' /proc/axe_live
+}
+drivers_healthy() {
+    grep -q '^enabled=1 ' /proc/axe_sec && grep -q '^1 0 ' /proc/axe_live
+}
 live_stop() {
     /sbin/axe-playlist stop || echo 'Playlist stop failed' >&2
     [ -e "$state/live" ] || return 0
-    echo off > /proc/axe_sec || return 1
-    echo 0 > /proc/axe_live || return 1
+    stop_failed=0
+    echo off > /proc/axe_sec || stop_failed=1
+    echo 0 > /proc/axe_live || stop_failed=1
+    if ! drivers_idle || [ "$stop_failed" != 0 ]; then
+        echo 'SEC/LIVE shutdown incomplete; retry stop' >&2
+        return 1
+    fi
     rm -f "$state/live"
 }
 case ${1:-} in
-stop|restart|start|autostart|live)
+stop|recover|restart|start|autostart|live|board)
     exec 8>"$state/control.lock"
-    flock -n 8 || { echo "Service control busy" >&2; exit 1; }
+    if ! flock -n 8; then
+        if [ "$1" != stop ] || [ "${2:-}" != --wait ]; then
+            echo "Service control busy" >&2
+            exit 1
+        fi
+        echo 'Waiting for service control...' >&2
+        flock 8
+    fi
     if [ "$1" = autostart ]; then
         [ ! -e "$state/manual" ] || exit 0
     fi
-    if [ "$1" != stop ]; then
+    if [ "$1" = recover ]; then
+        # reboot/halt hold this lock through axe-power's delayed reset.
+        exec 7>/var/run/axe-nand.lock
+        flock -n 7 || { echo 'Shutdown or NAND operation busy' >&2; exit 1; }
+        [ -e "$state/shutdown" ] || { echo 'No shutdown to recover' >&2; exit 1; }
+    elif [ "$1" != stop ]; then
         [ -d "$state/started" ] && [ ! -e "$state/shutdown" ] || exit 1
-        "$0" check
+        if [ "$1" = board ]; then
+            [ "$(setting MINISATIP)" = no ] && ! pidof minisatip >/dev/null || {
+                echo 'Set MINISATIP="no" and stop minisatip first' >&2
+                exit 1
+            }
+            MINISATIP_OPTS=$(setting MINISATIP_OPTS)
+            . /bin/axe-unicable
+            read_quad_unicable
+            case "${2:-}" in
+                "") ;;
+                per-fe)
+                    [ -n "$quad_unicable" ] || exit 1
+                    quad_slots="fe:$quad_slots" ;;
+                *) exit 1 ;;
+            esac
+            drivers_idle || exit 1
+        else
+            "$0" check
+        fi
+    fi
+    if grep -qs '^board$' "$state/mini"; then
+        grep -q '^1 0 0 ' /proc/axe_live &&
+            grep -qx 0 /sys/module/idl4k_nim/parameters/open_mask || {
+                echo 'Close native DVB feeds and frontend writers first' >&2
+                exit 1
+            }
     fi
     [ "$1" = autostart ] || touch "$state/manual"
     if running; then
-        case "$1" in start|autostart) echo "Already running pid=$pid"; exit 0 ;; esac
-        kill "$pid"
+        case "$1" in
+            start|autostart)
+                drivers_healthy || { echo "Degraded SEC/LIVE pid=$pid" >&2; exit 1; }
+                echo "Already running pid=$pid"
+                exit 0 ;;
+        esac
+        # A daemon exiting between the PID check and TERM needs no signal.
+        if ! kill "$pid" && running; then exit 1; fi
         for i in 1 2 3 4 5; do
             running || break
             sleep 1
@@ -59,24 +113,42 @@ stop|restart|start|autostart|live)
     fi
     live_stop
     echo stopped > "$state/mini"
+    if [ "$1" = recover ]; then
+        rm -f "$state/shutdown"
+        exit 0
+    fi
     [ "$1" != stop ] || exit 0
-    [ "$(setting MINISATIP)" = yes ] || { echo disabled > "$state/mini"; exit 0; }
-    # A configured SAT>IP service needs both SEC and the live TS path.
-    MINISATIP_OPTS=$(setting MINISATIP_OPTS)
-    . /bin/axe-unicable
-    read_quad_unicable
-    grep -q '^enabled=0 ' /proc/axe_sec || exit 1
-    grep -q '^0 0 0 ' /proc/axe_live || exit 1
+    if [ "$1" != board ]; then
+        [ "$(setting MINISATIP)" = yes ] || { echo disabled > "$state/mini"; exit 0; }
+        MINISATIP_OPTS=$(setting MINISATIP_OPTS)
+        . /bin/axe-unicable
+        read_quad_unicable
+    fi
+    drivers_idle || exit 1
+    if [ "$quad_slots" = quattro ]; then
+        case "$(setting QUATTRO_PLANE_PM)" in
+            yes) quad_slots=quattro-pm ;;
+            no|'') ;;
+            *) echo "Invalid QUATTRO_PLANE_PM" >&2; exit 1 ;;
+        esac
+    fi
     touch "$state/live"
     trap 'live_stop' EXIT
     echo "$quad_slots" > /proc/axe_sec
     echo 1 > /proc/axe_live
+    if [ "$1" = board ]; then
+        drivers_healthy || exit 1
+        echo board > "$state/mini"
+        trap - EXIT
+        exit 0
+    fi
     # Do not keep the SSH channel or the control lock open in the daemon.
     setsid "$0" run 8>&- </dev/null >"$state/mini.log" 2>&1 &
     for i in 1 2 3 4 5; do
         sleep 1
         if running; then
             trap - EXIT
+            drivers_healthy || { echo "Degraded SEC/LIVE pid=$pid" >&2; exit 1; }
             cat "$state/mini"
             address=$(sed -n 's/^launch pid=[0-9]* address=\([^ ]*\) .*/\1/p' "$state/mini")
             /sbin/axe-playlist start "$address" "$quad_playlist" 8>&- ||
@@ -95,11 +167,16 @@ status)
     fi
     for service in nfs mini; do
         printf '%s: ' "$service"
-        if [ "$service" = mini ] && grep -qs '^launch ' "$state/mini" && ! running; then
-            echo exited
-        else
-            cat "$state/$service" 2>/dev/null || echo inactive
+        if [ "$service" = mini ] && grep -qs '^launch ' "$state/mini"; then
+            if ! running; then
+                echo exited
+                continue
+            elif ! drivers_healthy; then
+                echo "degraded SEC/LIVE pid=$pid"
+                continue
+            fi
         fi
+        cat "$state/$service" 2>/dev/null || echo inactive
     done
     exit 0 ;;
 boot)
@@ -181,14 +258,18 @@ run|check)
     enabled=$(setting MINISATIP)
     case "$enabled" in
         yes) ;;
-        no|'') echo disabled > "$state/mini"; exit 0 ;;
+        no|'')
+            # A preflight must not discard the PID needed by restart.
+            if [ "$1" = check ]; then echo disabled; else echo disabled > "$state/mini"; fi
+            exit 0 ;;
         *) exit 1 ;;
     esac
     MINISATIP_OPTS=$(setting MINISATIP_OPTS)
     . /bin/axe-unicable
     read_quad_unicable || { echo 'Invalid quad configuration'; exit 1; }
-    set -- "$1" -f -g -G -1 0 -e 0-3
-    [ -z "$quad_unicable" ] || set -- "$@" -S 1-3:0
+    set -- "$1" -f -g -G -1 0 -e "$quad_adapters"
+    [ -z "$quad_sources" ] || set -- "$@" -A "$quad_sources"
+    [ -z "$quad_unicable" ] || set -- "$@" -S "$quad_slaves"
     [ "$quad_satip_tcp" = no ] || set -- "$@" --satip-tcp
     [ -z "$quad_dvbapi" ] || set -- "$@" -o "$quad_dvbapi"
     [ -z "$quad_playlist" ] || set -- "$@" -p "$quad_playlist"

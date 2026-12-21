@@ -5,11 +5,15 @@ read_quad_unicable() {
     quad_threshold=
     quad_buffer=
     quad_multiplier=
-    quad_timing='*:30-108-30-30-30-500'
+    quad_timing=
     quad_mode=direct
+    quad_adapters=
+    quad_sources=
     quad_satip_tcp=no
     quad_has_pin=no
     quad_unicable=
+    quad_input=
+    quad_slaves=
     quad_slots=
     quad_variable_if=no
 
@@ -29,11 +33,27 @@ read_quad_unicable() {
         [ "$#" -ge 2 ] || { echo "Missing value for $1" >&2; return 1; }
         case "$2" in ''|-*) echo "Missing value for $1" >&2; return 1 ;; esac
         case "$1" in
+            -e|--enable-adapters)
+                [ -z "$quad_adapters" ] || return 1
+                quad_adapters=$2 ;;
+            -A|--virtual-diseqc)
+                [ -z "$quad_sources" ] || return 1
+                quad_sources=$2 ;;
             -o) quad_dvbapi=$2 ;;
             -p) quad_playlist=$2 ;;
             -H) quad_threshold=$2 ;;
             -b) quad_buffer=$2 ;;
-            -q) quad_timing=$2 ;;
+            -q) quad_timing=${quad_timing:+$quad_timing,}$2 ;;
+            --scr-input|-S)
+                [ -z "$quad_input" ] || { echo 'Duplicate SCR input' >&2; return 1; }
+                case "$1:$2" in
+                    --scr-input:[1-4]) quad_input=$2 ;;
+                    -S:1-3:0|-S:1:0,2:0,3:0) quad_input=1 ;;
+                    -S:0:1,2-3:1|-S:0:1,2:1,3:1) quad_input=2 ;;
+                    -S:0-1:2,3:2|-S:0:2,1:2,3:2) quad_input=3 ;;
+                    -S:0-2:3|-S:0:3,1:3,2:3) quad_input=4 ;;
+                    *) echo 'Expected --scr-input 1..4 or one shared -S master' >&2; return 1 ;;
+                esac ;;
             -M)
                 case "$2" in
                     *:*-*) quad_multiplier=$2 ;;
@@ -48,16 +68,44 @@ read_quad_unicable() {
         esac
         shift 2
     done
+    quad_timing=${quad_timing:-'*:30-108-30-30-30-500'}
+    if [ -n "$quad_adapters$quad_sources" ]; then
+        [ "$quad_mode" = direct ] || { echo 'Adapter mapping requires direct inputs' >&2; return 1; }
+        # Fixed LNB feeds: every enabled input has exactly one source.
+        # Client src is one-based; minisatip -A and -e are zero-based.
+        case "$quad_adapters$quad_sources" in *[!0-9,:-]*) return 1 ;; esac
+        awk -v list="${quad_adapters:-0-3}" -v map="$quad_sources" 'BEGIN {
+            n = split(list, parts, ",")
+            for (i = 1; i <= n; i++) {
+                if (parts[i] !~ /^[0-3](-[0-3])?$/) exit 1
+                m = split(parts[i], span, "-")
+                if (span[1] > span[m]) exit 1
+                for (j = span[1]; j <= span[m]; j++)
+                    if (enabled[j]++) exit 1
+            }
+            if (map == "") exit 0
+            n = split(map, parts, ",")
+            for (i = 1; i <= n; i++) {
+                if (parts[i] !~ /^(0|[1-9]|[1-5][0-9]|6[0-3]):[0-3]:0$/) exit 1
+                split(parts[i], entry, ":")
+                if (!enabled[entry[2]] || mapped[entry[2]]++) exit 1
+            }
+            for (j in enabled) if (!mapped[j]) exit 1
+        }' || { echo 'Invalid -e or fixed LNB source map' >&2; return 1; }
+    fi
+    quad_adapters=${quad_adapters:-0-3}
     if [ "${AXE_TEST_JESS:-}" = 1 ]; then
         [ -f /etc/axe-usb-test ] && [ -n "$quad_unicable" ] || return 1
         quad_mode=-j
     fi
     if [ -z "$quad_unicable" ]; then
+        [ -z "$quad_input" ] || { echo 'SCR input requires -u or -j' >&2; return 1; }
         quad_slots=$quad_mode
         return 0
     fi
     quad_rest=$quad_unicable
     quad_seen=' '
+    quad_centers=' '
     for quad_adapter in 0 1 2 3; do
         quad_pair=${quad_rest%%,*}
         case "$quad_pair" in "$quad_adapter":*) ;; *) return 1 ;; esac
@@ -87,6 +135,10 @@ read_quad_unicable() {
         [ "$quad_freq" -ge 950 ] && [ "$quad_freq" -le 2150 ] || return 1
         case "$quad_seen" in *" $quad_slot "*) return 1 ;; esac
         quad_seen="$quad_seen$quad_slot "
+        case "$quad_centers" in
+            *" $quad_freq "*) echo "Duplicate user-band center: $quad_freq MHz" >&2; return 1 ;;
+        esac
+        quad_centers="$quad_centers$quad_freq "
         quad_slots="${quad_slots:+$quad_slots,}$quad_slot"
         if [ "$quad_adapter" = 3 ]; then
             [ "$quad_rest" = "$quad_pair" ] || return 1
@@ -96,6 +148,15 @@ read_quad_unicable() {
         fi
     done
     if [ "$quad_mode" = -j ]; then quad_slots="jess:$quad_slots"; fi
+    # External connector numbers start at 1, minisatip adapter IDs at 0.
+    quad_input=${quad_input:-1}
+    case "$quad_input" in
+        1) quad_slaves=1-3:0 ;;
+        2) quad_slaves=0:1,2-3:1 ;;
+        3) quad_slaves=0-1:2,3:2 ;;
+        4) quad_slaves=0-2:3 ;;
+    esac
+    if [ "$quad_input" != 1 ]; then quad_slots="lnb$quad_input:$quad_slots"; fi
     if [ "$quad_unicable" != 0:0-1210,1:1-1420,2:2-1680,3:3-2040 ]; then
         quad_variable_if=yes
     fi
