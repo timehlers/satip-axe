@@ -128,7 +128,7 @@ test ! -d pending
 test -f run/health-scanned
 sh script --alerts > alerts
 grep -q '^NAND last_scan=.* fw1 CRITICAL' alerts
-test "$(wc -l < alerts)" = 1
+grep -q 'Do not boot this slot' alerts
 sh script --show > report
 grep -q 'fw2 OK corrected=0 failed=0' report
 grep -q 'data OK corrected=0 failed=0' report
@@ -200,3 +200,20 @@ rm stale
 sed -i '4d' data/nand-health
 if sh script --login | grep -q '^NAND OK'; then exit 1; fi
 echo 'PASS login-only NAND summary for complete clean reports'
+sed -i '2s/corrected=0 failed=0 status=OK/corrected=374 failed=1 status=CRITICAL/' data/nand-health
+echo '/dev/mtd4ro bad_blocks=0 corrected=13 failed=0 blocks=2 status=WARNING' >> data/nand-health
+sh script --login > login
+grep -q 'Do not boot this slot' login
+grep -q 'Inspect: axe-nand pages data' login
+grep -q 'If confirmed by a new check: axe-nand repair data' login
+grep -q 'remounts /mnt/data read-only until reboot' login
+if grep -q 'repair fw1' login; then exit 1; fi
+sed -i '4s/failed=0 blocks=2 status=WARNING/failed=1 blocks=2 status=CRITICAL/' data/nand-health
+sh script --login > login
+grep -q 'Do not refresh' login
+if grep -q 'repair data' login; then exit 1; fi
+status=0
+manual_check > result
+grep -q '^data: /dev/mtd4ro' result
+grep -q 'Optional: axe-nand repair data' result
+echo 'PASS per-partition guidance for historical and manual checks'

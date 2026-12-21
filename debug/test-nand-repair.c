@@ -402,6 +402,12 @@ int main(void)
     assert(!scan(100, 0, 0, &p, NULL) && !critical(&p) && !p.bits);
     struct data_block plan[DATA_BLOCKS] = {0};
     data = marker = rw = 1;
+    char *pages[] = {"axe-nand", "pages", "data", NULL};
+    char *verify[] = {"axe-nand", "verify", "data", NULL};
+    corrected = BLOCK+PAGE;
+    assert(!unused_main(3, pages));
+    assert(unused_main(3, verify) == 2);
+    assert(!remounts && erases == 1 && rw);
     failed = DATA-PAGE;
     assert(scan_data(100, 0, NULL) == 1 && erases == 1);
     failed = 0;

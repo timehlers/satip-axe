@@ -68,23 +68,33 @@ show() {
                     msg=""
                     if (s[2]!="OK") {
                         hint=1
-                        msg=NR==4 ? "Inspect: axe-nand pages" : "Verify: axe-nand verify " label
+                        msg=NR==4 ? "Inspect: axe-nand pages data" : "Verify: axe-nand verify " label
                     }
                     print "  " label, s[2], $3, $4, msg
-                    next
+                    if (!login) next
+                } else if (mode=="check") {
+                    print label ": " $0
+                } else {
+                    print (FILENAME==manual ? "NAND manual last_scan=" : "NAND last_scan=") stamp, label, s[2], $3, $4
                 }
-                msg=""
-                if (NR==4 && s[2]=="WARNING")
-                    msg="Back up /mnt/data externally first; stable power required: axe-nand repair data (reboot required)."
+                if (s[2]=="OK") next
+                if (login) hint=1
+                if (NR==4 && s[2]=="WARNING" && $4=="failed=0") {
+                    if (!historical) print "    Inspect: axe-nand pages data"
+                    print "    Back up /mnt/data externally first. Verify recovery access and stable power."
+                    print "    " (historical ? "If confirmed by a new check: " : "Optional: ") "axe-nand repair data (reboot required)"
+                    print "    After confirmation it remounts /mnt/data read-only until reboot."
+                }
                 else if (NR==4 && s[2]!="OK")
-                    msg="Back up /mnt/data; inspect axe-nand pages. Do not refresh."
-                else if (s[2]=="CRITICAL")
-                    msg="Check slot before use; reinstall only from a verified image."
-                else if (s[2]=="WARNING")
-                    msg="ECC corrected. Verify: axe-nand verify " label "; manual refresh: axe-nand repair " label
+                    print "    Back up /mnt/data; inspect axe-nand pages data. Do not refresh."
+                else if (s[2]=="CRITICAL") {
+                    if (!historical) print "    Verify: axe-nand verify " label
+                    print "    Do not boot this slot until verified. Replacement from a verified image may be required."
+                }
+                else if (s[2]=="WARNING" && !historical)
+                    print "    Verify: axe-nand verify " label "; optional refresh: axe-nand repair " label
                 else if (s[2]=="TAIL")
-                    msg="Outside image; no refresh."
-                print (FILENAME==manual ? "NAND manual last_scan=" : "NAND last_scan=") stamp, label, s[2], $3, $4, msg
+                    print "    Outside image; no refresh."
             }
             END {
                 if (login && NR==4 && healthy==3) {
@@ -136,7 +146,7 @@ if [ "$manual" = 1 ]; then
     { echo "$stamp" && cat "$result"; } > "$run/manual-new" || exit 2
     mv "$run/manual-new" "$run/manual-report"
     rm -f "$run/rechecking"
-    cat "$result"
+    show check
     exit "$rc"
 fi
 today=boot

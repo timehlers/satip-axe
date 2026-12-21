@@ -169,8 +169,8 @@ static int scan(int fd, int slot, int pages, struct plan *p, uint8_t *copy)
             p->bits += bits;
             p->errors += errors;
             if (pages && (bits || errors))
-                printf("%s NAND=0x%08x partition=0x%08x logical=0x%08x region=%s corrected=%u failed=%u\n",
-                       paths[slot], 0x420000 + slot*SLOT + pos, pos, logical,
+                printf("fw%d %s NAND=0x%08x partition=0x%08x logical=0x%08x region=%s corrected=%u failed=%u\n",
+                       slot+1, paths[slot], 0x420000 + slot*SLOT + pos, pos, logical,
                        !p->header ? "unknown" : !logical ? "header+payload" :
                        !left ? "tail" : left < PAGE ? "payload+tail" : "payload", bits, errors);
             if (errors) p->failed[i] |= UINT64_C(1) << j;
@@ -284,6 +284,9 @@ static int verify_slot_reads(int fd, int slot)
     report(slot, &p);
     if (p.bad || p.errors || !p.valid) {
         fprintf(stderr, "Cannot compare: bad blocks, failed ECC or invalid firmware baseline.\n");
+        if (!p.valid || p.image_errors)
+            fprintf(stderr, "Do not boot FW%d. ECC refresh cannot restore this image. "
+                    "Use a verified replacement image and a known recovery path.\n", slot+1);
         rc = 1;
         goto done;
     }
@@ -620,6 +623,14 @@ struct data_block {
     int marker;
 };
 
+static void data_advice(void)
+{
+    puts("Optional ECC refresh: axe-nand repair data\n"
+         "Verify an external backup, recovery access and stable power. Stop users of /mnt/data.\n"
+         "After confirmation, repair remounts /mnt/data read-only and checks three reads before writing.\n"
+         "No manual remount needed. Reboot required after maintenance.");
+}
+
 static int scan_data(int fd, int pages, struct data_block *plan)
 {
     struct mtd_info_user m;
@@ -653,7 +664,7 @@ static int scan_data(int fd, int pages, struct data_block *plan)
             if (bits || errors) {
                 affected = 1;
                 if (pages)
-                    printf("/dev/mtd4ro partition=0x%08llx corrected=%u failed=%u\n",
+                    printf("data /dev/mtd4ro partition=0x%08llx corrected=%u failed=%u\n",
                            pos+j, bits, errors);
             }
             corrected += bits;
@@ -668,8 +679,11 @@ static int scan_data(int fd, int pages, struct data_block *plan)
             b->mask = mask;
         }
     }
+    if (pages) printf("data ");
     printf("/dev/mtd4ro bad_blocks=%u corrected=%u failed=%u blocks=%u status=%s\n",
            bad, corrected, failed, blocks, failed ? "CRITICAL" : corrected ? "WARNING" : "OK");
+    if (pages && failed) puts("Uncorrectable data errors. Back up /mnt/data. Do not refresh.");
+    else if (pages && corrected && !plan) data_advice();
     return failed ? 1 : 0;
 }
 
@@ -783,11 +797,12 @@ int main(int argc, char **argv)
     if (argc == 1 || (argc == 2 && (!strcmp(argv[1], "--help") || !strcmp(argv[1], "-h")))) {
         puts("Usage: axe-nand COMMAND\n"
              "  check                   Read NAND health; update login report in RAM only\n"
-             "  pages                   Read page details\n"
+             "  pages [fw1|fw2|data]    Read page details for all partitions or just one\n"
              "  verify fw1|fw2|data     Read only; data requires a read-only mount\n"
              "  preflight               Check maintenance prerequisites without scanning or writing\n"
              "  test-watchdog           Confirm pause and resume without writing NAND (interactive)\n"
              "  repair fw1|fw2|data [--pause-watchdog]   Experimental ECC refresh after confirmation\n"
+             "Data repair automatically remounts /mnt/data read-only until reboot.\n"
              "The option pauses only the AXE runtime watchdog per block and restores it automatically.\n"
              "Verify external backups, recovery access and stable power first.\n"
              "Use axe-status and axe-nand preflight. Never kill the watchdog feeder.");
@@ -811,13 +826,26 @@ int main(int argc, char **argv)
     if (argc == 3 && !strcmp(argv[1], "verify") && !strcmp(argv[2], "data")) {
         static struct data_block plan[DATA_BLOCKS];
         if (nand_lock() < 0) return 2;
-        if (data_mount() != 1) {
-            fprintf(stderr, "Requires /mnt/data mounted read-only. No remount performed.\n");
+        int mounted = data_mount();
+        if (mounted != 1) {
+            if (mounted < 0)
+                fprintf(stderr, "Cannot identify a unique NAND data mount. Check axe-status. No changes.\n");
+            else {
+                puts("Verification needs a read-only filesystem for three stable reads. No changes made.\n"
+                     "Inspect without remounting: axe-nand pages data");
+                data_advice();
+            }
             return 2;
         }
         int fd = open("/dev/mtd4ro", O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
         if (fd < 0) { perror("/dev/mtd4ro"); return 2; }
-        return data_plan(fd, plan);
+        int rc = data_plan(fd, plan);
+        if (!rc) {
+            for (unsigned i = 0; i < DATA_BLOCKS; i++)
+                if (plan[i].mask) { data_advice(); return 0; }
+            puts("No data blocks need refreshing.");
+        } else if (rc == 2) puts("Data verification incomplete. Do not refresh.");
+        return rc;
     }
     if (argc == 3 && !strcmp(argv[1], "verify") &&
         (!strcmp(argv[2], "fw1") || !strcmp(argv[2], "fw2"))) {
@@ -836,7 +864,15 @@ int main(int argc, char **argv)
         perror("Cannot start NAND health check");
         return 2;
     }
-    if (fixing || (argc == 2 && (!strcmp(argv[1], "check-raw") || !strcmp(argv[1], "pages")))) {
+    int pages = (argc == 2 || argc == 3) && !strcmp(argv[1], "pages");
+    int selected = -1;
+    if (pages && argc == 3) {
+        if (!strcmp(argv[2], "fw1")) selected = 0;
+        else if (!strcmp(argv[2], "fw2")) selected = 1;
+        else if (!strcmp(argv[2], "data")) selected = 2;
+        else { fprintf(stderr, "Usage: axe-nand pages [fw1|fw2|data]\n"); return 2; }
+    }
+    if (fixing || pages || (argc == 2 && !strcmp(argv[1], "check-raw"))) {
         int lock = nand_lock();
         if (lock < 0) return 2;
         if (fixing) {
@@ -885,8 +921,9 @@ int main(int argc, char **argv)
             perror("Cannot update health report");
             return 2;
         }
-        int pages = !strcmp(argv[1], "pages"), rc = 0;
+        int rc = 0;
         for (int i = 0; i < 2; i++) {
+            if (selected >= 0 && selected != i) continue;
             struct plan p;
             int fd = open(paths[i], O_RDONLY | O_NOFOLLOW);
             if (fd < 0 || scan(fd, i, pages, &p, NULL)) {
@@ -894,9 +931,17 @@ int main(int argc, char **argv)
                 return 2;
             }
             close(fd);
+            if (pages) printf("fw%d ", i+1);
             report(i, &p);
+            if (pages && (p.blocks || p.errors || !p.valid)) {
+                printf("Verify: axe-nand verify fw%d\n", i+1);
+                if (critical(&p)) puts("Do not boot this slot until verified. Replacement may be required.");
+                else if (!p.bad && !p.errors && p.blocks)
+                    printf("After verification and backup: axe-nand repair fw%d\n", i+1);
+            }
             if (!p.valid || p.errors) rc = 1;
         }
+        if (selected == 0 || selected == 1) return rc;
         int fd = open("/dev/mtd4ro", O_RDONLY | O_NOFOLLOW);
         int data = scan_data(fd, pages, NULL);
         if (fd >= 0) close(fd);

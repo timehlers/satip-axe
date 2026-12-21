@@ -81,7 +81,11 @@ once data is writable and time is synchronized.
 
 Manual `axe-nand check` updates the login and status report in RAM until
 the next full scan or reboot. It does not write NAND or reset the automatic
-schedule. `axe-nand pages` only prints diagnostics. Exit codes: 0 no critical errors (check
+schedule. `axe-nand pages [fw1|fw2|data]` prints diagnostics without
+remounting anything. Use `axe-nand pages data` to inspect a live data
+partition. Unlike `verify data`, `repair data` handles the read-only
+remount after confirmation and leaves it in place until reboot.
+Exit codes: 0 no critical errors (check
 for corrected bits), 1 complete with
 uncorrectable ECC or image errors, 2 incomplete or already running.
 
