@@ -16,7 +16,8 @@ receiver powered the LNB. This was not a controlled temperature test.
   Run 2 had one client and one regular DMA gap on FE2. Runs 3-6 had
   neither, without restarting minisatip. Evidence: kwq0e78h, s34o9l7r.
 - Jalle19 on the same receiver: the first run had one client gap on
-  FE2 (+2.0 s) and three on FE1 (+4.6 s). Only run 1 is documented here.
+  FE2 (+2.0 s) and three on FE1 (+4.6 s). Run 2 had two on FE2
+  (+1.3 s, ZDF). Runs 3-6 had no client gaps, as on RC20.
   Evidence: o1xyjk1c. The HTTP test cannot verify standby or DMA counters.
 - For a client-only comparison on either firmware, run
   `python3 -u debug/axe-2134-http.py HOST` immediately after boot.
