@@ -1,4 +1,4 @@
-# AXE 20 - template only. Not installed automatically.
+# AXE 20 - installed only when sysconfig/config is absent.
 CFGVER="20"
 HOSTNAME="satip-axe"
 IPV4="dhcp"
@@ -13,14 +13,15 @@ ETH_TXQUEUELEN="2000"
 DROPBEAR="yes"
 # STV6120 baseband gain (legacy spelling, 0..16 dB in 2 dB steps)
 STV6210_BAMP="16dB"
-CROND="no"
+CROND="yes"
 # Import /etc/sysconfig/crontabs/root into RAM at boot (requires CROND).
 CRON_IMPORT="no"
 NAND_CHECK_DAYS="30"
 NFSD="no"
 #NFS_SHARE="server:/export"
-OSCAMD="no"
-MINISATIP="no"
+OSCAMD="yes"
+MINISATIP="yes"
+MINISATIP_OPTS=""
 #NFSD_HOTPLUG_EXPORT="192.168.1.0/24"
 # Run reviewed shell hooks as root, including localboot if CUSTOMD is absent.
 BOOT_HOOKS="no"

@@ -1,0 +1,53 @@
+#!/bin/sh
+# Publish complete files only. A retry must never replace a user file.
+set -eu
+umask 077
+. /bin/axe-startup
+if [ -f /etc/axe-firstboot-ram ] && [ -f /etc/axe-usb-test ]; then
+    grep -q '^tmpfs /mnt/data tmpfs rw,' /proc/mounts
+else
+    grep -q '^mtd:nand-data /mnt/data jffs2 rw,' /proc/mounts
+    p=/sys/module/axe_flex_ro/parameters
+    grep -qx Y "$p/data_rw"
+    grep -q ' errors=0$' "$p/data_stats"
+fi
+trusted_node /mnt/data
+cd /mnt/data
+for dir in satip-axe sysconfig; do
+    [ ! -L "$dir" ]
+    [ -d "$dir" ] || mkdir "$dir"
+    trusted_node "$dir"
+    cd "$dir"
+done
+
+publish() {
+    [ ! -e "$2" ] && [ ! -L "$2" ] || return 1
+    tmp=$(mktemp .axe-install.XXXXXX)
+    trap 'rm -f "$tmp"' EXIT
+    cp "$1" "$tmp"
+    chmod 600 "$tmp"
+    cmp -s "$1" "$tmp"
+    sync
+    ln "$tmp" "$2"
+    rm "$tmp"
+    trap - EXIT
+    sync
+    echo "AXE installed missing sysconfig/$2"
+}
+
+case "$1" in
+    config)
+        [ ! -e config ] && [ ! -L config ]
+        awk -v mode=config -f /bin/axe-config.awk /etc/config.default >/dev/null
+        if [ -f /etc/axe-first.pub ] && [ ! -e authorized_keys ] && [ ! -L authorized_keys ]; then
+            publish /etc/axe-first.pub authorized_keys
+        fi
+        publish /etc/config.default config ;;
+    hostkey)
+        [ -f /tmp/axe-profile-ready ]
+        key=/etc/dropbear/dropbear_ed25519_host_key
+        dropbearkey -t ed25519 -f "$key" >/dev/null
+        dropbearkey -y -f "$key" >/dev/null
+        publish "$key" dropbear_ed25519_host_key ;;
+    *) exit 2 ;;
+esac

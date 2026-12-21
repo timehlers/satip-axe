@@ -9,17 +9,29 @@ if [ -e /mnt/axe-control/axe.safe ] || [ "${2:-}" = recovery ]; then
     echo 'AXE recovery: skipping NAND and custom settings'
     exit 0
 fi
-echo 'AXE config: NAND probe begin'
-if ! /sbin/axe-data probe-all; then
-    echo 'AXE fallback: NAND unavailable'
-    exit 0
+source=NAND
+if [ -e /etc/axe-firstboot-ram ]; then
+    [ -f /etc/axe-usb-test ] || exit 1
+    mount -t tmpfs -o size=4m,mode=0700,nosuid,nodev,noexec tmpfs /mnt/data
+    source=RAM
+else
+    echo 'AXE config: NAND probe begin'
+    if ! /sbin/axe-data probe-all; then
+        echo 'AXE fallback: NAND unavailable'
+        exit 0
+    fi
+    echo 'AXE config: NAND probe OK, JFFS2 mount begin'
+    if ! /sbin/axe-data mount-default; then
+        echo 'AXE fallback: JFFS2 mount failed'
+        exit 0
+    fi
 fi
-echo 'AXE config: NAND probe OK, JFFS2 mount begin'
-if ! /sbin/axe-data mount-default; then
-    echo 'AXE fallback: JFFS2 mount failed'
-    exit 0
+echo "AXE config: $source mounted, reading settings"
+[ ! -L /mnt/data/satip-axe ] && [ ! -L /mnt/data/satip-axe/sysconfig ] || exit 1
+if [ ! -e /etc/sysconfig/config ] && [ ! -L /etc/sysconfig/config ]; then
+    /bin/axe-firstboot config || echo 'AXE default configuration unavailable'
 fi
-echo 'AXE config: JFFS2 mounted, reading settings'
+[ -d /etc/sysconfig ] || exit 0
 cd /etc/sysconfig || exit 0
 usb=/mnt/axe-control
 active=/etc/axe-active.config
@@ -43,7 +55,6 @@ load_config() {
     awk -v mode=config -f /bin/axe-config.awk "$@" > /tmp/axe-settings
 }
 umask 077
-source=NAND
 if [ -f "$usb/axe.config" ]; then
     if load_config "$usb/axe.config" USB; then
         source=USB
@@ -51,7 +62,7 @@ if [ -f "$usb/axe.config" ]; then
         echo 'AXE USB config rejected, trying NAND'
     fi
 fi
-if [ "$source" = NAND ] && ! load_config config NAND; then
+if [ "$source" != USB ] && ! load_config config "$source"; then
     rm -f "$active" /tmp/axe-text
     echo 'AXE fallback: invalid config, trying DHCP'
     exit 0
@@ -60,7 +71,7 @@ rm -f /tmp/axe-text
 read -r name gateway early late < /tmp/axe-settings
 hostname "$name"
 
-if awk -v mode=dns -f /bin/axe-config.awk resolv.conf > /tmp/axe-dns; then
+if [ -f resolv.conf ] && awk -v mode=dns -f /bin/axe-config.awk resolv.conf > /tmp/axe-dns; then
     cp /tmp/axe-dns /etc/resolv.conf
 else
     echo 'AXE no static DNS'

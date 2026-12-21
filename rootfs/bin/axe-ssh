@@ -7,7 +7,9 @@ usb=/mnt/axe-control
 cfg=/etc/sysconfig
 auth=/root/.ssh/authorized_keys
 nand=no
-if grep -Eq '^mtd:nand-data /mnt/data jffs2 r[ow],' /proc/mounts &&
+if { grep -Eq '^mtd:nand-data /mnt/data jffs2 r[ow],' /proc/mounts ||
+     { [ -f /etc/axe-usb-test ] && [ -f /etc/axe-firstboot-ram ] &&
+       grep -q '^tmpfs /mnt/data tmpfs rw,' /proc/mounts; }; } &&
    [ ! -e "$usb/axe.safe" ] && [ ! -L /mnt/data/satip-axe ] &&
    [ ! -L /mnt/data/satip-axe/sysconfig ]; then
     nand=yes
@@ -22,8 +24,18 @@ trusted() {
     [ "$nand" = yes ] && [ -f "$1" ] && [ -s "$1" ] && [ ! -L "$1" ] &&
     [ "$(stat -c %u "$1")" = 0 ] && [ "$((0$(stat -c %a "$1") & 022))" = 0 ]
 }
+mkdir -p /etc/dropbear
+if [ "$nand" = yes ] && [ -f /tmp/axe-profile-ready ]; then
+    missing=yes
+    for file in "$cfg"/dropbear_*_host_key; do
+        if [ -e "$file" ] || [ -L "$file" ]; then missing=no; fi
+    done
+    if [ "$missing" = yes ]; then
+        /bin/axe-firstboot hostkey || echo 'AXE SSH: cannot install host key'
+    fi
+fi
 if trusted "$cfg/authorized_keys" && cp "$cfg/authorized_keys" "$auth"; then
-    echo 'AXE SSH: NAND authorized_keys'
+    echo 'AXE SSH: sysconfig authorized_keys'
 elif grep -q ' /mnt/axe-control vfat ' /proc/mounts && [ -s "$usb/axe.pub" ]; then
     cp "$usb/axe.pub" "$auth"
     echo 'AXE SSH: USB authorized_keys'
@@ -32,14 +44,13 @@ else
     exit 1
 fi
 chmod 600 "$auth"
-mkdir -p /etc/dropbear
 set --
 for type in ed25519 ecdsa rsa; do
     file=dropbear_${type}_host_key
     dst=/etc/dropbear/$file
     if trusted "$cfg/$file" && [ "$(stat -c %a "$cfg/$file")" = 600 ] &&
        cp "$cfg/$file" "$dst" && chmod 600 "$dst" && dropbearkey -y -f "$dst"; then
-        echo "AXE SSH: NAND $file"
+        echo "AXE SSH: sysconfig $file"
         set -- "$@" -r "$dst"
     fi
 done

@@ -1,0 +1,84 @@
+#!/bin/sh
+# Run the installed boot scripts against disposable paths, never real MTD.
+set -eu
+cd "$(dirname "$0")/.."
+t=$(mktemp -d)
+trap 'rm -rf "$t"' EXIT
+mkdir -p "$t"/etc "$t"/bin "$t"/tmp "$t"/proc "$t"/mnt/data "$t"/params
+cfg=$t/mnt/data/satip-axe/sysconfig
+ln -s "$cfg" "$t/etc/sysconfig"
+cp rootfs/etc/config.default "$t/etc/"
+cp rootfs/bin/axe-config.awk "$t/bin/"
+for file in axe-config axe-firstboot axe-startup axe-ssh; do
+    sed -e "s|/sys/module/axe_flex_ro/parameters|$t/params|g" \
+        -e "s|/proc/mounts|$t/proc/mounts|g" \
+        -e "s|/bin/axe-|$t/bin/axe-|g;s|/sbin/axe-data|true|g" \
+        -e "s|/bin/dropbear |/bin/echo |g;s|/root/.ssh|$t/auth|g" \
+        -e "s|/etc/|$t/etc/|g;s|/mnt/|$t/mnt/|g" \
+        -e "s| /tmp/axe-| $t/tmp/axe-|g;s|^hostname |: |" \
+        -e "s|^export PATH=.*|export PATH=$t/bin:/usr/bin:/bin|" \
+        -e "/stat -c %u/s| = 0 ]| = $(id -u) ]|" \
+        rootfs/bin/"$file" > "$t/bin/$file"
+    chmod +x "$t/bin/$file"
+done
+mkdir "$t/auth"
+export PATH="$t/bin:/usr/bin:/bin"
+printf '%s\n' '#!/bin/sh' 'case "$1" in -t) echo TEST > "$4";; -y) grep -qx TEST "$3";; esac' > "$t/bin/dropbearkey"
+printf '%s\n' '#!/bin/sh' 'exit 0' > "$t/bin/sync"
+chmod +x "$t/bin/dropbearkey" "$t/bin/sync"
+boot() {
+    rm -f "$t/tmp/axe-profile-ready" "$t/tmp/axe-config-source"
+    "$t/bin/axe-config" usb-ready "$@"
+}
+mounts() { echo "$1 $t/mnt/data $2 $3,nosuid 0 0" > "$t/proc/mounts"; }
+echo Y > "$t/params/data_rw"
+echo 'reads=2 errors=0' > "$t/params/data_stats"
+mounts mtd:nand-data jffs2 rw
+boot recovery
+test ! -e "$cfg"
+mounts mtd:nand-data jffs2 ro
+boot
+test ! -e "$cfg"
+mounts mtd:nand-data jffs2 rw
+echo 'reads=2 errors=1' > "$t/params/data_stats"
+boot
+test ! -e "$cfg"
+echo 'reads=2 errors=0' > "$t/params/data_stats"
+boot
+cmp "$cfg/config" rootfs/etc/config.default
+grep -qx 'NAND 20' "$t/tmp/axe-config-source"
+test "$(stat -c %a "$cfg/config")" = 600
+if "$t/bin/axe-ssh"; then exit 1; fi
+key=$cfg/dropbear_ed25519_host_key
+grep -qx TEST "$key"
+test "$(stat -c %a "$key")" = 600
+echo existing > "$cfg/authorized_keys"
+echo different > "$t/etc/axe-first.pub"
+rm "$cfg/config"
+touch "$cfg/.axe-install.partial"
+boot
+grep -qx existing "$cfg/authorized_keys"
+"$t/bin/axe-ssh" | grep -q '^-F -s '
+cmp "$cfg/authorized_keys" "$t/auth/authorized_keys"
+cp rootfs/etc/config.default.15 "$cfg/config"
+boot
+cmp rootfs/etc/config.default.15 "$cfg/config"
+grep -qx 'NAND 15' "$t/tmp/axe-config-source"
+: > "$cfg/config"
+boot
+test ! -s "$cfg/config"
+test ! -e "$t/tmp/axe-profile-ready"
+rm "$cfg/config"
+ln -s "$t/absent" "$cfg/config"
+boot
+test -L "$cfg/config"
+test ! -e "$t/absent"
+rm "$cfg/config" "$cfg/authorized_keys"
+touch "$t/etc/axe-usb-test" "$t/etc/axe-firstboot-ram"
+printf '%s\n' '#!/bin/sh' 'exit 0' > "$t/bin/mount"
+chmod +x "$t/bin/mount"
+mounts tmpfs tmpfs rw
+boot
+grep -qx 'RAM 20' "$t/tmp/axe-config-source"
+cmp "$t/etc/axe-first.pub" "$cfg/authorized_keys"
+echo 'PASS first boot, recovery, storage guards, config preservation and key handling'
