@@ -110,9 +110,10 @@ static void run(int bulk, int block, int discard)
     }
     double end = now();
     struct cpu b = cpu();
-    double pct = 100.0 / (b.total-a.total);
-    printf("%.2f Mbit/s busy=%.1f%% kernel=%.1f%% iowait=%.1f%% max_batch=%.1fms lag=%.1fms flush=%.1fms\n",
-           rounds*files*size*8e-6/(end-start), (b.busy-a.busy)*pct,
+    double pct = b.total > a.total ? 100.0 / (b.total-a.total) : 0;
+    double mbits = rounds*files*size*8e-6;
+    printf("write=%.2f total=%.2f Mbit/s busy=%.1f%% kernel=%.1f%% iowait=%.1f%% max_batch=%.1fms lag=%.1fms flush=%.1fms\n",
+           mbits/(written-start), mbits/(end-start), (b.busy-a.busy)*pct,
            (b.sys-a.sys)*pct, ((double)b.wait-a.wait)*pct,
            worst*1000, behind*1000, (end-written)*1000);
     for (int i = 0; !discard && i < files; i++) {
@@ -121,9 +122,10 @@ static void run(int bulk, int block, int discard)
     }
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
-    check(chdir("/mnt/mnt/axe-vdr-2.8.4/video"), "NFS video directory");
+    if (argc > 2) return 2;
+    check(chdir(argc == 2 ? argv[1] : "/mnt/mnt/axe-vdr-2.8.4/video"), "NFS video directory");
     struct statfs fs;
     struct statvfs space;
     check(statfs(".", &fs) || statvfs(".", &space), "filesystem");
@@ -140,10 +142,10 @@ int main(void)
     for (size_t i = 0; i < sizeof(buf); i += 256)
         check(read(random, buf+i, 256) != 256, "random data");
     close(random);
-    puts("Bulk then 4 interleaved streams at 48.128 Mbit/s; rate includes final flush.");
+    puts("Bulk then 4 interleaved streams at 48.128 Mbit/s; total includes final flush.");
     run(1, sizeof(buf), 0);
     run(0, CHUNK, 0);
     run(0, 188, 0);
-    run(0, 188, 1);
+    if (argc == 1) run(0, 188, 1);
     return 0;
 }
