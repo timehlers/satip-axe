@@ -472,7 +472,6 @@ It does not check SSH keys or test services. Keep a private external backup.
   The launcher serves the upstream files in /usr/share/minisatip/html.
   The default binary is /sbin/minisatip; pinned overrides still run in RAM.
 - OpenSSL 3.5.10 is a standalone static CLI, not a system CA bundle.
-  The boot clock service still uses BusyBox ntpd, not chronyd.
 - The STx7108 idle workaround is built into the kernel. Linux 6.12.122
   replaces the old board-specific stmmac RX changes with its upstream RX
   path. Verify Ethernet throughput and errors on hardware.
@@ -556,5 +555,8 @@ It does not check SSH keys or test services. Keep a private external backup.
   MINISATIP_OPTS (e.g. `-o 127.0.0.1:9000`). No default password is installed.
 - Set `NFS_SHARE="server:/export"` for the optional NFSv3 mount at
   `/mnt/mnt`. Without it the client mount is disabled.
-- Chrony is included for manual use. BusyBox ntpd remains the default
-  clock service; do not run both daemons simultaneously.
+- Chrony is the boot clock service. The existing `NTPD_OPTS="-p HOST"`
+  selects one IPv4 time source. Missing or disabled settings stay off.
+  The generated /etc/chrony.conf does not import legacy daemon directives.
+  Drift is saved under /etc/sysconfig/chrony on trusted writable NAND.
+  Check `chronyc tracking` and `axe-status`; do not start ntpd in parallel.

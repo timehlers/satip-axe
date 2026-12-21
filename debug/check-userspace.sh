@@ -28,7 +28,7 @@ updater_usage() {
 }
 check upgrade-fw-exec updater_usage
 check openssl-version openssl version
-for service in dropbear minisatip oscamd crond ntpd; do
+for service in dropbear minisatip oscamd crond chronyd; do
     if pidof "$service" >/dev/null; then
         echo "$service: running"
     else

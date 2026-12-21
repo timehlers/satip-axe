@@ -3,34 +3,66 @@ set -eu
 export PATH=/bin:/sbin:/usr/bin:/usr/sbin
 state=/var/run/axe-time
 
+monitor() {
+    n=0
+    while :; do
+        if /sbin/chronyc -n -h /var/run/chrony/chronyd.sock tracking 2>/dev/null |
+            awk '/^Stratum / {valid=($3>=1 && $3<=15)}
+                 /^Leap status / && $4 ~ /^(Normal|Insert|Delete)$/ {sync=1}
+                 END {exit !(valid && sync)}' &&
+            [ "$(date -u +%s)" -ge 1577836800 ]; then
+            read -r up rest < /proc/uptime
+            echo "chronyd-synced uptime=${up%.*}s" > "$state/event"
+            mv "$state/event" "$state/status"
+            if mkdir "$state/ready" 2>/dev/null; then
+                logger -t axe-time "first chronyd synchronization" || :
+            fi
+            /bin/nice -n 19 /bin/axe-nand-health </dev/null >/dev/null 2>&1 &
+            sleep 900
+        elif [ "$n" -lt 30 ]; then
+            n=$((n+1))
+            sleep 1
+        else
+            echo chronyd-unsynced > "$state/status"
+            sleep 30
+        fi
+    done
+}
+
 case "$1" in
 start)
     [ "$2" != - ] || exit 0
     mkdir -m 700 "$state"
+    mkdir -p /var/run/chrony
+    # Only use the single peer validated by axe-config.awk.
+    {
+        printf 'server %s iburst\n' "$2"
+        echo 'makestep 1 3'
+        echo 'rtcsync'
+        echo 'port 0'
+        echo 'cmdport 0'
+        drift=/etc/sysconfig/chrony
+        . /bin/axe-startup
+        if grep -q '^mtd:nand-data /mnt/data jffs2 rw,' /proc/mounts &&
+           startup_check && [ ! -L "$drift" ] &&
+           { [ -d "$drift" ] || mkdir -m 700 "$drift"; } &&
+           trusted_node "$drift" && [ ! -L "$drift/drift" ] &&
+           [ ! -L "$drift/drift.tmp" ]; then
+            echo "driftfile $drift/drift interval 86400"
+        fi
+    } > /etc/chrony.conf
     echo waiting-link > "$state/status"
     (
-        while [ "$(cat /sys/class/net/eth0/carrier 2>/dev/null)" != 1 ]; do
+        while ! ip -4 addr show dev eth0 | grep -q 'inet '; do
             sleep 1
         done
         echo waiting-ntp > "$state/status"
-        logger -t axe-time "eth0 link up, starting ntpd" || :
-        exec /usr/sbin/ntpd -n -S /bin/axe-time -p "$2"
+        if ! /sbin/chronyd -4 -f /etc/chrony.conf; then
+            echo chronyd-failed > "$state/status"
+            exit 1
+        fi
+        monitor
     ) </dev/null &
-    ;;
-step|stratum|periodic|unsync)
-    # BusyBox reports step after setting the clock, before stratum settles.
-    case "$1:${stratum:-}" in
-        step:*|stratum:[1-9]|stratum:1[0-5]|periodic:[1-9]|periodic:1[0-5])
-            read -r up rest < /proc/uptime
-            echo "$1 uptime=${up%.*}s" > "$state/event.$$"
-            mv "$state/event.$$" "$state/status"
-            if mkdir "$state/ready" 2>/dev/null; then
-                logger -t axe-time "first clock update: $1 uptime=${up%.*}s" || :
-            fi
-            /bin/nice -n 19 /bin/axe-nand-health </dev/null >/dev/null 2>&1 &
-            ;;
-        unsync:*) echo unsynced > "$state/status" ;;
-    esac
     ;;
 cron)
     if [ -d "$state" ]; then
