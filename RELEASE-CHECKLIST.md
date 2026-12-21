@@ -32,6 +32,11 @@ gates on the final image, including a cold boot and restart without TTL.
   verified standby, 40/40 ARD starts with DMA CC on. No client gaps,
   33 DMA startup events, no post-start gaps or header errors. Standby
   verified and dma_cc=N restored. Not a reproduction of the full suite.
+- [x] Stock RC16 .13 UB5 full acceptance repeat, SCR slots 4,1,2,3:
+  reopen, sharing, zapping, 540 s quad and 40/40 ARD starts passed with
+  no client CC gaps. Run 8 ended with 156 trailing bytes. The earlier
+  gap did not recur; its cause remains open. Evidence on tim-host:
+  /tmp/axe-acceptance-5748cy1_.
 
 - [x] RC15 RFAB RAM probe only (.3, SCR input 1, slots 0,3,2,1):
   5 verified standby starts and 20 alternating HTTP cycles (10 each).
