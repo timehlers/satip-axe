@@ -1,0 +1,149 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// Run on an idle receiver. No global sync, mount changes or existing files.
+#define _GNU_SOURCE
+#include <errno.h>
+#include <fcntl.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/statfs.h>
+#include <sys/statvfs.h>
+#include <time.h>
+#include <unistd.h>
+
+#define NFS_MAGIC 0x6969
+#define CHUNK (128 * 188)
+static unsigned char buf[262144];
+static char paths[4][64];
+static volatile sig_atomic_t interrupted;
+
+static void stop(int sig) { interrupted = sig; }
+
+static void cleanup(void)
+{
+    for (int i = 0; i < 4; i++)
+        if (paths[i][0] && unlink(paths[i]))
+            perror(paths[i]);
+}
+
+static void check(int failed, const char *what)
+{
+    if (failed) {
+        perror(what);
+        exit(1);
+    }
+    if (interrupted)
+        exit(128 + interrupted);
+}
+
+static double now(void)
+{
+    struct timespec ts;
+    check(clock_gettime(CLOCK_MONOTONIC, &ts), "clock");
+    return ts.tv_sec + ts.tv_nsec / 1e9;
+}
+
+struct cpu { unsigned long long busy, sys, wait, total; };
+
+static struct cpu cpu(void)
+{
+    FILE *f = fopen("/proc/stat", "r");
+    check(!f, "proc/stat");
+    unsigned long long u, n, s, idle, wait, irq, soft, steal;
+    if (fscanf(f, "cpu %llu %llu %llu %llu %llu %llu %llu %llu",
+               &u, &n, &s, &idle, &wait, &irq, &soft, &steal) != 8)
+        exit(1);
+    fclose(f);
+    unsigned long long busy = u+n+s+irq+soft+steal;
+    return (struct cpu){busy, s+irq+soft, wait, busy+idle+wait};
+}
+
+static void run(int bulk, int block, int discard)
+{
+    int files = bulk ? 1 : 4;
+    int rounds = bulk ? 256 : 768;
+    int size = bulk ? sizeof(buf) : CHUNK;
+    int fd[4];
+    printf("%s files=%d write=%d ", discard ? "null" : "NFS", files, block);
+    fflush(stdout);
+    for (int i = 0; i < files; i++) {
+        if (discard)
+            fd[i] = open("/dev/null", O_WRONLY);
+        else {
+            char name[] = ".axe-write-XXXXXX";
+            fd[i] = mkstemp(name);
+            if (fd[i] >= 0)
+                strcpy(paths[i], name);
+        }
+        check(fd[i] < 0, "open");
+    }
+    struct cpu a = cpu();
+    double start = now(), worst = 0, behind = 0;
+    for (int r = 0; r < rounds; r++) {
+        // Four interleaved streams, one 24,064-byte chunk each per 16 ms.
+        if (!bulk) {
+            double left = start + r * .016 - now();
+            if (left > 0)
+                usleep((unsigned)(left * 1e6));
+        }
+        double t = now();
+        for (int i = 0; i < files; i++)
+            for (int j = 0; j < size; j += block) {
+                ssize_t n = write(fd[i], buf+j, block);
+                check(n < 0, "write");
+                if (n != block) {
+                    fprintf(stderr, "short write: %zd/%d\n", n, block);
+                    exit(1);
+                }
+            }
+        double end = now();
+        if (end-t > worst) worst = end-t;
+        double lag = end-start-(r+1)*.016;
+        if (!bulk && lag > behind) behind = lag;
+    }
+    double written = now();
+    for (int i = 0; i < files; i++) {
+        if (!discard)
+            check(fsync(fd[i]), "fsync");
+        check(close(fd[i]), "close");
+    }
+    double end = now();
+    struct cpu b = cpu();
+    double pct = 100.0 / (b.total-a.total);
+    printf("%.2f Mbit/s busy=%.1f%% kernel=%.1f%% iowait=%.1f%% max_batch=%.1fms lag=%.1fms flush=%.1fms\n",
+           rounds*files*size*8e-6/(end-start), (b.busy-a.busy)*pct,
+           (b.sys-a.sys)*pct, ((double)b.wait-a.wait)*pct,
+           worst*1000, behind*1000, (end-written)*1000);
+    for (int i = 0; !discard && i < files; i++) {
+        check(unlink(paths[i]), paths[i]);
+        paths[i][0] = 0;
+    }
+}
+
+int main(void)
+{
+    check(chdir("/mnt/mnt/axe-vdr-2.8.4/video"), "NFS video directory");
+    struct statfs fs;
+    struct statvfs space;
+    check(statfs(".", &fs) || statvfs(".", &space), "filesystem");
+    if (fs.f_type != NFS_MAGIC || (double)space.f_bavail*space.f_frsize < 256*1024*1024) {
+        fprintf(stderr, "Requires NFS and at least 256 MiB available.\n");
+        return 1;
+    }
+    atexit(cleanup);
+    signal(SIGINT, stop);
+    signal(SIGTERM, stop);
+    signal(SIGHUP, stop);
+    int random = open("/dev/urandom", O_RDONLY);
+    check(random < 0, "urandom");
+    for (size_t i = 0; i < sizeof(buf); i += 256)
+        check(read(random, buf+i, 256) != 256, "random data");
+    close(random);
+    puts("Bulk then 4 interleaved streams at 48.128 Mbit/s; rate includes final flush.");
+    run(1, sizeof(buf), 0);
+    run(0, CHUNK, 0);
+    run(0, 188, 0);
+    run(0, 188, 1);
+    return 0;
+}
