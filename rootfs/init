@@ -89,6 +89,10 @@ if [ "$wd_recovery" = no ] && [ "$boot_result" = ok ] && [ "$wd_active" = no ]; 
     /sbin/axe-satip boot </dev/null &
 fi
 while :; do
+    if [ -e /var/run/axe-shutdown ]; then
+        /bin/busybox sleep 10
+        continue
+    fi
     /bin/busybox setsid /bin/sh -c 'export TERM=vt100; exec /bin/sh -il </dev/ttyAX0 >/dev/ttyAX0 2>&1'
     /bin/busybox sleep 1
 done

@@ -105,6 +105,15 @@ byte, including JFFS2 cleanmarker presence. A correction in any pass
 selects the block. The summary after read 3 gives the cumulative count.
 Success means a consistent plan, not a clean filesystem.
 
+### Shutdown
+
+Use `halt` or `reboot`. Both wait for the NAND maintenance lock, then send
+SIGTERM and allow five seconds before SIGKILL. Finish recordings first.
+The invoking SSH session is kept until the cleanup attempts finish.
+The receiver tries to stop DVB, sync storage and unmount filesystems,
+including NFS. Errors and timeouts are reported but do not cancel shutdown.
+Unsaved data may be lost. An SSH disconnect alone does not confirm a halt.
+
 ### Manual NAND refresh (experimental)
 
 Firmware and data refresh tested on one IDL4K receiver. This is not
