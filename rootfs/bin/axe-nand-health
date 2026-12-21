@@ -1,6 +1,7 @@
 #!/bin/sh
 # Use UTC days after synchronization, otherwise keep one boot scan in RAM.
 set -eu
+[ "$#" -le 1 ] || exit 2
 umask 077
 export PATH=/bin:/sbin:/usr/bin:/usr/sbin LC_ALL=C
 clock=/var/run/axe-time
@@ -62,7 +63,7 @@ show() {
                 else if (s[2]=="CRITICAL")
                     msg="Check slot before use; reinstall only from a verified image."
                 else if (s[2]=="WARNING")
-                    msg="Review before manual refresh: axe-nand repair " label
+                    msg="ECC corrected. Verify: axe-nand verify " label "; manual refresh: axe-nand repair " label
                 else if (s[2]=="TAIL")
                     msg="Outside image; no refresh."
                 print "NAND last_scan=" stamp, label, s[2], $3, $4, msg

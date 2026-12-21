@@ -105,7 +105,30 @@ Verify an external backup and recovery access first. Stop services using
 the data partition. Do not run other flash tools or remount during repair.
 The normal halt, reboot, nandwrite2 and flash_erase commands share the
 maintenance lock. This does not guard arbitrary raw MTD access or power loss.
-Boot with WATCHDOG_RUNTIME="no" and check that the watchdog module is unloaded.
+Run `axe-nand preflight` for the maintenance checks without a scan or write.
+With a healthy AXE runtime watchdog, a normal repair request stops and
+explains how to opt in. Never kill the feeder: the hardware can reset
+the receiver in the middle of an erase.
+
+* **Experimental live pause (repair only)**: first run `axe-nand test-watchdog`
+  on supervised hardware. Type `PAUSE` for a 17-second pause and a 20-second
+  feeder check without writing NAND. Only after a pass, use e.g.
+  `axe-nand repair fw1 --pause-watchdog`. The REPAIR prompt also authorizes
+  the pause. The driver restores supervision after each block or on last
+  close. No new block starts after five minutes. A hung block has no
+  forced timeout: resetting mid-write could destroy it. Configuration is
+  unchanged. Data repair still requires a reboot.
+* **Maintenance boot**: note the original setting and boot image. Use
+  standard USB (not USB-WDT) with `WATCHDOG_RUNTIME="no"` and check for
+  startup `off` and an unloaded module. Restore the original setting and
+  image afterwards. A missing setting on standard USB means off.
+* **If supervision is not restored**, stop maintenance. Do not reboot after
+  a failed write until the slot and recovery path are verified. Then boot
+  the USB-WDT image again or set exactly one `WATCHDOG_RUNTIME="yes"` in
+  `/etc/sysconfig/config` on writable storage and reboot a standard image.
+  Confirm `armed=Y runtime=Y` and increasing pings in two `axe-status`
+  samples 20 seconds apart. Do not manually arm an unattended watchdog.
+
 Power failure during erase or programming can destroy a whole 128 KiB block.
 Only proceed on stable power. Commands require an interactive terminal and
 typing REPAIR. Never schedule these commands.
@@ -313,7 +336,8 @@ For supervised USB tests only, `make usb USB_WDT=1` creates a separate
 archive and its matching filenames. On a successful configured boot it
 overrides WATCHDOG_RUNTIME even if set to no. Check `axe-status` for
 increasing pings. A stalled feeder may reset the box after about 86 s;
-loss of network alone need not trigger it. Do not use for NAND maintenance.
+loss of network alone need not trigger it. Do not use for firmware updates.
+The experimental repair-only pause is described under manual NAND refresh.
 Boot the normal USB image to return to the configured policy.
 
 ### Netconsole (optional)

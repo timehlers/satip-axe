@@ -10,6 +10,13 @@ value() {
 }
 
 echo "AXE stage=$(value /etc/axe-stage) kernel=$(uname -r) config=$(value /tmp/axe-config-source)"
+if [ -f /etc/axe-usb-wdt ]; then
+    echo 'Image: USB-WDT (forced runtime watchdog; use standard USB for NAND maintenance)'
+elif [ -f /etc/axe-usb-test ]; then
+    echo 'Image: standard USB (configured watchdog policy)'
+else
+    echo 'Image: NAND build'
+fi
 awk '{print "uptime=" int($1) "s"}' /proc/uptime
 [ ! -x /bin/axe-nand-health ] || /bin/axe-nand-health --show
 if [ -x /bin/axe-time ]; then
@@ -23,6 +30,7 @@ echo "boot WDT: $(value /tmp/axe-boot-wdt)"
 echo "runtime WDT (startup): $(value /tmp/axe-runtime-wdt)"
 p=/sys/module/axe_wdt_reset/parameters
 if [ -d "$p" ]; then
+    if grep -qx Y "$p/paused" 2>/dev/null; then echo 'WDT paused for NAND maintenance'; fi
     echo "WDT hardware: armed=$(value "$p/armed") runtime=$(value "$p/runtime") pings=$(value "$p/pings")"
 else
     echo 'WDT module: unloaded'

@@ -19,6 +19,7 @@ enum scenario { OK, ALREADY_RO, CANCEL, WATCHDOG, WRONG_DEVICE, BUSY, STILL_RW,
                 NO_FLAG, UNCORRECTABLE, ERASE_ERROR, BAD_READBACK, INTERMITTENT,
                 CHANGED, LOST_MARKER, BAD_OOB, READBACK_ECC, OLD_DRIVER };
 static enum scenario test;
+static int live_wdt, paused, pause_error, resume_error, pauses, resumes;
 static int locked, stale, reboot_flag, remounts, synced, cli, requests, pending;
 static int fake_mkdir(const char *path, mode_t mode)
 {
@@ -70,6 +71,7 @@ static unsigned reads;
 static int fake_open(const char *path, int flags, ...)
 {
     if (!strcmp(path, "/var/run/axe-nand.lock")) return 102;
+    if (!strcmp(path, WDT_CTL)) return 105;
     if (!strcmp(path, "/dev/mtd4ro")) {
         assert(locked && (flags & O_ACCMODE) == O_RDONLY && (flags & O_NOFOLLOW));
         return 100;
@@ -90,10 +92,11 @@ static int fake_open(const char *path, int flags, ...)
     return 101;
 }
 
-static int fake_close(int fd) { assert(fd >= 100 && fd <= 104); return 0; }
+static int fake_close(int fd) { assert(fd >= 100 && fd <= 105); return 0; }
 
 static int fake_access(const char *path, int mode)
 {
+    if (live_wdt && (!strcmp(path, WDT_CTL) || !strcmp(path, "/sys/module/axe_wdt_reset"))) return 0;
     if (mode == W_OK) {
         assert(!strcmp(path, DATA_REFRESH));
         if (test == OLD_DRIVER) return -1;
@@ -127,6 +130,21 @@ static int fake_mount(const char *src, const char *path, const char *fs,
 
 static ssize_t fake_request(int fd, const void *buf, size_t n)
 {
+    if (fd == 105) {
+        assert(live_wdt && n == 6);
+        if (!memcmp(buf, "PAUSE\n", n)) {
+            assert(!paused);
+            pauses++;
+            if (pause_error) return -1;
+            paused = 1;
+        } else {
+            assert(!memcmp(buf, "RESUME", n));
+            resumes++;
+            if (resume_error) return -1;
+            paused = 0;
+        }
+        return n;
+    }
     unsigned block, sum, mark;
     unsigned long long mask;
     assert(fd == 101 && !rw && data);
@@ -149,7 +167,13 @@ static FILE *mount_info(const char *path, const char *mode)
     assert(f);
     if (!strcmp(path, "/sys/module/axe_flex_ro/parameters/data_stats"))
         fputs("erases=0 markers=0 errors=0\n", f);
-    else if (!strcmp(path, "/tmp/axe-runtime-wdt")) fputs("off\n", f);
+    else if (!strcmp(path, "/tmp/axe-runtime-wdt")) {
+        if (live_wdt) fprintf(f, "active pid=%d interval=15 timeout=86\n", getpid());
+        else fputs("off\n", f);
+    }
+    else if (!strcmp(path, WDT_DIR "runtime")) fputs("Y\n", f);
+    else if (!strcmp(path, WDT_DIR "armed")) fputs(paused ? "N\n" : "Y\n", f);
+    else if (!strcmp(path, WDT_DIR "paused")) fputs(paused ? "Y\n" : "N\n", f);
     else if (!strcmp(path, "/sys/class/mtd/mtd4/name")) fputs("nand-data\n", f);
     else {
         assert(!strcmp(path, "/proc/self/mountinfo"));
@@ -328,6 +352,18 @@ int main(void)
     assert(!scan(100, 0, 0, &p, copy) && !critical(&p) && p.blocks==1 && p.bad==1);
     assert(p.corrected[1]==2 && !memcmp(copy+BLOCK, h, BLOCK));
     metadata = 1;
+    live_wdt = 1;
+    assert(!repair_ready() && !pauses);
+    pause_requested = 1;
+    assert(repair_ready());
+    pause_error = 1;
+    assert(refresh(100, BLOCK, copy+BLOCK, 2, 0, 0) && !erases && !paused);
+    pause_error = 0;
+    assert(refresh(100, BLOCK, copy+BLOCK, 2, 0, 0) && !erases && !paused);
+    assert(pauses == 2 && resumes == 1);
+    resume_error = 1;
+    assert(refresh(100, BLOCK, copy+BLOCK, 2, 0, 0) && !erases && resume_failed);
+    paused = live_wdt = resume_error = resume_failed = pause_requested = 0;
     assert(refresh(100, BLOCK, copy+BLOCK, 2, 0, 0) && !erases);
     metadata = 0;
     corrected = BLOCK;
@@ -340,7 +376,10 @@ int main(void)
     assert(refresh(100, BLOCK, copy+BLOCK, 2, 0, 0) && !erases);
     failed = 0;
     corrected = BLOCK;
+    live_wdt = pause_requested = 1;
     assert(!refresh(100, BLOCK, copy+BLOCK, 2, 0, 0) && erases==1);
+    assert(!paused && !resume_failed && resumes == 3);
+    live_wdt = pause_requested = 0;
     assert(!scan(100, 0, 0, &p, NULL) && !critical(&p) && !p.bits);
     struct data_block plan[DATA_BLOCKS] = {0};
     data = marker = rw = 1;

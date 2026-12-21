@@ -4,6 +4,7 @@
 #include <fcntl.h>
 #include <stdint.h>
 #include <stdlib.h>
+#include <time.h>
 #include <signal.h>
 #include <sys/stat.h>
 #include <sys/sysmacros.h>
@@ -17,6 +18,68 @@
 #include <unistd.h>
 #include <mtd/mtd-user.h>
 #include "nand-maintenance.h"
+
+#define WDT_DIR "/sys/module/axe_wdt_reset/parameters/"
+#define WDT_CTL "/dev/axe-wdt-maintenance"
+static int pause_requested, resume_failed;
+static time_t pause_deadline;
+static const char *target;
+
+static int wdt_flag(const char *path, int expected)
+{
+    FILE *f = fopen(path, "r");
+    if (!f) return 0;
+    int ok = fgetc(f) == expected && fgetc(f) == '\n';
+    fclose(f);
+    return ok;
+}
+
+static int runtime_active(void)
+{
+    int pid;
+    FILE *f = fopen("/tmp/axe-runtime-wdt", "r");
+    if (!f) return 0;
+    int active = fscanf(f, "active pid=%d", &pid) == 1 && pid > 1 && !kill(pid, 0);
+    fclose(f);
+    return active && wdt_flag(WDT_DIR "runtime", 'Y') &&
+           wdt_flag(WDT_DIR "armed", 'Y') && wdt_flag(WDT_DIR "paused", 'N');
+}
+
+static void recovery_advice(void)
+{
+    fprintf(stderr, "Check axe-status. Never kill the feeder or arm a watchdog by hand.\n"
+            "If repair failed, do not reboot until the slot and recovery path are verified.\n"
+            "After verifying the repair and a bootable recovery path, reboot the USB-WDT image\n"
+            "or restore WATCHDOG_RUNTIME=\"yes\" in /etc/sysconfig/config and reboot a standard image.\n"
+            "Verify armed=Y runtime=Y and increasing pings in two axe-status samples 20 s apart.\n");
+}
+
+static int repair_ready(void)
+{
+    if (!pause_requested && absent("/sys/module/axe_wdt_reset"))
+        return maintenance_ready();
+    if (!maintenance_checks()) return 0;
+    if (!runtime_active() || access(WDT_CTL, W_OK)) {
+        fprintf(stderr, "Cannot confirm a healthy, pausable AXE runtime watchdog. No erase.\n"
+                "Boot the standard USB image (without -wdt) with WATCHDOG_RUNTIME=\"no\".\n"
+                "Record the old setting first and restore it after maintenance.\n");
+        recovery_advice();
+        return 0;
+    }
+    if (!pause_requested) {
+        fprintf(stderr, "Runtime watchdog active%s. A reset during erase could destroy a block.\n",
+                absent("/etc/axe-usb-wdt") ? "" : " (forced by USB-WDT image)");
+        if (target)
+            fprintf(stderr, "For a temporary pause without reboot: axe-nand repair %s --pause-watchdog\n", target);
+        else
+            fprintf(stderr, "For a temporary pause use: axe-nand repair SLOT --pause-watchdog\n");
+        fprintf(stderr, "No change yet. After REPAIR confirmation, supervision resumes after each block.\n"
+                "Alternatively note the current setting, boot standard USB with WATCHDOG_RUNTIME=\"no\"\n"
+                "in /etc/sysconfig/config, then restore the setting and original image after repair.\n");
+        return 0;
+    }
+    return 1;
+}
 
 static uint32_t be32(const uint8_t *p)
 {
@@ -279,7 +342,7 @@ static int driver_refresh(unsigned block, uint64_t mask, unsigned sum, int marke
     return close(ctl) || n != len ? -1 : 0;
 }
 
-static int refresh(int fd, unsigned start, const uint8_t *copy, uint64_t mask,
+static int refresh_block(int fd, unsigned start, const uint8_t *copy, uint64_t mask,
                    int data, int marker)
 {
     struct erase_info_user erase = { .start = start, .length = BLOCK };
@@ -298,6 +361,80 @@ static int refresh(int fd, unsigned start, const uint8_t *copy, uint64_t mask,
         if (!erased(copy+j, PAGE) && pwrite(fd, copy+j, PAGE, start+j) != PAGE)
             return -1;
     return verify_block(fd, start, copy, 0, marker);
+}
+
+static int pause_watchdog(void)
+{
+    struct timespec now;
+    if (clock_gettime(CLOCK_MONOTONIC, &now)) return -1;
+    if (!pause_deadline) pause_deadline = now.tv_sec + 300;
+    if (now.tv_sec >= pause_deadline) {
+        fprintf(stderr, "Five-minute maintenance window expired. No new erase. Verify before retrying.\n");
+        return -1;
+    }
+    if (!runtime_active()) {
+        resume_failed = 1;
+        return -1;
+    }
+    int ctl = open(WDT_CTL, O_WRONLY | O_CLOEXEC | O_NOFOLLOW);
+    if (ctl < 0) { perror(WDT_CTL); return -1; }
+    if (write(ctl, "PAUSE\n", 6) == 6 && wdt_flag(WDT_DIR "paused", 'Y') &&
+        wdt_flag(WDT_DIR "armed", 'N'))
+        return ctl;
+    close(ctl);
+    fprintf(stderr, "Watchdog pause not confirmed. No erase for this block.\n");
+    return -1;
+}
+
+static int resume_watchdog(int ctl)
+{
+    int resumed = write(ctl, "RESUME", 6) == 6;
+    if (close(ctl) || !resumed || !runtime_active()) {
+        resume_failed = 1;
+        return -1;
+    }
+    return 0;
+}
+
+static int refresh(int fd, unsigned start, const uint8_t *copy, uint64_t mask,
+                   int data, int marker)
+{
+    if (!pause_requested)
+        return refresh_block(fd, start, copy, mask, data, marker);
+    int ctl = pause_watchdog();
+    if (ctl < 0) return -1;
+    int rc = refresh_block(fd, start, copy, mask, data, marker);
+    return resume_watchdog(ctl) ? -1 : rc;
+}
+
+static int test_watchdog(void)
+{
+    char answer[16];
+    pause_requested = 1;
+    if (nand_lock() < 0 || !repair_ready() || !isatty(0) || !isatty(1)) return 2;
+    puts("Pause runtime watchdog for 17 seconds, resume and check feeder. No NAND access.");
+    printf("Type PAUSE to continue: ");
+    fflush(stdout);
+    if (!fgets(answer, sizeof answer, stdin) || strcmp(answer, "PAUSE\n")) return 2;
+    int ctl = pause_watchdog();
+    if (ctl >= 0) {
+        sleep(17);
+        if (!resume_watchdog(ctl)) {
+            puts("Watchdog rearmed. Waiting 20 seconds for a feeder ping.");
+            sleep(20);
+            unsigned pings;
+            FILE *f = fopen(WDT_DIR "pings", "r");
+            int ok = f && fscanf(f, "%u", &pings) == 1 && pings > 0;
+            if (f) fclose(f);
+            if (ok && runtime_active()) {
+                puts("PASS runtime watchdog rearmed and ping received. No NAND writes.");
+                return 0;
+            }
+        }
+    }
+    fprintf(stderr, "Watchdog test failed. Check hardware state immediately.\n");
+    recovery_advice();
+    return 2;
 }
 
 static int firmware_plan(int fd, int slot, struct plan *p, uint8_t *copy)
@@ -381,7 +518,7 @@ static int repair(int slot)
         !geometry(fd)) return 2;
     sigset_t set;
     sigfillset(&set);
-    if (sigprocmask(SIG_BLOCK, &set, NULL) || !maintenance_ready() ||
+    if (sigprocmask(SIG_BLOCK, &set, NULL) || !repair_ready() ||
         request_recheck(data_mount()) || mark_scan_stale()) return 2;
     sync();
     for (unsigned i = 0; i < N; i++) {
@@ -539,7 +676,7 @@ static int repair_data(void)
         return 2;
     }
     puts("/mnt/data is read-only. Do not remount. Reboot after completion.");
-    if (!maintenance_ready() || mark_scan_stale()) return 2;
+    if (!repair_ready() || mark_scan_stale()) return 2;
     int flag = open("/var/run/axe-nand-reboot", O_CREAT | O_EXCL | O_WRONLY, 0600);
     if (flag < 0) {
         perror("Cannot set reboot flag; no erase");
@@ -568,6 +705,25 @@ static int repair_data(void)
 
 int main(int argc, char **argv)
 {
+    if (argc == 1 || (argc == 2 && (!strcmp(argv[1], "--help") || !strcmp(argv[1], "-h")))) {
+        puts("Usage: axe-nand COMMAND\n"
+             "  check | pages           Read NAND health or page details\n"
+             "  verify fw1|fw2|data     Read only; data requires a read-only mount\n"
+             "  preflight               Check maintenance prerequisites without scanning or writing\n"
+             "  test-watchdog           Confirm pause and resume without writing NAND (interactive)\n"
+             "  repair fw1|fw2|data [--pause-watchdog]   Experimental ECC refresh after confirmation\n"
+             "The option pauses only the AXE runtime watchdog per block and restores it automatically.\n"
+             "Verify external backups, recovery access and stable power first.\n"
+             "Use axe-status and axe-nand preflight. Never kill the watchdog feeder.");
+        return argc == 1 ? 2 : 0;
+    }
+    if (argc == 2 && !strcmp(argv[1], "test-watchdog")) return test_watchdog();
+    if (argc == 2 && !strcmp(argv[1], "preflight")) {
+        if (!repair_ready()) return 2;
+        puts("FLEX and watchdog checks passed; no pending reboot. "
+             "No lock taken. Image and backup not checked. No NAND writes.");
+        return 0;
+    }
     if (argc == 2 && !strcmp(argv[1], "probe")) {
         int fd = open("/axe_flex_ro.ko", O_RDONLY);
         if (fd < 0 || syscall(SYS_finit_module, fd, "", 0)) {
@@ -595,24 +751,35 @@ int main(int argc, char **argv)
         if (fd < 0) { perror(paths[slot]); return 2; }
         return verify_slot_reads(fd, slot);
     }
-    int fixing = argc == 3 && !strcmp(argv[1], "repair") &&
+    int fixing = (argc == 3 || (argc == 4 && !strcmp(argv[3], "--pause-watchdog"))) &&
+                 !strcmp(argv[1], "repair") &&
                  (!strcmp(argv[2], "fw1") || !strcmp(argv[2], "fw2") ||
                   !strcmp(argv[2], "data"));
     if (fixing || (argc == 2 && (!strcmp(argv[1], "check") || !strcmp(argv[1], "pages")))) {
         int lock = nand_lock();
         if (lock < 0) return 2;
         if (fixing) {
-            if (!maintenance_ready()) {
-                fprintf(stderr, "Need healthy FLEX, watchdog off and no pending reboot.\n");
-                return 2;
-            }
+            target = argv[2];
+            pause_requested = argc == 4;
+            if (!repair_ready()) return 2;
+            if (pause_requested)
+                puts("REPAIR also authorizes pausing the runtime watchdog for each block, including readback.\n"
+                     "A hang during a pause may need manual recovery. No configuration changes.");
             openlog("axe-nand", LOG_PID, LOG_DAEMON);
-            if (!strcmp(argv[2], "data")) {
-                int rc = repair_data();
+            int data = !strcmp(target, "data");
+            int rc = data ? repair_data() : repair(!strcmp(target, "fw2"));
+            if (pause_requested) {
+                if (resume_failed || !runtime_active()) {
+                    fprintf(stderr, "WARNING: Watchdog restoration not confirmed. No further writes.\n");
+                    recovery_advice();
+                    return 2;
+                }
+                puts("Runtime watchdog active. Check increasing pings with axe-status after 20 s.");
+            }
+            if (data) {
                 if (rc) fprintf(stderr, "Data repair refused, cancelled or incomplete.\n");
                 return rc;
             }
-            int rc = repair(!strcmp(argv[2], "fw2"));
             if (rc) {
                 fprintf(stderr, "Repair not completed. Run axe-nand check before reboot.\n");
                 return rc;

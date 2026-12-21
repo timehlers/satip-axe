@@ -5,6 +5,9 @@
 #include <linux/io.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
+#include <linux/miscdevice.h>
+#include <linux/fs.h>
+#include <linux/uaccess.h>
 #include <asm/processor.h>
 #include <asm/watchdog.h>
 
@@ -21,6 +24,8 @@ MODULE_PARM_DESC(runtime, "Select ~86 s instead of ~21.5 s; does not arm");
 
 static DEFINE_MUTEX(test_lock);
 static bool ready, armed, owned;
+static bool paused;
+module_param(paused, bool, 0400);
 static u8 saved;
 static bool boot_check;
 static int marker = -1;
@@ -86,6 +91,8 @@ static int set_armed(const char *val, const struct kernel_param *kp)
 	mutex_lock(&test_lock);
 	if (!ready)
 		ret = -EPERM; /* Reject insmod parameters, including armed=1. */
+	else if (paused)
+		ret = sysfs_streq(val, "ping") ? 0 : -EBUSY;
 	else if (sysfs_streq(val, "1"))
 		ret = arm();
 	else if (sysfs_streq(val, "0"))
@@ -112,6 +119,70 @@ static const struct kernel_param_ops armed_ops = {
 };
 module_param_cb(armed, &armed_ops, &armed, 0600);
 MODULE_PARM_DESC(armed, "After load only: 1 starts hardware reset, ping refreshes, 0 cancels");
+
+/* Opening the device is inert. Only the requesting file may resume it.
+ * Last close also resumes after process death. Never reset during erase. */
+static int resume_wdt(struct file *file)
+{
+	int ret = 0;
+
+	mutex_lock(&test_lock);
+	if (file->private_data == &paused) {
+		file->private_data = NULL;
+		paused = false;
+		if (ready && (ret = arm()))
+			pr_emerg("AXE WDT rearm failed after NAND repair: %d\n", ret);
+	}
+	mutex_unlock(&test_lock);
+	return ret;
+}
+
+static ssize_t maintenance_write(struct file *file, const char __user *buf,
+				 size_t len, loff_t *pos)
+{
+	char cmd[6];
+	int ret;
+
+	if (len != sizeof(cmd) || copy_from_user(cmd, buf, len))
+		return -EINVAL;
+	if (!memcmp(cmd, "RESUME", len)) {
+		ret = resume_wdt(file);
+		return ret ? ret : (ssize_t)len;
+	}
+	if (memcmp(cmd, "PAUSE\n", len))
+		return -EINVAL;
+	mutex_lock(&test_lock);
+	if (!ready || !runtime || !armed || !owned || paused)
+		ret = -EBUSY;
+	else {
+		ret = disarm();
+		if (!ret) {
+			paused = true;
+			file->private_data = &paused;
+		}
+	}
+	mutex_unlock(&test_lock);
+	return ret ? ret : (ssize_t)len;
+}
+
+static int maintenance_close(struct inode *inode, struct file *file)
+{
+	return resume_wdt(file);
+}
+
+static const struct file_operations maintenance_ops = {
+	.owner = THIS_MODULE,
+	.write = maintenance_write,
+	.release = maintenance_close,
+};
+
+static struct miscdevice maintenance_dev = {
+	.minor = MISC_DYNAMIC_MINOR,
+	.name = "axe-wdt-maintenance",
+	.fops = &maintenance_ops,
+	.mode = 0600,
+};
+static bool registered;
 
 static int wdt_shutdown(struct notifier_block *nb, unsigned long event, void *data)
 {
@@ -160,11 +231,18 @@ static int __init test_init(void)
 	mutex_lock(&test_lock);
 	ready = true;
 	mutex_unlock(&test_lock);
+	if (runtime) {
+		registered = !misc_register(&maintenance_dev);
+		if (!registered)
+			pr_warn("AXE WDT live maintenance unavailable\n");
+	}
 	return 0;
 }
 
 static void __exit test_exit(void)
 {
+	if (registered)
+		misc_deregister(&maintenance_dev);
 	unregister_reboot_notifier(&shutdown_nb);
 	mutex_lock(&test_lock);
 	ready = false;

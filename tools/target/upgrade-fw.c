@@ -176,7 +176,7 @@ static void maintenance(void)
 {
     if (!has_value("/sys/module/axe_flex_ro/parameters/all_rw", "Y\n"))
         errx(1, "need all_rw=Y");
-    if (!maintenance_ready()) errx(1, "need healthy FLEX, watchdog off and no pending reboot");
+    if (!maintenance_ready()) errx(1, "update refused; no flash write started");
     if (access("/etc/axe-usb-test", R_OK)) errx(1, "boot a recovery USB image first");
     {
         FILE *live = fopen("/proc/axe_live", "r");

@@ -58,6 +58,7 @@ now=$((now + 86400))
 bits=3
 check
 grep -q 'daemon.warning.*corrected=3(+3)' messages
+sh script --alerts | grep -q 'axe-nand verify fw1'
 sh script --alerts | grep -q 'axe-nand repair fw1'
 cp data/nand-health old
 echo 'NAND_CHECK_DAYS="1"' > config
