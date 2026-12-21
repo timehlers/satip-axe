@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-only
-"""Run from tim-host against an otherwise idle four-input Astra RC12-RC17 box."""
+"""Run against an otherwise idle four-input Astra receiver booted from USB."""
 import argparse
 import concurrent.futures
 import ipaddress
@@ -15,12 +15,17 @@ import time
 
 
 HERE = Path(__file__).resolve().parent
+version_file = HERE / "axe_version.py"
+if not version_file.exists():
+    version_file = HERE.parent / "tools/axe_version.py"
+build = runpy.run_path(str(version_file))
+MODULE = build["version"] + "-21504"
 SERIES = runpy.run_path(str(HERE / "axe-stream-series.py"))
 
 # Do not log command lines: JESS entries may contain PINs.
 SAMPLE = r"""
 set -eu
-test "$(cat /etc/axe-usb-test)" = 100
+test "$(cat /etc/axe-usb-test)" = @STAGE@
 cd /sys/module/idl4k_nim
 echo version=$(cat version)
 cd parameters
@@ -41,7 +46,7 @@ awk '{print "uptime=" $1}' /proc/uptime
 awk '/^MemAvailable:/ {print "available_kB=" $2}' /proc/meminfo
 cat /proc/axe_flow
 cat /proc/axe_tune
-"""
+""".replace("@STAGE@", build["stage"])
 
 
 def parse(text):
@@ -60,9 +65,9 @@ def parse(text):
 
 
 def validate(now, base):
-    if (now["version"] not in ("100-rc12-21504", "100-rc13-21504", "100-rc14-21504", "100-rc15-21504", "100-rc16-21504", "100-rc17-21504", "100-rc18-21504", "100-rc19-21504", "100-rc20-21504", "100-21504") or now["adapters"] != "0-3"
+    if (now["version"] not in ("100-rc12-21504", "100-rc13-21504", "100-rc14-21504", "100-rc15-21504", "100-rc16-21504", "100-rc17-21504", "100-rc18-21504", "100-rc19-21504", "100-rc20-21504", MODULE) or now["adapters"] != "0-3"
             or now.get("switch") == "-A" or now["profile"] not in ("SCR", "JESS", "direct", "quattro")):
-        raise ValueError("need RC12-RC20 or build 100, four Astra frontends, no fixed source map")
+        raise ValueError("need compatible, four Astra frontends, no fixed source map")
     if (now["enabled"] != "1" or not now["live"].startswith("1,0,")
             or now["standby_fault"] != "N" or now["rc"] != "0"):
         raise ValueError("SEC, standby or LIVE failure")
@@ -77,7 +82,7 @@ def validate(now, base):
 
 
 def cable_pm(now):
-    return now["version"] in ("100-rc17-21504", "100-rc18-21504", "100-rc19-21504", "100-rc20-21504", "100-21504") and now["profile"] in ("direct", "quattro")
+    return now["version"] in ("100-rc17-21504", "100-rc18-21504", "100-rc19-21504", "100-rc20-21504", MODULE) and now["profile"] in ("direct", "quattro")
 
 
 def cable_active(now, mask):

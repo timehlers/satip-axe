@@ -8,7 +8,7 @@ import tempfile
 
 
 HERE = Path(__file__).resolve().parent
-Suite = runpy.run_path(str(HERE / "axe-acceptance.py"))["Suite"]
+acceptance = runpy.run_path(str(HERE / "axe-acceptance.py"))
 
 
 def main():
@@ -19,12 +19,12 @@ def main():
         parser.error("--runs must be positive")
     out = Path(tempfile.mkdtemp(prefix="axe-first-"))
     print("Evidence:", out, flush=True)
-    suite = Suite("192.168.1.3", out)
+    suite = acceptance["Suite"]("192.168.1.3", out)
     initial = suite.sample()
-    if (initial["version"] not in ("100-rc15-21504", "100-rc16-21504", "100-rc17-21504", "100-rc20-21504", "100-21504") or initial["profile"] != "SCR"
+    if (initial["version"] not in ("100-rc15-21504", "100-rc16-21504", "100-rc17-21504", "100-rc20-21504", acceptance["MODULE"]) or initial["profile"] != "SCR"
             or initial["slots"] != "0,3,2,1" or initial["input"] != "1"
             or initial["idle_pm"] != "Y"):
-        sys.exit("Need RC15-RC17 or RC20 or build 100 SCR input 1, slots 0,3,2,1 and idle_pm=Y")
+        sys.exit("Need compatible SCR input 1, slots 0,3,2,1 and idle_pm=Y")
     suite.wait_idle()
     for i in range(1, args.runs + 1):
         suite.phase = f"start {i}/{args.runs}"

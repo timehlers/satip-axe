@@ -1,7 +1,8 @@
 #!/bin/sh
 export PATH=/bin:/sbin:/usr/bin:/usr/sbin
-export PS1='axe100 # '
-echo 'AXE STAGE 100: /init running'
+read -r stage < /etc/axe-stage
+export PS1="axe$stage # "
+echo "AXE STAGE $stage: /init running"
 /bin/busybox mount -t proc proc /proc
 /bin/busybox mount -t sysfs sysfs /sys
 

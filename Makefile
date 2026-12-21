@@ -39,6 +39,7 @@ $(payload): $(firmware) tools/verify-tp2.py | prepare
 
 kernel: kernel-config $(payload)
 	cp kernel/drivers/*.c kernel/drivers/*.h $(src)/drivers/media/dvb-frontends/
+	printf '#define AXE_VERSION "%s"\n' '$(version)' > $(src)/drivers/media/dvb-frontends/axe-version.h
 	$(MAKE) -C $(src) O=$(build) vmlinux modules
 	mkdir -p out/modules
 	cp kernel/modules/Kbuild kernel/modules/*.c out/modules/
@@ -71,7 +72,13 @@ ifneq ($(word 2,$(filter usb release dist,$(MAKECMDGOALS))),)
 $(error Use make dist or build usb and release separately)
 endif
 
-version := 100
+override version := $(shell python3 -B tools/axe_version.py)
+ifeq ($(version),)
+$(error Missing or invalid VERSION)
+endif
+.PHONY: test-archive
+test-archive:
+	python3 -B tools/pack_tests.py
 # USB and NAND share the kernel build tree and must be packed sequentially.
 dist:
 	$(MAKE) usb USB_FIRSTBOOT=0 USB_WDT=0 AXE_FIRST_KEY=

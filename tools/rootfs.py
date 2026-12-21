@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+from axe_version import stage
 
 out = Path("out/build").resolve()
 root = out / "root"
@@ -90,6 +91,7 @@ for term in sorted((userspace / "usr/share/terminfo").glob("*/*")):
     if term.is_file():
         include("/" + term.relative_to(userspace).as_posix(), term)
 
+Path("out/axe-stage").write_text(stage + "\n")
 lines = Path("configs/rootfs.list").read_text().splitlines()
 # Explicit links and standalone programs take precedence over applet links.
 installed = {Path(line.split()[1]).name for line in lines
@@ -108,11 +110,11 @@ if sys.argv[1:2] == ["usb"] and set(sys.argv[2:]) <= {"--wdt", "--firstboot"}:
         subprocess.run(["ssh-keygen", "-lf", "-"], input=key, check=True)
         Path("out/axe-first.pub").write_bytes(key)
         lines.append("file /etc/axe-first.pub out/axe-first.pub 0444 0 0")
-    lines.append("file /etc/axe-usb-test " + str(Path("rootfs/etc/axe-stage").resolve()) + " 0444 0 0")
+    lines.append("file /etc/axe-usb-test out/axe-stage 0444 0 0")
     if "--firstboot" in sys.argv:
-        lines.append("file /etc/axe-firstboot-ram rootfs/etc/axe-stage 0444 0 0")
+        lines.append("file /etc/axe-firstboot-ram out/axe-stage 0444 0 0")
     if "--wdt" in sys.argv:
-        lines.append("file /etc/axe-usb-wdt " + str(Path("rootfs/etc/axe-stage").resolve()) + " 0444 0 0")
+        lines.append("file /etc/axe-usb-wdt out/axe-stage 0444 0 0")
 elif sys.argv[1:] != ["release"]:
     sys.exit("expected usb or release")
 for i, line in enumerate(lines):

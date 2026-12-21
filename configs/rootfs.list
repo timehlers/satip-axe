@@ -279,7 +279,7 @@ file /bin/axe-runtime-wdt rootfs/bin/axe-runtime-wdt 0755 0 0
 file /sbin/axe-status rootfs/sbin/axe-status 0755 0 0
 file /sbin/axe-klog out/userspace/bin/axe-klog 0755 0 0
 file /sbin/axe-report rootfs/sbin/axe-report 0755 0 0
-file /etc/axe-stage rootfs/etc/axe-stage 0444 0 0
+file /etc/axe-stage out/axe-stage 0444 0 0
 file /bin/axe-time rootfs/bin/axe-time 0755 0 0
 file /bin/axe-nand-health rootfs/bin/axe-nand-health 0755 0 0
 file /bin/axe-data-check out/userspace/bin/axe-data-check 0755 0 0

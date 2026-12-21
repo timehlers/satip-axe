@@ -116,9 +116,9 @@ def main():
     print("Evidence:", out, flush=True)
     box = suite["Suite"]("192.168.1.13", out)
     s = box.sample()
-    if (s["version"] not in ("100-rc16-21504", "100-rc20-21504", "100-21504") or
+    if (s["version"] not in ("100-rc16-21504", "100-rc20-21504", suite["MODULE"]) or
             (s["profile"], s.get("input"), s["idle_pm"]) != ("SCR", "1", "Y")):
-        raise ValueError("need RC16 or RC20 or build 100 SCR on input 1 with idle PM")
+        raise ValueError("need compatible SCR on input 1 with idle PM")
     box.band = scr_band(s.get("slots"), box.remote("cat /var/run/axe-satip/mini.log"))
     box.wait_idle()
     boot = box.remote("cat /proc/sys/kernel/random/boot_id").strip()

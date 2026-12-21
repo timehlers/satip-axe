@@ -265,7 +265,7 @@ Zero gaps with no increase in `cc_packets` is not a successful test.
 
 ## Native build
 
-Build 100 is a [test image, not a release](RELEASE-CHECKLIST.md). Do not use
+Build 100 is [pending hardware acceptance](RELEASE-CHECKLIST.md). Do not use
 the legacy flash scripts or assume module compatibility with Stage 116.
 
 Use a Linux host with GNU make, GCC, binutils, flex, bison, bc, Perl,
@@ -287,6 +287,11 @@ if available. Otherwise it downloads the Bootlin SDK above, checks its
 SHA256 before extraction and installs it locally under `out/`. This
 requires an x86-64 Linux host and the `file` utility. Run `make toolchain`
 to prepare it separately. The archive is cached in `out/downloads/`.
+
+Set the firmware build number in [VERSION](VERSION) only (e.g. `101` or
+`101-rc1`). The numeric part is the stage; the complete version identifies
+the archives, uImage headers and DVB module. Run `make test-archive` for
+the matching host tests in `out/axe-100-tests.zip` (example for build 100).
 
 `make dist` builds two public archives sequentially: `out/satip-axe-100-usb.zip`
 for RAM boot and `out/satip-axe-100-nand.zip` for the manual updater.
