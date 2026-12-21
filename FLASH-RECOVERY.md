@@ -1,7 +1,7 @@
 # IDL4K flashing and recovery
 
 Experimental Linux 6.12 tools. The hardware example used 100-rc3;
-the RC20 USB test is not a NAND release. Not for production
+build 100 is pending hardware acceptance. Not for production
 receivers. These are **manual checkpoints**, not a script. Stop on any
 unexpected result. If a write has already failed, **keep power connected,
 stay in the running recovery system and do not boot the target slot**.

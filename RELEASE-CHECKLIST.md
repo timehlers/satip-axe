@@ -1,6 +1,6 @@
 # IDL4K Linux 6.12 release gates
 
-Build 100-rc20 is a USB test, not a flash recommendation. Recheck all hardware
+Build 100 is pending hardware acceptance. Recheck all hardware
 gates on the final image, including a cold boot and restart without TTL.
 
 ## RC20 cold-start comparison

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare RC13-RC17 or RC20 DMA monitoring on the .3 during one continuous soak."""
+"""Compare RC13-RC17 or RC20 or build 100 DMA monitoring on the .3 during one continuous soak."""
 from pathlib import Path
 import argparse
 from concurrent.futures import ThreadPoolExecutor
@@ -140,7 +140,7 @@ def staggered(suite, out, order="3421", swap_zdf=False, close_fe1=False):
                     print("Closing FE1 only; keeping FE2/3/4 live", flush=True)
                     stop_fe1.set()
                     closed_gaps = jobs.pop(order.index("1")).result(timeout=15)
-                    shared = (suite.base["version"] in ("100-rc14-21504", "100-rc15-21504", "100-rc16-21504", "100-rc17-21504", "100-rc20-21504") and
+                    shared = (suite.base["version"] in ("100-rc14-21504", "100-rc15-21504", "100-rc16-21504", "100-rc17-21504", "100-rc20-21504", "100-21504") and
                               suite.base.get("input") == "1")
                     if shared:
                         sessions = runpy.run_path(str(HERE / "axe-power-test.py"))["session_counts"]
@@ -200,8 +200,8 @@ def main():
     print("CPU evidence:", out, flush=True)
     suite = SUITE["Suite"](HOST, out)
     suite.wait_idle()
-    if suite.base["version"] not in ("100-rc13-21504", "100-rc14-21504", "100-rc15-21504", "100-rc16-21504", "100-rc17-21504", "100-rc20-21504") or suite.remote("cat "+PARAM).strip() != "N":
-        raise ValueError("need RC13-RC17 or RC20 USB with dma_cc=N")
+    if suite.base["version"] not in ("100-rc13-21504", "100-rc14-21504", "100-rc15-21504", "100-rc16-21504", "100-rc17-21504", "100-rc20-21504", "100-21504") or suite.remote("cat "+PARAM).strip() != "N":
+        raise ValueError("need RC13-RC17 or RC20 or build 100 USB with dma_cc=N")
     snapshot(suite.remote(STATS), "N")
     if args.staggered:
         return staggered(suite, out, args.order, args.swap_zdf, args.close_fe1)

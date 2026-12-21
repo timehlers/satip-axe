@@ -71,7 +71,7 @@ ifneq ($(word 2,$(filter usb release dist,$(MAKECMDGOALS))),)
 $(error Use make dist or build usb and release separately)
 endif
 
-version := 100-rc20
+version := 100
 # USB and NAND share the kernel build tree and must be packed sequentially.
 dist:
 	$(MAKE) usb USB_FIRSTBOOT=0 USB_WDT=0 AXE_FIRST_KEY=
