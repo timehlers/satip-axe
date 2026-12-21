@@ -1,0 +1,32 @@
+--- a/drivers/media/dvb-core/dvb_demux.c
++++ b/drivers/media/dvb-core/dvb_demux.c
+@@ -510,1 +510,18 @@
+-EXPORT_SYMBOL(dvb_dmx_swfilter_packets);
++EXPORT_SYMBOL(dvb_dmx_swfilter_packets);
++
++#ifdef CONFIG_CPU_SUBTYPE_STX7108
++/* The IDL4K worker holds the feed list stable across a mixed batch. */
++bool dvb_dmx_axe_batch_allowed(void)
++{
++	return !READ_ONCE(dvb_demux_tscheck) && !READ_ONCE(dvb_demux_speedcheck);
++}
++EXPORT_SYMBOL_GPL(dvb_dmx_axe_batch_allowed);
++
++void dvb_dmx_axe_packet_locked(struct dvb_demux *demux, const u8 *buf)
++{
++	lockdep_assert_held(&demux->lock);
++	if (buf[0] == 0x47)
++		dvb_dmx_swfilter_packet(demux, buf);
++}
++EXPORT_SYMBOL_GPL(dvb_dmx_axe_packet_locked);
++#endif
+--- a/include/media/dvb_demux.h
++++ b/include/media/dvb_demux.h
+@@ -278,1 +278,6 @@
+-void dvb_dmx_release(struct dvb_demux *demux);
++void dvb_dmx_release(struct dvb_demux *demux);
++
++#ifdef CONFIG_CPU_SUBTYPE_STX7108
++bool dvb_dmx_axe_batch_allowed(void);
++void dvb_dmx_axe_packet_locked(struct dvb_demux *demux, const u8 *buf);
++#endif
