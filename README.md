@@ -291,10 +291,12 @@ to prepare it separately. The archive is cached in `out/downloads/`.
 `make dist` builds two public archives sequentially: `out/satip-axe-100-rc20-usb.zip`
 for RAM boot and `out/satip-axe-100-rc20-nand.zip` for the manual updater.
 It excludes personalized keys and RAM rehearsal flags. The NAND ZIP contains
-the image, SHA256 checksums and four [U-Boot flash scripts](FLASH-RECOVERY.md#direct-u-boot-install).
+the image, SHA256 checksums and five [U-Boot flash scripts](FLASH-RECOVERY.md#direct-u-boot-install).
 Prefer `flash-inactive-fw1.scr` or `flash-inactive-fw2.scr` to protect the
 current default. **`flash-fw1.scr` and `flash-fw2.scr` erase and rewrite
 the selected slot on every USB boot**, even if it is already the default.
+`flash-rotate.scr` writes the other slot and makes it the default.
+**A second boot with the rotation stick overwrites the previous default.**
 Only the script copied as `idl4k.scr` runs.
 The separate Linux updater does not change the default slot.
 Use `make release` for NAND alone. It also leaves the uncompressed archive

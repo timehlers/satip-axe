@@ -63,13 +63,14 @@ with tempfile.TemporaryDirectory() as tmp:
         assert "idl4k.scr" not in archive.namelist()
         assert archive.read(image.name) == data
         manifest = archive.read("SHA256SUMS").decode().splitlines()
-        assert len(manifest) == 5
+        assert len(manifest) == 6
         for line in manifest:
             digest, name = line.split()
             assert digest == hashlib.sha256(archive.read(name)).hexdigest()
-        for slot, protected in product(("fw1", "fw2"), (False, True)):
+        for slot, mode in product(("fw1", "fw2"), ("always", "inactive", "rotate")):
+            protected = mode == "inactive"
             prefix = "flash-inactive" if protected else "flash"
-            blob = archive.read(f"{prefix}-{slot}.scr")
+            blob = archive.read("flash-rotate.scr" if mode == "rotate" else f"{prefix}-{slot}.scr")
             assert struct.unpack(">II", blob[64:72]) == (len(blob)-72, 0)
             assert struct.unpack_from(">I", blob, 24)[0] == zlib.crc32(blob[64:])
             commands = blob[72:].decode()
@@ -84,6 +85,9 @@ with tempfile.TemporaryDirectory() as tmp:
                            PRE=str(int(protected)), updatefw=UPDATE + " " if fail != "usb" else "unknown",
                            mtdids="nand0=gen_nand.1", mtdparts=LAYOUT, bootcmd=cmd, SIZE=f"{len(data):x}")
                 active = fail in ("active", "active_factory")
+                if mode == "rotate" and active:
+                    # The other slot iteration exercises this initial default.
+                    continue
                 if active:
                     env["bootcmd"] = target
                 if fail in ("factory", "active_factory"):
@@ -109,6 +113,8 @@ with tempfile.TemporaryDirectory() as tmp:
                                     "checksum", "85000000", "pad"):
                     assert "nand erase" not in result and "nand write" not in result
                 if ok:
+                    assert result.count("save ") == int(not active)
+                    assert result.count("boot 87000000") == int(not protected)
                     if not active:
                         assert result.index("check 87000000") < result.index(f"save {target}")
                     assert f"compare *84010000 == {zlib.crc32(data):08x}" in result
@@ -116,4 +122,12 @@ with tempfile.TemporaryDirectory() as tmp:
                     if not skip:
                         assert result.count(f"nand erase {slot}-nand0") == 1
                         assert f"nand write.jffs2 85000000 {slot}-nand0 800" in result
-print("PASS NAND archive and all four flash scripts, including failure and repeat paths")
+                    if mode == "rotate" and fail == "none":
+                        env["bootcmd"] = next(line[5:] for line in result.splitlines()
+                                              if line.startswith("save "))
+                        again = subprocess.check_output(["/bin/sh", "-fc", stub + commands],
+                                                        text=True, env=env)
+                        assert again.count("nand erase ") == 1
+                        assert f"nand erase {peer}-nand0" in again
+                        assert f"save {cmd}" in again and "reboot" not in again
+print("PASS NAND archive and all five flash scripts, including failure and repeat paths")

@@ -16,16 +16,22 @@ UPDATE = ('usb start;set filesize;fatload usb 0 $load_addr idl4k.scr;'
           'if test "${filesize}" != ""; then autoscr $load_addr; fi')
 
 
-def flash_script(slot, name, data, *, inactive_only):
+def boot_guard(slot):
     if slot not in ("fw1", "fw2"):
         raise ValueError("invalid firmware slot")
+    normal = f"run updatefw;nboot.jffs2 $load_addr {slot}-nand0"
+    factory = f"run updatefw; nboot.jffs2 $load_addr {slot}-nand0;"
+    return f"""test "$bootcmd" = '{normal}' || test "$bootcmd" = '{factory}'"""
+
+
+def flash_commands(slot, name, data, mode):
+    active = boot_guard(slot)
     peer = "fw2" if slot == "fw1" else "fw1"
-    old = f"run updatefw;nboot.jffs2 $load_addr {peer}-nand0"
-    factory = f"run updatefw; nboot.jffs2 $load_addr {peer}-nand0;"
+    inactive = boot_guard(peer)
     new = f"run updatefw;nboot.jffs2 $load_addr {slot}-nand0"
-    active_factory = f"run updatefw; nboot.jffs2 $load_addr {slot}-nand0;"
-    active = f"""test "$bootcmd" = '{new}' || test "$bootcmd" = '{active_factory}'"""
-    inactive = f"""test "$bootcmd" = '{old}' || test "$bootcmd" = '{factory}'"""
+    if mode not in ("inactive", "always", "rotate"):
+        raise ValueError("invalid flash mode")
+    inactive_only = mode == "inactive"
     size = len(data)
     padded = (size + 2047) & ~2047
     # Script at 84000000; CRC scratch at 84010000. Use separate 32 MiB
@@ -47,9 +53,8 @@ def flash_script(slot, name, data, *, inactive_only):
         guards.append(f"mw.b {0x85000000+size:x} ff {padded-size:x}")
     read = f"nand read.jffs2 87000000 {slot}-nand0 {padded:x}"
     compare = f"cmp.b 85000000 87000000 {padded:x}"
-    mode = "inactive" if inactive_only else "always"
     lines = [f"echo AXE flash {mode} {slot}"]
-    if inactive_only:
+    if mode != "always":
         guards.insert(0, inactive)
     else:
         lines += [f"if {active}; then", "echo AXE overwriting default slot",
@@ -87,6 +92,7 @@ def flash_script(slot, name, data, *, inactive_only):
         success.append("reset")
     else:
         success += ["setenv verify yes", "bootm 87000000"]
+    if mode == "always":
         lines += [f"if {active}; then", *success, "else"]
     lines += [f"if setenv bootcmd '{new}'; then",
               f"""if test "$bootcmd" = '{new}'; then""",
@@ -94,12 +100,15 @@ def flash_script(slot, name, data, *, inactive_only):
               "else", "echo AXE saveenv failed", "fi",
               "else", "echo AXE bootcmd mismatch", "fi",
               "else", "echo AXE setenv failed", "fi"]
-    if not inactive_only:
+    if mode == "always":
         lines.append("fi")
     for guard in reversed(guards + verify):
         lines += ["else", f"echo AXE stopped at {guard.split()[0]}", "fi"]
-    return autoscr(("\n".join(lines) + "\n").encode("ascii"),
-                   f"AXE IDL4K flash {mode} {slot}".encode("ascii"))
+    return lines
+
+
+def flash_script(lines, title):
+    return autoscr(("\n".join(lines) + "\n").encode("ascii"), title.encode("ascii"))
 
 
 def package(image):
@@ -111,8 +120,14 @@ def package(image):
         raise ValueError("expected IDL4K NAND image within slot size")
     files = {image.name: data}
     for slot in ("fw1", "fw2"):
-        files[f"flash-{slot}.scr"] = flash_script(slot, image.name, data, inactive_only=False)
-        files[f"flash-inactive-{slot}.scr"] = flash_script(slot, image.name, data, inactive_only=True)
+        for mode, prefix in (("always", "flash"), ("inactive", "flash-inactive")):
+            files[f"{prefix}-{slot}.scr"] = flash_script(
+                flash_commands(slot, image.name, data, mode), f"AXE IDL4K flash {mode} {slot}")
+    # One branch only, even if bootm returns after changing bootcmd.
+    rotate = [f"if {boot_guard('fw1')}; then",
+              *flash_commands("fw2", image.name, data, "rotate"),
+              "else", *flash_commands("fw1", image.name, data, "rotate"), "fi"]
+    files["flash-rotate.scr"] = flash_script(rotate, "AXE IDL4K flash rotate")
     manifest = "".join(f"{hashlib.sha256(blob).hexdigest()}  {name}\n"
                        for name, blob in files.items())
     with zipfile.ZipFile(image.with_suffix(".zip"), "w") as archive:
