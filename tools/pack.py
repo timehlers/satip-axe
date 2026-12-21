@@ -26,7 +26,7 @@ def main():
     # Match the newc entry, not a path string embedded in upgrade-fw.
     if (USB_MARKER in raw) != (args.target == "usb"):
         parser.error("USB marker does not match target")
-    name = b"AXE NAND IDL4K 6.12.122 100-rc17" if args.target == "release" else b"AXE USB IDL4K 6.12.122 100-rc17"
+    name = b"AXE NAND IDL4K 6.12.122 100-rc18" if args.target == "release" else b"AXE USB IDL4K 6.12.122 100-rc18"
     payload = gzip.compress(raw, compresslevel=9, mtime=0)
     header = bytearray(struct.pack(
         ">7I4B32s", 0x27051956, 0, 0, len(payload), 0x81000000, 0x81001000,

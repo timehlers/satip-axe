@@ -98,8 +98,19 @@ installed = {Path(line.split()[1]).name for line in lines
 for link in sorted((userspace / "busybox.links").read_text().splitlines()):
     if Path(link).name not in installed:
         lines.append(f"slink {link} /bin/busybox 0777 0 0")
-if sys.argv[1:] in (["usb"], ["usb", "--wdt"]):
+if sys.argv[1:2] == ["usb"] and set(sys.argv[2:]) <= {"--wdt", "--firstboot"}:
+    if os.environ.get("AXE_FIRST_KEY"):
+        lines_key = Path(os.environ["AXE_FIRST_KEY"]).read_bytes().strip().splitlines()
+        fields = lines_key[0].split() if len(lines_key) == 1 else []
+        if len(fields) < 2 or fields[0] not in (b"ssh-ed25519", b"ssh-rsa"):
+            sys.exit("AXE_FIRST_KEY requires one OpenSSH Ed25519 or RSA public key")
+        key = b" ".join(fields[:2]) + b"\n"
+        subprocess.run(["ssh-keygen", "-lf", "-"], input=key, check=True)
+        Path("out/axe-first.pub").write_bytes(key)
+        lines.append("file /etc/axe-first.pub out/axe-first.pub 0444 0 0")
     lines.append("file /etc/axe-usb-test " + str(Path("rootfs/etc/axe-stage").resolve()) + " 0444 0 0")
+    if "--firstboot" in sys.argv:
+        lines.append("file /etc/axe-firstboot-ram rootfs/etc/axe-stage 0444 0 0")
     if "--wdt" in sys.argv:
         lines.append("file /etc/axe-usb-wdt " + str(Path("rootfs/etc/axe-stage").resolve()) + " 0444 0 0")
 elif sys.argv[1:] != ["release"]:

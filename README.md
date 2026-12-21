@@ -8,7 +8,7 @@ for existing firmware.
 ## What changed since Linux 2.6
 
 This port was developed with AI assistance for driver analysis, implementation,
-test tooling and documentation. **RC17 is a USB test build, not a production
+test tooling and documentation. **RC18 is a USB test build, not a production
 release.** The [release checklist](RELEASE-CHECKLIST.md) distinguishes host
 simulations from tests on receivers and lists the remaining hardware checks.
 
@@ -207,7 +207,7 @@ Zero gaps with no increase in `cc_packets` is not a successful test.
 
 ## Native build
 
-Build 100-rc17 is a [test image, not a release](RELEASE-CHECKLIST.md). Do not use
+Build 100-rc18 is a [test image, not a release](RELEASE-CHECKLIST.md). Do not use
 the legacy flash scripts or assume module compatibility with Stage 116.
 
 Use a Linux host with GNU make, GCC, binutils, flex, bison, bc, Perl,
@@ -220,8 +220,8 @@ No Docker, STLinux installation, root privileges or previous build is required.
 
 ```sh
 make -j4 release
-(cd out && sha256sum -c satip-axe-100-rc17-nand.fw.sha256)
-python3 tools/check_image.py out/satip-axe-100-rc17-nand.fw
+(cd out && sha256sum -c satip-axe-100-rc18-nand.fw.sha256)
+python3 tools/check_image.py out/satip-axe-100-rc18-nand.fw
 ```
 
 The build uses an existing `sh4-linux-gcc` and `sh4-linux-g++` on PATH
@@ -230,7 +230,7 @@ SHA256 before extraction and installs it locally under `out/`. This
 requires an x86-64 Linux host and the `file` utility. Run `make toolchain`
 to prepare it separately. The archive is cached in `out/downloads/`.
 
-The result is `out/satip-axe-100-rc17-nand.fw`, a gzip uImage with the initramfs embedded.
+The result is `out/satip-axe-100-rc18-nand.fw`, a gzip uImage with the initramfs embedded.
 These checks cover the image format, not operation on hardware. The build
 never flashes a device. Use `make kernel` for the kernel and modules only,
 or `make kernel-config` to stop after configuration.
@@ -293,7 +293,7 @@ After reboot check for `armed=Y runtime=Y` and increasing pings in two
 startup is not the same as a deliberately disabled watchdog.
 
 For supervised USB tests only, `make usb USB_WDT=1` creates a separate
-`satip-axe-100-rc17-usb-wdt.zip`. Use the USB instructions below with this
+`satip-axe-100-rc18-usb-wdt.zip`. Use the USB instructions below with this
 archive and its matching filenames. On a successful configured boot it
 overrides WATCHDOG_RUNTIME even if set to no. Check `axe-status` for
 increasing pings. A stalled feeder may reset the box after about 86 s;
@@ -332,9 +332,9 @@ Stop the receiver with Ctrl+C. This does not change remote syslog.
 
 ## USB RAM test (no serial console required)
 
-Run `make usb`. Extract `out/satip-axe-100-rc17-usb.zip` at the root of
+Run `make usb`. Extract `out/satip-axe-100-rc18-usb.zip` at the root of
 the first partition of a separate empty FAT32 stick. Keep the filenames
-`satip-axe-100-rc17-usb.fw`, `idl4k.scr` and `SHA256SUMS` unchanged.
+`satip-axe-100-rc18-usb.fw`, `idl4k.scr` and `SHA256SUMS` unchanged.
 Verify with `sha256sum -c SHA256SUMS` from the stick. Do not add the NAND image.
 On IDL4K units configured to run updatefw before booting NAND, cold boot
 with the stick in USB0. The script loads the test kernel into RAM, without
@@ -348,7 +348,7 @@ cat /sys/module/idl4k_nim/version
 axe-status
 ```
 
-For stock RC17 expect `100` and `100-rc17-21504`. A warm reboot can
+For stock RC18 expect `100` and `100-rc18-21504`. A warm reboot can
 miss USB and start NAND instead. If the marker is missing, stop; do
 not start maintenance. After a clean shutdown, retry a cold USB boot.
 
@@ -372,6 +372,35 @@ without the stick if the selected NAND image is known to boot. A healthy
 other slot does not establish which one U-Boot will load. The watchdog
 does not cover the bootloader.
 
+## First boot
+
+On writable, checked JFFS2, both USB and NAND boots create missing
+`/mnt/data/satip-axe/sysconfig` directories and install `/etc/config.default`
+as `config` if absent, even alongside unrelated data. Existing files,
+including invalid or empty configurations, are never reset. The firmware
+does not format a missing or unreadable filesystem. Defaults follow build
+27: DHCP, satip-axe, Direct minisatip, 16 dB, cron without imported jobs
+and OSCam only with its own configuration. Configure SCR before streaming
+on a shared cable. Telnet, FTP and SSH password login remain disabled.
+
+For a receiver without SSH access, build a **private** setup stick:
+
+    make USB_WDT=1 AXE_FIRST_KEY=/absolute/path/to/key.pub usb
+
+Use the resulting `-personal.zip` as described above. Supply one OpenSSH
+Ed25519 or RSA public key (requires ssh-keygen on the build host).
+Only when creating a missing config will this install a missing
+`authorized_keys`. Never distribute personalized images. Without a key
+use the serial console to install a root-owned mode 0600 authorized_keys
+and reboot. With SSH enabled and no host key, a new Ed25519 host key is
+generated locally and saved in sysconfig. Verify its fingerprint locally.
+
+For a **disposable rehearsal**, add `USB_FIRSTBOOT=1` to that command.
+The `-firstboot-personal.zip` image uses tmpfs instead of probing NAND.
+Expect DHCP, `RAM 20` in /tmp/axe-config-source, and a different SSH host
+key on every boot. Use a separate known_hosts file. This does not test
+JFFS2 persistence. Check the real USB boot marker before assuming isolation.
+
 ## Upgrading from Linux 2.6
 
 Before trying USB boot, check access on the **old** firmware. The new
@@ -380,7 +409,7 @@ only in RAM is not enough. In `/etc/sysconfig`, verify:
 
 - `authorized_keys` contains your public key. Use a root-owned regular file
   with mode 0600 or 0644, not a symlink.
-- At least one valid `dropbear_{ed25519,ecdsa,rsa}_host_key` exists as a
+- Preserve any valid `dropbear_{ed25519,ecdsa,rsa}_host_key` as a
   root-owned regular file with mode 0600. Do not share the private key.
 - Use `DROPBEAR="yes"`. No password, Telnet or FTP fallback is provided.
   Without readable NAND keys, ordinary USB media cannot restore SSH access.
@@ -388,8 +417,7 @@ only in RAM is not enough. In `/etc/sysconfig`, verify:
 Both CFGVER 15 and 20 can boot directly. No conversion is required.
 The loader reads literal settings, not shell commands. On invalid network
 configuration it tries DHCP; check the lease if the static address is absent.
-The version 20 template is not installed automatically. Unlike the legacy
-defaults, it leaves minisatip, OSCam and cron disabled.
+The version 20 template is installed only if the file is absent.
 
 **Review custom startup tasks before enabling them.** Both USB and NAND
 boots use the same persistent settings. The following switches are off by

@@ -1,7 +1,16 @@
 # IDL4K Linux 6.12 release gates
 
-Build 100-rc17 is a USB test, not a flash recommendation. Recheck all hardware
+Build 100-rc18 is a USB test, not a flash recommendation. Recheck all hardware
 gates on the final image, including a cold boot and restart without TTL.
+
+## RC18 first boot
+
+- [x] Host script fixtures: missing and existing settings, read-only and
+  failed storage checks, recovery, key handling, RAM source. Mock keygen.
+- [ ] Boot the isolated USB rehearsal: verify tmpfs, RAM 20, DHCP, key-only
+  SSH, Direct service, and no mounted NAND. Do not tune on SCR with Direct.
+- [ ] Verify on disposable JFFS2: persistence across reboot, stable host
+  fingerprint, interrupted provisioning and existing CFGVER 15/20 upgrades.
 
 ## RC17 four-cable standby
 

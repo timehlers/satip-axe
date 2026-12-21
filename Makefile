@@ -71,15 +71,15 @@ ifeq ($(words $(filter usb release,$(MAKECMDGOALS))),2)
 $(error Build usb and release separately)
 endif
 
-version := 100-rc17
-usb_suffix := usb$(if $(filter 1,$(USB_WDT)),-wdt)
+version := 100-rc18
+usb_suffix := usb$(if $(filter 1,$(USB_WDT)),-wdt)$(if $(filter 1,$(USB_FIRSTBOOT)),-firstboot)$(if $(AXE_FIRST_KEY),-personal)
 usb: dest := out/$(usb_suffix)
 usb: image := satip-axe-$(version)-$(usb_suffix).fw
 release: dest := out
 release: image := satip-axe-$(version)-nand.fw
 usb release: kernel userspace
 	mkdir -p $(dest)
-	python3 tools/rootfs.py $@ $(if $(filter usb,$@),$(if $(filter 1,$(USB_WDT)),--wdt))
+	python3 tools/rootfs.py $@ $(if $(filter usb,$@),$(if $(filter 1,$(USB_WDT)),--wdt) $(if $(filter 1,$(USB_FIRSTBOOT)),--firstboot))
 	$(MAKE) -C $(src) O=$(build) CONFIG_INITRAMFS_SOURCE=$(CURDIR)/out/rootfs.list vmlinux
 	$(CROSS_COMPILE)objcopy -O binary -R .note -R .note.gnu.build-id -R .comment -R .stab -R .stabstr -S $(build)/vmlinux out/Image
 	python3 -B tools/pack.py out/Image $(dest)/$(image) --target $@
