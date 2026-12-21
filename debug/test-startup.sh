@@ -13,7 +13,7 @@ echo 'NAND 15' > "$t/tmp/axe-config-source"
 echo "mtd:nand-data $t/mnt/data jffs2 ro,nosuid,nodev,noexec 0 0" > "$t/mounts"
 for f in axe-startup axe-hook axe-cron axe-config.awk; do
     sed -e "s|/tmp/axe-|$t/tmp/axe-|g;s|/mnt/data|$t/mnt/data|g;s|/etc/|$t/etc/|g" \
-        -e "s|/proc/mounts|$t/mounts|g;s|/bin/axe-startup|$t/axe-startup|g" \
+        -e "s|/proc/mounts|$t/mounts|g;s|$t/etc/axe-lib/axe-startup|$t/axe-startup|g" \
         -e "s|/var/spool|$t/var/spool|g;s|/usr/sbin/crond|/bin/true|" \
         -e "/stat -c %u/s/ = 0 / = $(id -u) /" \
         "rootfs/bin/$f" > "$t/$f"

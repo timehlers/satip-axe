@@ -11,7 +11,7 @@ cp rootfs/etc/config.default "$t/etc/"
 cp rootfs/bin/axe-config.awk "$t/bin/"
 mkdir -p "$t/spool/crontabs"
 for file in axe-config axe-firstboot axe-startup axe-ssh axe-cron; do
-    sed -e "s|/sys/module/axe_flex_ro/parameters|$t/params|g" \
+    sed -e 's|/etc/axe-lib/|/bin/|g' -e "s|/sys/module/axe_flex_ro/parameters|$t/params|g" \
         -e "s|/proc/mounts|$t/proc/mounts|g" \
         -e "s|/bin/axe-|$t/bin/axe-|g;s|/sbin/axe-data|true|g" \
         -e "s|/bin/dropbear |/bin/echo |g;s|/root/.ssh|$t/auth|g" \

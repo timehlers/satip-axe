@@ -48,8 +48,12 @@ static int module(void)
     return syscall(SYS_delete_module, "axe_probe", O_NONBLOCK);
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
+    if (argc != 2 || strcmp(argv[1], "boot") || getppid() != 1) {
+        fprintf(stderr, "axe-platform: internal init helper only. See axe-status.\n");
+        return 2;
+    }
     int failed = 0;
     setbuf(stdout, NULL);
     if (ramfs_test()) {

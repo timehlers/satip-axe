@@ -1,4 +1,5 @@
 #!/bin/sh
+case "$#:${1-}" in 0:|1:scan) ;; *) echo 'Usage: axe-tty scan' >&2; exit 2 ;; esac
 # devtmpfs owns the real nodes. Only manage relative links to ttyUSB devices.
 alias_for() {
     [ -f /tmp/axe-profile-ready ] || return 0

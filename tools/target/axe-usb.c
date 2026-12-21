@@ -45,8 +45,12 @@ static int verify(FILE *f)
 }
 
 #ifndef HOST_TEST
-int main(void)
+int main(int argc, char **argv)
 {
+    if (argc != 2 || strcmp(argv[1], "verify-stage63")) {
+        fprintf(stderr, "Legacy USB test only. Use axe-media list for mounted media.\n");
+        return 2;
+    }
     int rc = 1;
     unsigned long flags = MS_RDONLY | MS_NOEXEC | MS_NOSUID | MS_NODEV;
     if (mount("devtmpfs", "/mnt/dev", "devtmpfs", MS_NOSUID, NULL))

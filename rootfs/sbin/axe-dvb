@@ -1,5 +1,10 @@
 #!/bin/sh
 set -eu
+case "$#:${1-}:${2-}" in
+    0::|1:status:|1:load:|1:unload:|1:reload:|2:unload:--wait|3:try-nim:*) ;;
+    *) echo 'Usage: axe-dvb [status|load|unload|reload|try-nim FILE SHA256]'
+       case "${1-}" in -h|--help) exit 0 ;; *) exit 2 ;; esac ;;
+esac
 export PATH=/bin:/sbin:/usr/bin:/usr/sbin
 exec 7>/var/run/axe-dvb.lock
 if ! flock -n 7; then

@@ -1,5 +1,11 @@
 #!/bin/sh
 set -efu
+case "$#:${1-}:${2-}" in
+    1:start:|1:stop:|1:restart:|1:recover:|1:live:|1:status:|1:check:|1:board:|1:jess-test:|2:stop:--wait|2:board:per-fe) ;;
+    1:boot:|1:autostart:|1:nfs-watch:|1:nfs:|1:retry:|1:run:) ;;
+    *) echo 'Usage: axe-satip status|check|start|stop|restart|recover|live|board [per-fe]|jess-test'
+       case "${1-}" in -h|--help) exit 0 ;; *) exit 2 ;; esac ;;
+esac
 export PATH=/bin:/sbin:/usr/bin:/usr/sbin
 state=/var/run/axe-satip
 if [ "${1:-}" = jess-test ]; then
@@ -74,7 +80,7 @@ stop|recover|restart|start|autostart|live|board)
                 exit 1
             }
             MINISATIP_OPTS=$(setting MINISATIP_OPTS)
-            . /bin/axe-unicable
+            . /etc/axe-lib/axe-unicable
             read_quad_unicable
             case "${2:-}" in
                 "") ;;
@@ -121,7 +127,7 @@ stop|recover|restart|start|autostart|live|board)
     if [ "$1" != board ]; then
         [ "$(setting MINISATIP)" = yes ] || { echo disabled > "$state/mini"; exit 0; }
         MINISATIP_OPTS=$(setting MINISATIP_OPTS)
-        . /bin/axe-unicable
+        . /etc/axe-lib/axe-unicable
         read_quad_unicable
     fi
     drivers_idle || exit 1
@@ -265,7 +271,7 @@ run|check)
         *) exit 1 ;;
     esac
     MINISATIP_OPTS=$(setting MINISATIP_OPTS)
-    . /bin/axe-unicable
+    . /etc/axe-lib/axe-unicable
     read_quad_unicable || { echo 'Invalid quad configuration'; exit 1; }
     set -- "$1" -f -g -G -1 0 -e "$quad_adapters"
     [ -z "$quad_sources" ] || set -- "$@" -A "$quad_sources"

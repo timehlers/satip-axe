@@ -6,7 +6,7 @@ t=$(mktemp -d)
 trap 'rm -rf "$t"' EXIT
 export t
 mkdir "$t/etc" "$t/etc/sysconfig"
-sed -e 's|^export PATH=.*|export PATH=$t:$PATH|' \
+sed -e 's|/etc/axe-lib/|/bin/|g' -e 's|^export PATH=.*|export PATH=$t:$PATH|' \
     -e 's|/var/run/|$t/|g;s|/etc/|$t/etc/|g;s|/proc/mounts|$t/mounts|g' \
     -e 's|/sbin/chrony|$t/chrony|g;s|/bin/axe-|$t/axe-|g;s|/bin/nice -n 19 ||g' \
     -e 's|^    ) </dev/null \&|    ) </dev/null|' \

@@ -1,5 +1,9 @@
 #!/bin/sh
 set -efu
+case "$#:${1-}" in
+    1:stop|1:status|3:start) ;;
+    *) echo 'Usage: axe-playlist status|stop|start IP URL' >&2; exit 2 ;;
+esac
 state=/var/run/axe-satip
 root=$state/http
 src=/etc/sysconfig/playlist

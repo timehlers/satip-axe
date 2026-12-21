@@ -23,6 +23,7 @@ file /bin/axe-usb out/userspace/bin/axe-usb 0755 0 0
 dir /root 0700 0 0
 dir /root/.ssh 0700 0 0
 dir /etc 0755 0 0
+dir /etc/axe-lib 0755 0 0
 dir /var 0755 0 0
 dir /var/run 0755 0 0
 dir /dev/pts 0755 0 0
@@ -158,10 +159,10 @@ slink /bin/umount /bin/busybox 0777 0 0
 file /bin/axe-stick rootfs/bin/axe-stick 0755 0 0
 file /bin/axe-config rootfs/bin/axe-config 0755 0 0
 file /bin/axe-firstboot rootfs/bin/axe-firstboot 0755 0 0
-file /bin/axe-config.awk rootfs/bin/axe-config.awk 0644 0 0
+file /etc/axe-lib/axe-config.awk rootfs/bin/axe-config.awk 0644 0 0
 file /etc/profile rootfs/etc/profile 0644 0 0
 file /bin/axe-hook rootfs/bin/axe-hook 0755 0 0
-file /bin/axe-startup rootfs/bin/axe-startup 0644 0 0
+file /etc/axe-lib/axe-startup rootfs/bin/axe-startup 0644 0 0
 slink /usr/sbin/ntpd /bin/busybox 0777 0 0
 slink /sbin/vconfig /bin/busybox 0777 0 0
 slink /sbin/klogd /bin/busybox 0777 0 0
@@ -200,7 +201,7 @@ slink /sbin/mount.nfs4 mount.nfs 0777 0 0
 slink /sbin/umount.nfs mount.nfs 0777 0 0
 slink /sbin/blkid /bin/busybox 0777 0 0
 file /etc/exports rootfs/etc/exports 0644 0 0
-file /bin/axe-nfsd.awk rootfs/bin/axe-nfsd.awk 0644 0 0
+file /etc/axe-lib/axe-nfsd.awk rootfs/bin/axe-nfsd.awk 0644 0 0
 file /sbin/rpc.mountd out/userspace/sbin/rpc.mountd 0755 0 0
 file /sbin/rpc.nfsd out/userspace/sbin/rpc.nfsd 0755 0 0
 file /sbin/exportfs out/userspace/sbin/exportfs 0755 0 0
@@ -272,7 +273,7 @@ file /bin/axe-modules rootfs/bin/axe-modules 0755 0 0
 slink /sbin/modprobe /bin/busybox 0777 0 0
 slink /sbin/depmod /bin/busybox 0777 0 0
 file /sbin/axe-autoload rootfs/sbin/axe-autoload 0755 0 0
-file /bin/axe-boot-wdt rootfs/bin/axe-boot-wdt 0644 0 0
+file /etc/axe-lib/axe-boot-wdt rootfs/bin/axe-boot-wdt 0644 0 0
 file /axe_wdt_reset.ko out/modules/axe_wdt_reset.ko 0600 0 0
 file /bin/axe-runtime-wdt rootfs/bin/axe-runtime-wdt 0755 0 0
 file /sbin/axe-status rootfs/sbin/axe-status 0755 0 0
@@ -284,9 +285,9 @@ file /bin/axe-nand-health rootfs/bin/axe-nand-health 0755 0 0
 file /bin/axe-data-check out/userspace/bin/axe-data-check 0755 0 0
 file /sbin/axe-data rootfs/sbin/axe-data 0755 0 0
 file /sbin/axe-config-upgrade rootfs/sbin/axe-config-upgrade 0755 0 0
-file /bin/axe-early-wdt rootfs/bin/axe-early-wdt 0644 0 0
+file /etc/axe-lib/axe-early-wdt rootfs/bin/axe-early-wdt 0644 0 0
 file /sbin/minisatip out/userspace/sbin/minisatip 0755 0 0
-file /bin/axe-unicable rootfs/bin/axe-unicable 0644 0 0
+file /etc/axe-lib/axe-unicable rootfs/bin/axe-unicable 0644 0 0
 file /sbin/axe-satip rootfs/sbin/axe-satip 0755 0 0
 file /sbin/axe-playlist rootfs/sbin/axe-playlist 0755 0 0
 file /sbin/axe-dvb rootfs/sbin/axe-dvb 0755 0 0

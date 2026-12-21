@@ -1,10 +1,12 @@
 #!/bin/sh
 set -eu
+case "$#:${1-}:${2-}" in
+    1:usb-ready:|2:usb-ready:recovery) ;;
+    *) echo 'Boot helper only. Edit /etc/sysconfig/config and reboot. See axe-status.'
+       case "${1-}" in -h|--help) exit 0 ;; *) exit 2 ;; esac ;;
+esac
 hostname axe-test
 : > /etc/resolv.conf
-if [ "${1:-}" != usb-ready ]; then
-    /bin/axe-stick || echo 'AXE USB unavailable, trying NAND'
-fi
 if [ -e /mnt/axe-control/axe.safe ] || [ "${2:-}" = recovery ]; then
     echo 'AXE recovery: skipping NAND and custom settings'
     exit 0
@@ -52,7 +54,7 @@ load_config() {
     if [ -f "$usb/axe.net" ]; then
         set -- "$active" "$usb/axe.net"
     fi
-    awk -v mode=config -f /bin/axe-config.awk "$@" > /tmp/axe-settings
+    awk -v mode=config -f /etc/axe-lib/axe-config.awk "$@" > /tmp/axe-settings
 }
 umask 077
 if [ -f "$usb/axe.config" ]; then
@@ -71,7 +73,7 @@ rm -f /tmp/axe-text
 read -r name gateway early late < /tmp/axe-settings
 hostname "$name"
 
-if [ -f resolv.conf ] && awk -v mode=dns -f /bin/axe-config.awk resolv.conf > /tmp/axe-dns; then
+if [ -f resolv.conf ] && awk -v mode=dns -f /etc/axe-lib/axe-config.awk resolv.conf > /tmp/axe-dns; then
     cp /tmp/axe-dns /etc/resolv.conf
 else
     echo 'AXE no static DNS'

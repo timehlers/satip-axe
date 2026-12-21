@@ -4,7 +4,7 @@ umask 077
 export PATH=/bin:/sbin:/usr/bin:/usr/sbin LC_ALL=C
 fail() { echo "axe-config-upgrade: $*" >&2; exit 1; }
 case ${1:-} in
-    apply|rollback) action=$1 ;;
+    apply|rollback) [ "$#" = 1 ] || fail "Unexpected arguments"; action=$1 ;;
     *) fail "usage: axe-config-upgrade apply|rollback" ;;
 esac
 grep -q '^mtd:nand-data /mnt/data jffs2 ro,' /proc/mounts || fail "need RO NAND"
@@ -45,7 +45,7 @@ else
 fi
 grep -q '^CFGVER="15"$' "$src" || fail "expected CFGVER 15"
 cp "$src" "$work/v15"
-parser=/bin/axe-config.awk
+parser=/etc/axe-lib/axe-config.awk
 axe-config-migrate "$work/v15" "$parser" > "$work/report" ||
     { cat "$work/report"; fail "preview rejected"; }
 preview=$(sed -n 's|^Preview: \(/tmp/axe-migrate\.[A-Za-z0-9]*\)/config$|\1|p' "$work/report")

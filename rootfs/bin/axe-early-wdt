@@ -1,5 +1,5 @@
 # Sourced by /init before NAND is readable.
-. /bin/axe-boot-wdt
+. /etc/axe-lib/axe-boot-wdt
 wd_bootarg=auto
 if [ "${axe_bootarg_enabled:-no}" = yes ]; then
     case " $(cat /proc/cmdline) " in

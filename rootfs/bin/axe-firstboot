@@ -1,8 +1,12 @@
 #!/bin/sh
 # Publish complete files only. A retry must never replace a user file.
 set -eu
+case "$#:${1-}:${2-}" in
+    1:config:|2:hostkey:ed25519|2:hostkey:rsa) ;;
+    *) echo 'Internal provisioning helper. See axe-status.' >&2; exit 2 ;;
+esac
 umask 077
-. /bin/axe-startup
+. /etc/axe-lib/axe-startup
 if [ -f /etc/axe-firstboot-ram ] && [ -f /etc/axe-usb-test ]; then
     grep -q '^tmpfs /mnt/data tmpfs rw,' /proc/mounts
 else
@@ -38,7 +42,7 @@ publish() {
 case "$1" in
     config)
         [ ! -e config ] && [ ! -L config ]
-        awk -v mode=config -f /bin/axe-config.awk /etc/config.default >/dev/null
+        awk -v mode=config -f /etc/axe-lib/axe-config.awk /etc/config.default >/dev/null
         if [ ! -e crontabs ] && [ ! -L crontabs ]; then
             mkdir crontabs
         fi

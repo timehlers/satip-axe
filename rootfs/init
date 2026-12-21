@@ -26,7 +26,7 @@ set_sysctl /proc/sys/vm/swappiness 1
 set_sysctl /proc/sys/vm/min_free_kbytes 12288
 
 /bin/busybox uname -a
-/bin/axe-platform && echo 'AXE PLATFORM PASS' || echo 'AXE PLATFORM FAIL'
+/bin/axe-platform boot && echo 'AXE PLATFORM PASS' || echo 'AXE PLATFORM FAIL'
 export AXE_DEV=/mnt/dev
 if /bin/busybox mount -t devtmpfs -o nosuid devtmpfs /dev; then
     if [ -c /dev/ttyAX0 ] && [ -c /dev/ptmx ] && [ -c /dev/null ] &&
@@ -46,7 +46,7 @@ mkdir -p /dev/mqueue
 mount -t mqueue -o nosuid,nodev,noexec mqueue /dev/mqueue || echo 'AXE mqueue mount failed'
 axe_nand_only=yes
 axe_bootarg_enabled=yes
-. /bin/axe-early-wdt
+. /etc/axe-lib/axe-early-wdt
 if [ "$wd_recovery" = no ]; then
     if /sbin/axe-dvb load; then
         wd_progress DVB
@@ -78,7 +78,7 @@ fi
 [ "$wd_recovery" = yes ] || /bin/axe-hook late || echo 'AXE late hook failed, continuing'
 ( /bin/axe-ssh || echo "AXE SSH failed rc=$?" ) &
 if [ "$wd_recovery" = no ] && [ "$boot_result" = ok ] && [ "$wd_active" = no ]; then
-    /bin/axe-runtime-wdt &
+    /bin/axe-runtime-wdt boot &
 else
     echo skipped > /tmp/axe-runtime-wdt
 fi

@@ -34,8 +34,12 @@ static int fetch(int fd, unsigned addr, int table, unsigned *corrected)
     return 0;
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
+    if (argc != 1) {
+        fprintf(stderr, "Usage: %s (read-only NAND data check)\n", argv[0]);
+        return 2;
+    }
     struct mtd_info_user m;
     unsigned char table[2][TABLE_BYTES] = {{0}};
     unsigned version[2] = {0}, seen[2] = {0};

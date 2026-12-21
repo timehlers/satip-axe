@@ -1,7 +1,11 @@
 #!/bin/sh
+if [ "$#" != 0 ]; then
+    echo 'axe-cron: internal boot helper. Use axe-status to inspect the receiver.'
+    case "$1" in -h|--help) exit 0 ;; *) exit 2 ;; esac
+fi
 set -eu
 [ -f /tmp/axe-profile-ready ] || exit 0
-. /bin/axe-startup
+. /etc/axe-lib/axe-startup
 startup_enabled CROND || exit 0
 umask 077
 tab=/var/spool/cron/crontabs/root

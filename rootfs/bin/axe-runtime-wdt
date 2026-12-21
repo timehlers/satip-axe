@@ -1,7 +1,15 @@
 #!/bin/sh
 set -eu
+if [ "$#" != 1 ] || [ "${1-}" != boot ]; then
+    echo 'Boot helper only. Check axe-status or axe-nand preflight.'
+    echo 'For temporary repair pauses see axe-nand --help. For offline maintenance use'
+    echo 'standard USB with WATCHDOG_RUNTIME="no". Restore the old setting and reboot afterwards.'
+    echo 'USB-WDT images force supervision. Never kill the watchdog feeder.'
+    case "${1-}" in -h|--help) exit 0 ;; *) exit 2 ;; esac
+fi
 p=/sys/module/axe_wdt_reset/parameters
 status=/tmp/axe-runtime-wdt
+[ ! -e "$status" ] && [ ! -d "$p" ] || exit 1
 echo off > "$status"
 [ ! -e /mnt/axe-control/axe.nowatchdog ] || exit 0
 [ -f /tmp/axe-config-source ] || exit 0
@@ -26,10 +34,12 @@ echo "active pid=$$ interval=15 timeout=86" > "$status"
 echo "AXE runtime WDT active pid=$$"
 # A stalled or dead feeder must not silently cancel hardware supervision.
 while sleep 15; do
-    if [ ! -e "$p/armed" ] || [ "$(cat "$p/armed")" = N ]; then
+    if [ ! -e "$p/armed" ]; then
         echo stopped > "$status"
         exit 0
     fi
+    # The driver accepts pings during a maintenance lease. Reading armed
+    # separately would race with a pause or resume.
     echo ping > "$p/armed" || break
 done
 echo failed > "$status"

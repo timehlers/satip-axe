@@ -6,8 +6,12 @@
 #include <time.h>
 #include <unistd.h>
 
-int main(void)
+int main(int argc, char **argv)
 {
+    if (argc != 1) {
+        fprintf(stderr, "Usage: %s (stream kernel messages)\n", argv[0]);
+        return 2;
+    }
     char buf[8192];
     struct pollfd log = { .fd = open("/dev/kmsg", O_RDONLY), .events = POLLIN };
     if (log.fd < 0) {

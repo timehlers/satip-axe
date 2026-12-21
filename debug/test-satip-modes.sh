@@ -6,7 +6,7 @@ tmp=$(mktemp -d)
 trap 'rm -f "$tmp/config" "$tmp/launcher"; rmdir "$tmp"' EXIT
 export tmp
 sed -e 's@^state=.*@state=$tmp@' -e 's@^cfg=.*@cfg=$tmp/config@' \
-    -e 's@\. /bin/axe-unicable@. ./rootfs/bin/axe-unicable@' \
+    -e 's@\. /etc/axe-lib/axe-unicable@. ./rootfs/bin/axe-unicable@' \
     rootfs/sbin/axe-satip > "$tmp/launcher"
 check() {
     printf 'MINISATIP="yes"\nMINISATIP_OPTS="%s"\n' "$1" > "$tmp/config"

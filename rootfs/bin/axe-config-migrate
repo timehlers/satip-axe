@@ -11,7 +11,7 @@ case $# in
         base=/mnt/data/satip-axe
         [ ! -L "$base" ] && [ ! -L "$base/sysconfig" ] || fail "linked config directory"
         src=$base/sysconfig/config
-        parser=/bin/axe-config.awk ;;
+        parser=/etc/axe-lib/axe-config.awk ;;
     2) src=$1; parser=$2 ;; # Explicit config and parser for upgrade and host tests.
     *) fail "usage: axe-config-migrate [CONFIG PARSER]" ;;
 esac

@@ -1,5 +1,9 @@
 #!/bin/sh
 set -eu
+case "$#:${1-}" in
+    2:start|1:cron) ;;
+    *) echo 'Internal clock helper. Use chronyc tracking or axe-status.' >&2; exit 2 ;;
+esac
 export PATH=/bin:/sbin:/usr/bin:/usr/sbin
 state=/var/run/axe-time
 
@@ -49,7 +53,7 @@ start)
         echo 'port 0'
         echo 'cmdport 0'
         drift=/etc/sysconfig/chrony
-        . /bin/axe-startup
+        . /etc/axe-lib/axe-startup
         if grep -q '^mtd:nand-data /mnt/data jffs2 rw,' /proc/mounts &&
            startup_check && [ ! -L "$drift" ] &&
            { [ -d "$drift" ] || mkdir -m 700 "$drift"; } &&

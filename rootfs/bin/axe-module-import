@@ -1,5 +1,6 @@
 #!/bin/sh
 set -eu
+[ "$#" = 1 ] && [ -n "$1" ] || { echo 'Usage: axe-module-import boot|usb' >&2; exit 2; }
 release=$(uname -r)
 live=/lib/modules/$release
 src=/mnt/data/satip-axe/modules/$release

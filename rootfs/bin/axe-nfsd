@@ -1,8 +1,12 @@
 #!/bin/sh
+if [ "$#" != 0 ]; then
+    echo 'axe-nfsd: internal boot helper. Use axe-status to inspect the receiver.'
+    case "$1" in -h|--help) exit 0 ;; *) exit 2 ;; esac
+fi
 set -eu
 export PATH=/bin:/sbin:/usr/bin:/usr/sbin
 [ -f /tmp/axe-profile-ready ] && [ ! -e /mnt/axe-control/axe.safe ] || exit 0
-client=$(awk -f /bin/axe-nfsd.awk /etc/axe-active.config) || exit 0
+client=$(awk -f /etc/axe-lib/axe-nfsd.awk /etc/axe-active.config) || exit 0
 mount -t nfsd nfsd /proc/fs/nfsd
 /sbin/start-statd
 rpc.mountd -N 2 -N 4

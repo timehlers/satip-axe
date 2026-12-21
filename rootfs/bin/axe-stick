@@ -1,4 +1,8 @@
 #!/bin/sh
+if [ "$#" != 0 ]; then
+    echo 'axe-stick: internal boot helper. Use axe-status to inspect the receiver.'
+    case "$1" in -h|--help) exit 0 ;; *) exit 2 ;; esac
+fi
 set -eu
 /bin/axe-media scan
 exec /bin/axe-media list

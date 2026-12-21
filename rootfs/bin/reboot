@@ -1,4 +1,8 @@
 #!/bin/sh
+if [ "$#" != 0 ]; then
+    echo 'Usage: reboot (no arguments). Stops services and reboots the receiver.'
+    case "$1" in -h|--help) exit 0 ;; *) exit 2 ;; esac
+fi
 set -eu
 cd /
 exec 7>/var/run/axe-nand.lock

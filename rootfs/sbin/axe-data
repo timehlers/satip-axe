@@ -1,5 +1,6 @@
 #!/bin/sh
 set -eu
+[ "$#" -le 1 ] || { echo 'Usage: axe-data status|ro|rw' >&2; exit 2; }
 p=/sys/module/axe_flex_ro/parameters
 usb=/mnt/axe-control
 mounted() {
