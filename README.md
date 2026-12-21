@@ -79,8 +79,9 @@ If data was already read-only, no persistent request can be recorded.
 After such maintenance or a firmware update, run `axe-nand-health --refresh`
 once data is writable and time is synchronized.
 
-Manual `axe-nand check` or `axe-nand pages` (page diagnostics) does not
-update the automatic schedule. Exit codes: 0 no critical errors (check
+Manual `axe-nand check` updates the login and status report in RAM until
+the next full scan or reboot. It does not write NAND or reset the automatic
+schedule. `axe-nand pages` only prints diagnostics. Exit codes: 0 no critical errors (check
 for corrected bits), 1 complete with
 uncorrectable ECC or image errors, 2 incomplete or already running.
 

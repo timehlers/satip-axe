@@ -16,12 +16,13 @@ fail() { warn "$*"; exit 1; }
 show() {
         report=$state
         if [ -f "$run/boot-report" ]; then report=$run/boot-report; fi
+        if [ -f "$run/manual-report" ]; then report=$run/manual-report; fi
         historical=0
         if [ -e "$stale" ] || [ -e "$run/rechecking" ] ||
            { [ -d "$pending" ] && [ "$report" = "$state" ]; }; then
             echo 'NAND stale after maintenance; run axe-nand-health --refresh'
             historical=1
-        elif [ ! -f "$run/health-scanned" ]; then
+        elif [ "$report" = "$state" ] && [ ! -f "$run/health-scanned" ]; then
             historical=1
         fi
         if grep -Eq '^[[:space:]]*NAND_CHECK_DAYS="0"[[:space:]]*(#.*)?$' "$cfg" 2>/dev/null; then
@@ -47,7 +48,8 @@ show() {
                 *) scanned=$(date -u -d "@$stamp" '+%Y-%m-%d %H:%M UTC' 2>/dev/null || :) ;;
             esac
         fi
-        awk -v mode="$1" -v historical="$historical" -v scanned="$scanned" -v ram="$run/boot-report" '
+        awk -v mode="$1" -v historical="$historical" -v scanned="$scanned" -v ram="$run/boot-report" -v manual="$run/manual-report" '
+            NR==1 && FILENAME==manual && $0=="boot" {stamp="boot"}
             NR==1 && FILENAME==ram && $0=="boot" {stamp="boot"}
             NR==1 && /^[0-9]+$/ {stamp=$1}
             NR>=2 && NR<=4 && $1=="/dev/mtd" NR "ro" && stamp &&
@@ -78,7 +80,7 @@ show() {
                     msg="ECC corrected. Verify: axe-nand verify " label "; manual refresh: axe-nand repair " label
                 else if (s[2]=="TAIL")
                     msg="Outside image; no refresh."
-                print "NAND last_scan=" stamp, label, s[2], $3, $4, msg
+                print (FILENAME==manual ? "NAND manual last_scan=" : "NAND last_scan=") stamp, label, s[2], $3, $4, msg
             }
             END {
                 if (warning) print "For a current read-only check: axe-nand check"
@@ -86,13 +88,48 @@ show() {
 }
 case "${1:-}" in
     --show|--alerts) show "$1"; exit 0 ;;
-    ''|--refresh|--boot) ;;
+    ''|--refresh|--boot|--check) ;;
     *) exit 2 ;;
 esac
-[ -f /tmp/axe-profile-ready ] || exit 0
+manual=0
+if [ "${1:-}" = --check ]; then
+    manual=1
+elif [ ! -f /tmp/axe-profile-ready ]; then
+    exit 0
+fi
 mkdir -p "$run"
 exec 8>"$run/health.lock"
-flock -n 8 || exit 0
+if ! flock -n 8; then
+    [ "$manual" = 1 ] || exit 0
+    echo 'NAND health scan busy. Try again later.' >&2
+    exit 2
+fi
+scan_all() {
+    result=$run/health-result
+    # Never remove a stale marker created after the read lock was released.
+    if [ -e "$stale" ]; then mv "$stale" "$run/rechecking"; fi
+    trap '[ ! -e "$run/rechecking" ] || mv "$run/rechecking" "$stale"' EXIT
+    rc=0
+    /bin/axe-nand check-raw > "$result" || rc=$?
+    if [ "$rc" -gt 1 ] || ! awk '
+        $1=="/dev/mtd" (NR+1) "ro" && $NF~/^status=(WARNING|CRITICAL|TAIL|OK)$/ {n++}
+        END {exit !(NR==3 && n==3)}' "$result"; then
+        warn "Scan incomplete or busy; timestamp unchanged"
+        echo 'Incomplete NAND scan. Previous report retained.' >&2
+        exit 2
+    fi
+}
+if [ "$manual" = 1 ]; then
+    # Keep manual checks read-only on NAND, even with no configured data mount.
+    scan_all
+    stamp=boot
+    if [ -d "$clock/ready" ]; then stamp=$(date -u +%s); fi
+    { echo "$stamp" && cat "$result"; } > "$run/manual-new" || exit 2
+    mv "$run/manual-new" "$run/manual-report"
+    rm -f "$run/rechecking"
+    cat "$result"
+    exit "$rc"
+fi
 today=boot
 if [ -d "$clock/ready" ]; then
     now=$(date -u +%s)
@@ -145,18 +182,7 @@ if [ -e "$state" ]; then
            fi ;;
     esac
 fi
-result=$run/health-result
-# Remove only a marker that predates this scan. A concurrent maintenance
-# operation can create another one after the read lock is released.
-if [ -e "$stale" ]; then mv "$stale" "$run/rechecking"; fi
-trap '[ ! -e "$run/rechecking" ] || mv "$run/rechecking" "$stale"' EXIT
-rc=0
-/bin/axe-nand check > "$result" 2>&1 || rc=$?
-[ "$rc" -le 1 ] || fail "Scan incomplete or busy; timestamp unchanged"
-awk 'NR==1 && $1=="/dev/mtd2ro" {a=1}
-     NR==2 && $1=="/dev/mtd3ro" {b=1}
-     NR==3 && $1=="/dev/mtd4ro" {c=1}
-     END {exit !(a && b && c && NR==3)}' "$result" || fail "Missing partition results"
+scan_all
 awk '
     $1 ~ /^\/dev\/mtd[234]ro$/ {
         for(i=2;i<=4;i++) {
@@ -194,6 +220,6 @@ else
     fi
     echo "$today" > "$run/health-day"
 fi
-rm -f "$run/rechecking"
+rm -f "$run/rechecking" "$run/manual-report"
 touch "$run/health-scanned"
 show --alerts | while read -r line; do warn "$line"; done

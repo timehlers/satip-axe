@@ -10,7 +10,7 @@ sed -e "s|/var/run/axe-time|$t/clock|g;s|/mnt/data/satip-axe|$t/data|g" \
     -e "s|/mnt/data/.axe-nand-recheck|$t/pending|g;s|/var/run/axe-nand.lock|$t/lock|g" \
     -e "s|/etc/axe-active.config|$t/config|g;s|/tmp/axe-profile-ready|$t/profile|g" \
     -e "s|/proc/mounts|$t/mounts|g;s|/proc/mtd|$t/mtd|g" \
-    -e "s|/bin/axe-nand check|scan|g" rootfs/bin/axe-nand-health > "$t/script"
+    -e "s|/bin/axe-nand check-raw|scan|g" rootfs/bin/axe-nand-health > "$t/script"
 cd "$t"
 mkdir run data clock
 touch profile config scans
@@ -168,3 +168,22 @@ test "$(wc -l < scans)" = 3
 test ! -e run/boot-report
 test "$(head -1 data/nand-health)" = "$now"
 echo 'PASS NTP scheduling, ECC trends, incomplete scan, disable, RO, boot fallback and late sync'
+manual_check() ( set -- --check; . ./script )
+cp data/nand-health saved
+rm run/health-scanned
+bits=20 status=0
+manual_check > result
+grep -q 'corrected=20' result
+sh script --alerts | grep -q '^NAND manual .*fw1 WARNING corrected=20'
+cmp saved data/nand-health
+status=2
+manual_check > result && exit 1 || test "$?" = 2
+sh script --alerts | grep -q '^NAND manual .*fw1 WARNING corrected=20'
+status=repaired
+manual_check > result && exit 1 || test "$?" = 1
+sh script --alerts | grep -q '^NAND manual .*fw1 CRITICAL'
+cmp saved data/nand-health
+mkdir pending
+check
+test ! -e run/manual-report
+echo 'PASS manual check updates RAM only; incomplete scans preserve the previous report'

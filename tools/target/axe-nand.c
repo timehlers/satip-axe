@@ -726,7 +726,8 @@ int main(int argc, char **argv)
 {
     if (argc == 1 || (argc == 2 && (!strcmp(argv[1], "--help") || !strcmp(argv[1], "-h")))) {
         puts("Usage: axe-nand COMMAND\n"
-             "  check | pages           Read NAND health or page details\n"
+             "  check                   Read NAND health; update login report in RAM only\n"
+             "  pages                   Read page details\n"
              "  verify fw1|fw2|data     Read only; data requires a read-only mount\n"
              "  preflight               Check maintenance prerequisites without scanning or writing\n"
              "  test-watchdog           Confirm pause and resume without writing NAND (interactive)\n"
@@ -774,7 +775,12 @@ int main(int argc, char **argv)
                  !strcmp(argv[1], "repair") &&
                  (!strcmp(argv[2], "fw1") || !strcmp(argv[2], "fw2") ||
                   !strcmp(argv[2], "data"));
-    if (fixing || (argc == 2 && (!strcmp(argv[1], "check") || !strcmp(argv[1], "pages")))) {
+    if (argc == 2 && !strcmp(argv[1], "check")) {
+        execl("/bin/axe-nand-health", "axe-nand-health", "--check", (char *)NULL);
+        perror("Cannot start NAND health check");
+        return 2;
+    }
+    if (fixing || (argc == 2 && (!strcmp(argv[1], "check-raw") || !strcmp(argv[1], "pages")))) {
         int lock = nand_lock();
         if (lock < 0) return 2;
         if (fixing) {
@@ -826,7 +832,11 @@ int main(int argc, char **argv)
         int fd = open("/dev/mtd4ro", O_RDONLY | O_NOFOLLOW);
         int data = scan_data(fd, pages, NULL);
         if (fd >= 0) close(fd);
-        return data == 2 ? 2 : rc | data;
+        if (data == 2 || fflush(stdout) || ferror(stdout)) {
+            fprintf(stderr, "Incomplete NAND scan or output error. Report not updated.\n");
+            return 2;
+        }
+        return rc | data;
     }
     if (argc == 2 && !strcmp(argv[1], "mount")) {
         if (!mount("mtd:nand-data", "/mnt/data", "jffs2",

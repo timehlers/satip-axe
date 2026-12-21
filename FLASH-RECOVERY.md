@@ -13,7 +13,7 @@ Go to [readback failures](#readback-failures).
 | --- | --- |
 | USB archive or image checksum, header, gzip or CRC fails before writing | Stop. Obtain the correct file and trusted digest again. Do not erase anything. |
 | U-Boot reports a bad firmware CRC or Linux does not start | Try the known-good **USB RAM** boot below. Do not assume which slot failed. |
-| Login says `historical` | Read current results with `axe-nand check`. Do not repair based on cached results. |
+| Login says `previous scan` | Update the report in RAM with `axe-nand check`. Do not repair based on cached results. |
 | Firmware `WARNING`, header and payload OK, corrected ECC only | Back up first. See [targeted refresh](#targeted-refresh). |
 | Firmware `CRITICAL`, bad header/payload or uncorrectable image page | Do not refresh or clone that image. Preserve the working slot. Only reinstall from a verified NAND image if the target passes all installation checks. |
 | `TAIL` | Errors outside the image. Investigate with `axe-nand pages`; do not refresh the image to fix the tail. |
@@ -243,7 +243,8 @@ axe-nand check
 Check the expected build as well as marker absence; neither identifies
 the slot by itself. After NTP synchronization with writable data, run
 `axe-nand-health --refresh` then `axe-nand-health --show` and check for a
-new timestamp. A manual `axe-nand check` does not replace saved alerts.
+new timestamp. A manual `axe-nand check` updates the displayed report only
+in RAM, leaving the saved scan and automatic schedule unchanged.
 Restore the intended watchdog and service settings after maintenance.
 
 ## Data recovery
