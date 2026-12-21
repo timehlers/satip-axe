@@ -9,7 +9,7 @@ from check_image import check
 
 
 def build(image):
-    if not re.fullmatch(r"satip-axe-[0-9]+(?:-rc[0-9]+)?-usb\.fw", image.name):
+    if not re.fullmatch(r"satip-axe-[0-9]+(?:-rc[0-9]+)?-usb(?:-wdt)?\.fw", image.name):
         raise ValueError("expected satip-axe-VERSION-usb.fw")
     if image.stat().st_size > 32 * 1024 * 1024:
         raise ValueError("image exceeds test staging area")

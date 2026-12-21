@@ -5,13 +5,17 @@ status=/tmp/axe-runtime-wdt
 echo off > "$status"
 [ ! -e /mnt/axe-control/axe.nowatchdog ] || exit 0
 [ -f /tmp/axe-config-source ] || exit 0
-awk '
+if [ -f /etc/axe-usb-test ] && [ -f /etc/axe-usb-wdt ]; then
+    echo 'AXE USB diagnostic image: forcing runtime watchdog'
+else
+    awk '
     /^[ \t]*WATCHDOG_RUNTIME[ \t]*=/ {
         n++
         yes = ($0 ~ /^[ \t]*WATCHDOG_RUNTIME="yes"[ \t]*(#.*)?\r?$/)
     }
     END { exit !(n == 1 && yes) }
-' /etc/axe-active.config || exit 0
+    ' /etc/axe-active.config || exit 0
+fi
 echo failed > "$status"
 insmod /axe_wdt_reset.ko runtime=1
 if [ "$(cat "$p/runtime")" != Y ] || ! echo 1 > "$p/armed"; then

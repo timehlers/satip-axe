@@ -29,7 +29,7 @@ paths = [Path(p).with_suffix(".ko") for p in (out / "modules.order").read_text()
 expected = set(names) | {"cifs", "hfsplus", "fuse", "nls_cp850", "nls_cp852", "nls_cp857"}
 expected.update(("sg", "i2c-dev", "usbmon", "softdog", "watchdog", "ipv6", "sit"))
 expected.update(("stv0900", "idl4k-nim"))
-expected.add("lnbp21")
+expected.update(("lnbp21", "netconsole"))
 if not expected <= {p.stem for p in paths}:
     sys.exit("Missing required module")
 for rel in paths:
@@ -98,8 +98,10 @@ installed = {Path(line.split()[1]).name for line in lines
 for link in sorted((userspace / "busybox.links").read_text().splitlines()):
     if Path(link).name not in installed:
         lines.append(f"slink {link} /bin/busybox 0777 0 0")
-if sys.argv[1:] == ["usb"]:
+if sys.argv[1:] in (["usb"], ["usb", "--wdt"]):
     lines.append("file /etc/axe-usb-test " + str(Path("rootfs/etc/axe-stage").resolve()) + " 0444 0 0")
+    if "--wdt" in sys.argv:
+        lines.append("file /etc/axe-usb-wdt " + str(Path("rootfs/etc/axe-stage").resolve()) + " 0444 0 0")
 elif sys.argv[1:] != ["release"]:
     sys.exit("expected usb or release")
 for i, line in enumerate(lines):
