@@ -426,6 +426,23 @@ static int refresh(int fd, unsigned start, const uint8_t *copy, uint64_t mask,
     return resume_watchdog(ctl) ? -1 : rc;
 }
 
+/* The driver resets pings to zero on every arm, including RESUME. */
+static int confirm_feeder(void)
+{
+    puts("Watchdog rearmed. Waiting up to 20 seconds for a feeder ping.");
+    fflush(stdout);
+    for (int i = 0; i <= 20; i++) {
+        unsigned pings;
+        FILE *f = fopen(WDT_DIR "pings", "r");
+        int ok = f && fscanf(f, "%u", &pings) == 1;
+        if (f) fclose(f);
+        if (!ok || !runtime_active()) return 0;
+        if (pings) return 1;
+        if (i < 20) sleep(1);
+    }
+    return 0;
+}
+
 static int test_watchdog(void)
 {
     char answer[16];
@@ -438,17 +455,9 @@ static int test_watchdog(void)
     int ctl = pause_watchdog();
     if (ctl >= 0) {
         sleep(17);
-        if (!resume_watchdog(ctl)) {
-            puts("Watchdog rearmed. Waiting 20 seconds for a feeder ping.");
-            sleep(20);
-            unsigned pings;
-            FILE *f = fopen(WDT_DIR "pings", "r");
-            int ok = f && fscanf(f, "%u", &pings) == 1 && pings > 0;
-            if (f) fclose(f);
-            if (ok && runtime_active()) {
-                puts("PASS runtime watchdog rearmed and ping received. No NAND writes.");
-                return 0;
-            }
+        if (!resume_watchdog(ctl) && confirm_feeder()) {
+            puts("PASS runtime watchdog rearmed and ping received. No NAND writes.");
+            return 0;
         }
     }
     fprintf(stderr, "Watchdog test failed. Check hardware state immediately.\n");
@@ -458,7 +467,10 @@ static int test_watchdog(void)
 
 static int firmware_plan(int fd, int slot, struct plan *p, uint8_t *copy)
 {
-    if (scan(fd, slot, 0, p, copy)) return 2;
+    if (scan(fd, slot, 0, p, copy)) {
+        fprintf(stderr, "FW%d initial scan incomplete. No erase.\n", slot+1);
+        return 2;
+    }
     report(slot, p);
     if (!p->valid || p->errors || p->bad) {
         fprintf(stderr, "Invalid image, failed ECC or bad blocks. No erase.\n");
@@ -504,6 +516,29 @@ static int request_recheck(int mounted)
     return 0;
 }
 
+static int final_check(int slot, const struct plan *before, const struct plan *after)
+{
+    report(slot, after);
+    if (critical(after) || after->errors || after->length != before->length ||
+        after->expected != before->expected || after->bad != before->bad) {
+        fprintf(stderr, "FW%d final verification failed: length %u->%u, expected CRC %08x->%08x, "
+                "computed CRC %08x, bad blocks %u->%u, failed ECC %u.\n",
+                slot+1, before->length, after->length, before->expected, after->expected,
+                after->actual, before->bad, after->bad, after->errors);
+        return 2;
+    }
+    if (after->blocks) {
+        fprintf(stderr, "FW%d CRCs OK, but the final scan needed ECC correction in %u image block(s). "
+                "A clean read was not confirmed. No automatic retry.\n", slot+1, after->blocks);
+        for (unsigned i = 0; i < N; i++)
+            if (after->corrected[i])
+                fprintf(stderr, "FW%d block %u: %s.\n", slot+1, i,
+                        before->corrected[i] ? "already refreshed" : "not in original repair plan");
+        return 2;
+    }
+    return 0;
+}
+
 static int repair(int slot)
 {
     const char *dev = slot ? "/dev/mtd3" : "/dev/mtd2";
@@ -511,7 +546,8 @@ static int repair(int slot)
     char answer[32], name[32];
     int fd = open(paths[slot], O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
     uint8_t *copy = malloc(SLOT);
-    if (!copy || fd < 0) return 2;
+    if (fd < 0) { perror(paths[slot]); return 2; }
+    if (!copy) { perror("Firmware buffer"); return 2; }
     int rc = firmware_plan(fd, slot, &p, copy);
     if (rc) return rc;
     if (!p.blocks) { puts("No firmware blocks need refreshing."); return 0; }
@@ -520,25 +556,42 @@ static int repair(int slot)
         printf("FW%d block %u offset 0x%08x\n", slot+1, i, i*BLOCK);
     }
     close(fd);
-    if (!isatty(STDIN_FILENO) || !isatty(STDOUT_FILENO)) return 2;
+    if (!isatty(STDIN_FILENO) || !isatty(STDOUT_FILENO)) {
+        fprintf(stderr, "Firmware repair requires an interactive terminal. No erase.\n");
+        return 2;
+    }
     printf("WARNING: Power loss may make FW%d unbootable. Do not disconnect power.\n"
            "Refresh %u x 128 KiB? Type REPAIR to continue: ", slot+1, p.blocks);
     fflush(stdout);
-    if (!fgets(answer, sizeof answer, stdin) || strcmp(answer, "REPAIR\n")) return 2;
+    if (!fgets(answer, sizeof answer, stdin) || strcmp(answer, "REPAIR\n")) {
+        fprintf(stderr, "Cancelled. No firmware writes.\n");
+        return 2;
+    }
 
     FILE *f = fopen(slot ? "/sys/class/mtd/mtd3/name" : "/sys/class/mtd/mtd2/name", "r");
-    if (!f || !fgets(name, sizeof name, f) || strcmp(name, slot ? "nand-fw2\n" : "nand-fw1\n"))
+    if (!f || !fgets(name, sizeof name, f) || strcmp(name, slot ? "nand-fw2\n" : "nand-fw1\n")) {
+        fprintf(stderr, "Cannot confirm FW%d partition name. No erase.\n", slot+1);
         return 2;
+    }
     fclose(f);
     fd = open(dev, O_RDWR | O_NOFOLLOW | O_CLOEXEC);
     struct stat st;
     if (fd < 0 || fstat(fd, &st) || !S_ISCHR(st.st_mode) ||
         major(st.st_rdev) != 90 || minor(st.st_rdev) != (unsigned)(4 + slot*2) ||
-        !geometry(fd)) return 2;
+        !geometry(fd)) {
+        fprintf(stderr, "Cannot confirm writable FW%d device and geometry. No erase.\n", slot+1);
+        return 2;
+    }
     sigset_t set;
     sigfillset(&set);
     if (sigprocmask(SIG_BLOCK, &set, NULL) || !repair_ready() ||
-        request_recheck(data_mount()) || mark_scan_stale()) return 2;
+        request_recheck(data_mount()) || mark_scan_stale()) {
+        fprintf(stderr, "FW%d maintenance setup failed. No erase.\n", slot+1);
+        return 2;
+    }
+    printf("FW%d: refreshing %u blocks with readback%s. Do not disconnect power.\n",
+           slot+1, p.blocks, pause_requested ? "; watchdog pauses and resumes per block" : "");
+    fflush(stdout);
     sync();
     for (unsigned i = 0; i < N; i++) {
         if (!p.corrected[i]) continue;
@@ -549,10 +602,13 @@ static int repair(int slot)
             return 2;
         }
     }
-    if (scan(fd, slot, 0, &after, NULL) || critical(&after) || after.errors || after.blocks ||
-        after.length != p.length || after.expected != p.expected || after.bad != p.bad)
+    printf("FW%d: all %u planned blocks passed readback. Checking the full slot.\n", slot+1, p.blocks);
+    fflush(stdout);
+    if (scan(fd, slot, 0, &after, NULL)) {
+        fprintf(stderr, "FW%d final scan incomplete: could not read the full slot.\n", slot+1);
         return 2;
-    report(slot, &after);
+    }
+    if (final_check(slot, &p, &after)) return 2;
     syslog(LOG_NOTICE, "FW%d refreshed and verified", slot+1);
     puts("Firmware verified.");
     return 0;
@@ -718,7 +774,7 @@ static int repair_data(void)
     }
     close(fd);
     syslog(LOG_NOTICE, "nand-data refresh complete; reboot required");
-    puts("ECC refresh complete. /mnt/data remains read-only. Reboot now: reboot");
+    puts("ECC refresh complete. /mnt/data remains read-only.");
     return 0;
 }
 
@@ -799,14 +855,26 @@ int main(int argc, char **argv)
                     recovery_advice();
                     return 2;
                 }
-                puts("Runtime watchdog active. Check increasing pings with axe-status after 20 s.");
+                if (pause_deadline) {
+                    if (!confirm_feeder()) {
+                        fprintf(stderr, "WARNING: Watchdog feeder ping not confirmed. Reset possible.\n");
+                        recovery_advice();
+                        return 2;
+                    }
+                    puts("Runtime watchdog active again. Feeder ping confirmed. No action needed for the watchdog.");
+                } else {
+                    puts("Runtime watchdog remained active; no pause needed.");
+                }
             }
             if (data) {
                 if (rc) fprintf(stderr, "Data repair refused, cancelled or incomplete.\n");
+                else puts("Reboot now: reboot");
                 return rc;
             }
             if (rc) {
-                fprintf(stderr, "Repair not completed. Run axe-nand check before reboot.\n");
+                if (!absent("/var/run/axe-nand-stale"))
+                    fprintf(stderr, "Do not reboot yet. Check the slot: axe-nand verify %s. "
+                            "Update the login report: axe-nand check.\n", target);
                 return rc;
             }
             close(lock);

@@ -20,6 +20,9 @@ enum scenario { OK, ALREADY_RO, CANCEL, WATCHDOG, WRONG_DEVICE, BUSY, STILL_RW,
                 CHANGED, LOST_MARKER, BAD_OOB, READBACK_ECC, OLD_DRIVER };
 static enum scenario test;
 static int live_wdt, paused, pause_error, resume_error, pauses, resumes;
+static unsigned ping_count, waited;
+static unsigned fake_sleep(unsigned seconds) { waited += seconds; return 0; }
+#define sleep fake_sleep
 static int locked, stale, reboot_flag, remounts, synced, cli, requests, pending;
 static int fake_mkdir(const char *path, mode_t mode)
 {
@@ -172,6 +175,7 @@ static FILE *mount_info(const char *path, const char *mode)
         else fputs("off\n", f);
     }
     else if (!strcmp(path, WDT_DIR "runtime")) fputs("Y\n", f);
+    else if (!strcmp(path, WDT_DIR "pings")) fprintf(f, "%u\n", ping_count);
     else if (!strcmp(path, WDT_DIR "armed")) fputs(paused ? "N\n" : "Y\n", f);
     else if (!strcmp(path, WDT_DIR "paused")) fputs(paused ? "Y\n" : "N\n", f);
     else if (!strcmp(path, "/sys/class/mtd/mtd4/name")) fputs("nand-data\n", f);
@@ -332,6 +336,16 @@ int main(void)
     put(flash+4, ~crc(~0u, flash, 64));
     verify_mode = 3;
     assert(!firmware_plan(100, 1, &p, copy) && reads == 3);
+    struct plan after = p;
+    assert(final_check(1, &p, &after) == 2);
+    after.blocks = after.bits = after.image_bits = 0;
+    memset(after.corrected, 0, sizeof after.corrected);
+    assert(!final_check(1, &p, &after));
+    after.expected++;
+    assert(final_check(1, &p, &after) == 2);
+    after.expected--;
+    after.valid = 0;
+    assert(final_check(1, &p, &after) == 2);
     assert(p.blocks == 2 && p.corrected[0] == (UINT64_C(1)<<63 | 2));
     assert(p.corrected[1] == 1);
     verify_mode = 4;
@@ -355,6 +369,9 @@ int main(void)
     assert(p.corrected[1]==2 && !memcmp(copy+BLOCK, h, BLOCK));
     metadata = 1;
     live_wdt = 1;
+    assert(!confirm_feeder() && waited == 20);
+    ping_count = 1;
+    assert(confirm_feeder() && waited == 20);
     assert(!repair_ready() && !pauses);
     pause_requested = 1;
     assert(repair_ready());
