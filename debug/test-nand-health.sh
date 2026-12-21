@@ -7,6 +7,7 @@ export t
 sed -e "s|/var/run/axe-time|$t/clock|g;s|/mnt/data/satip-axe|$t/data|g" \
     -e "s|/var/run/axe-health|$t/run|g" \
     -e "s|/var/run/axe-nand-stale|$t/stale|g" \
+    -e "s|/mnt/data/.axe-nand-recheck|$t/pending|g;s|/var/run/axe-nand.lock|$t/lock|g" \
     -e "s|/etc/axe-active.config|$t/config|g;s|/tmp/axe-profile-ready|$t/profile|g" \
     -e "s|/proc/mounts|$t/mounts|g;s|/proc/mtd|$t/mtd|g" \
     -e "s|/bin/axe-nand check|scan|g" rootfs/bin/axe-nand-health > "$t/script"
@@ -79,6 +80,10 @@ rm run/health-day run/health-scanned
 echo 'mtd:nand-data /mnt/data jffs2 rw,nosuid' > mounts
 echo 'NAND_CHECK_DAYS="30"' > config
 check
+test "$(wc -l < scans)" = 4
+mkdir pending
+check
+test ! -d pending
 test "$(wc -l < scans)" = 5
 sed -i '4s/status=WARNING/status=CRITICAL/' data/nand-health
 sh script --alerts > alerts
@@ -102,11 +107,16 @@ grep -q 'historical .*fw1 CRITICAL' alerts
 grep -q 'not yet rechecked' alerts
 if grep -q 'axe-nand repair' alerts; then exit 1; fi
 sh script --show | grep -q 'historical .*fw2 WARNING'
+check
+test ! -f run/health-scanned
+mkdir pending
 status=2
 if check; then exit 1; fi
+test -d pending
 test ! -e run/health-scanned
 status=repaired
 check
+test ! -d pending
 test -f run/health-scanned
 sh script --alerts > alerts
 grep -q '^NAND last_scan=.* fw1 CRITICAL' alerts

@@ -19,7 +19,14 @@ enum scenario { OK, ALREADY_RO, CANCEL, WATCHDOG, WRONG_DEVICE, BUSY, STILL_RW,
                 NO_FLAG, UNCORRECTABLE, ERASE_ERROR, BAD_READBACK, INTERMITTENT,
                 CHANGED, LOST_MARKER, BAD_OOB, READBACK_ECC, OLD_DRIVER };
 static enum scenario test;
-static int locked, stale, reboot_flag, remounts, synced, cli, requests;
+static int locked, stale, reboot_flag, remounts, synced, cli, requests, pending;
+static int fake_mkdir(const char *path, mode_t mode)
+{
+    assert(locked && !synced && mode == 0700 && !strcmp(path, "/mnt/data/.axe-nand-recheck"));
+    pending++;
+    return 0;
+}
+#define mkdir fake_mkdir
 static int fake_access(const char *, int);
 static int fake_stat(int, struct stat *);
 static int fake_mount(const char *, const char *, const char *, unsigned long, const void *);
@@ -268,6 +275,7 @@ static void command(enum scenario which)
     assert(remounts == (test != ALREADY_RO && test != CANCEL &&
                         test != WATCHDOG && test != WRONG_DEVICE && test != OLD_DRIVER));
     assert(stale == (scan_attempt || test == NO_FLAG));
+    assert(pending == remounts);
     assert(reboot_flag == scan_attempt);
     assert(requests == write_attempt);
     assert(!!strstr(log, "Block 1 failed") == (write_attempt && !success));

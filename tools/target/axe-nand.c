@@ -332,6 +332,22 @@ static int firmware_plan(int fd, int slot, struct plan *p, uint8_t *copy)
     return 0;
 }
 
+/* Request a dated recheck before the first write or the data RO remount. */
+static int request_recheck(int mounted)
+{
+    if (mounted != 0) {
+        fprintf(stderr, "Cannot persist recheck request; run axe-nand-health --refresh after reboot.\n");
+        return 0;
+    }
+    const char *path = "/mnt/data/.axe-nand-recheck";
+    struct stat st;
+    if (mkdir(path, 0700) && (errno != EEXIST || lstat(path, &st) || !S_ISDIR(st.st_mode))) {
+        perror("Cannot request NAND recheck; no erase");
+        return -1;
+    }
+    return 0;
+}
+
 static int repair(int slot)
 {
     const char *dev = slot ? "/dev/mtd3" : "/dev/mtd2";
@@ -365,7 +381,9 @@ static int repair(int slot)
         !geometry(fd)) return 2;
     sigset_t set;
     sigfillset(&set);
-    if (sigprocmask(SIG_BLOCK, &set, NULL) || !maintenance_ready() || mark_scan_stale()) return 2;
+    if (sigprocmask(SIG_BLOCK, &set, NULL) || !maintenance_ready() ||
+        request_recheck(data_mount()) || mark_scan_stale()) return 2;
+    sync();
     for (unsigned i = 0; i < N; i++) {
         if (!p.corrected[i]) continue;
         syslog(LOG_WARNING, "FW%d refreshing block %u", slot+1, i);
@@ -509,7 +527,7 @@ static int repair_data(void)
     if (!fgets(answer, sizeof answer, stdin) || strcmp(answer, "REPAIR\n")) return 2;
     sigset_t set;
     sigfillset(&set);
-    if (sigprocmask(SIG_BLOCK, &set, NULL)) return 2;
+    if (sigprocmask(SIG_BLOCK, &set, NULL) || request_recheck(mounted)) return 2;
     sync();
     if (!mounted && mount(NULL, "/mnt/data", NULL,
                           MS_REMOUNT | MS_RDONLY | MS_NODEV | MS_NOSUID | MS_NOEXEC, NULL)) {

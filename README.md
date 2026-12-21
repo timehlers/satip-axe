@@ -71,8 +71,13 @@ or perform repairs. An invalid unused slot can also trigger an alert.
 Login, `axe-status` and `axe-report` show alerts from the last scan.
 Read-only maintenance cannot update that file. Until a new scan completes,
 previous warnings are historical, not instructions to repeat a repair.
-Data alerts and firmware WARNING trigger a recheck at NTP sync on the next
-boot if automatic checks are enabled and data is writable.
+With synchronized time, warnings alone never shorten the configured interval.
+On writable data, a confirmed repair records a pending recheck before
+the first erase or read-only remount. A completed, persisted scan clears it.
+Firmware repair requests an immediate refresh; data repair requires reboot.
+If data was already read-only, no persistent request can be recorded.
+After such maintenance or a firmware update, run `axe-nand-health --refresh`
+once data is writable and time is synchronized.
 
 Manual `axe-nand check` or `axe-nand pages` (page diagnostics) does not
 update the automatic schedule. Exit codes: 0 no critical errors (check

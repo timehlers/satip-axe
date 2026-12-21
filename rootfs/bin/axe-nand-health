@@ -8,6 +8,7 @@ run=/var/run/axe-health
 dir=/mnt/data/satip-axe
 state=$dir/nand-health
 stale=/var/run/axe-nand-stale
+pending=/mnt/data/.axe-nand-recheck
 cfg=/etc/axe-active.config
 warn() { logger -p daemon.warning -t axe-nand "$*" || :; }
 fail() { warn "$*"; exit 1; }
@@ -15,8 +16,9 @@ show() {
         report=$state
         if [ -f "$run/boot-report" ]; then report=$run/boot-report; fi
         historical=0
-        if [ -e "$stale" ] || [ -e "$run/rechecking" ]; then
-            echo 'NAND stale after maintenance; run axe-nand check'
+        if [ -e "$stale" ] || [ -e "$run/rechecking" ] ||
+           { [ -d "$pending" ] && [ "$report" = "$state" ]; }; then
+            echo 'NAND stale after maintenance; run axe-nand-health --refresh'
             historical=1
         elif [ ! -f "$run/health-scanned" ]; then
             historical=1
@@ -92,7 +94,8 @@ else
     now=0
 fi
 if [ "${1:-}" = --boot ]; then set --; fi
-if [ "$#" = 0 ] && [ ! -e "$stale" ] && [ -f "$run/health-day" ] && [ "$(cat "$run/health-day")" = "$today" ]; then
+if [ "$#" = 0 ] && [ ! -e "$stale" ] && [ ! -d "$pending" ] &&
+   [ -f "$run/health-day" ] && [ "$(cat "$run/health-day")" = "$today" ]; then
     exit 0
 fi
 grep -q '^mtd:nand-data /mnt/data jffs2 rw,' /proc/mounts || exit 0
@@ -117,10 +120,10 @@ if [ -e "$state" ]; then
         ''|0*|*[!0-9]*) warn "Invalid last scan timestamp" ;;
         *) if [ "${#last}" = 10 ] && [ "$last" -le "$now" ] &&
                [ "$((today - last / 86400))" -lt "$days" ] &&
-               [ "$#" = 0 ] && [ ! -e "$stale" ] && grep -q '^/dev/mtd4ro ' "$state" &&
-               { [ -f "$run/health-scanned" ] ||
-                 { grep -q '^/dev/mtd4ro .* status=OK$' "$state" &&
-                   ! grep -q '^/dev/mtd[23]ro .* status=WARNING$' "$state"; }; }; then
+               [ "$#" = 0 ] && [ ! -e "$stale" ] && [ ! -d "$pending" ] &&
+               awk 'NR>=2 && NR<=4 && $1=="/dev/mtd" NR "ro" &&
+                    $NF~/^status=(WARNING|CRITICAL|TAIL|OK)$/ {n++}
+                    END {exit !(NR==4 && n==3)}' "$state"; then
                echo "$today" > "$run/health-day"
                exit 0
            fi ;;
@@ -165,6 +168,14 @@ else
         sync "$tmp" && mv -f "$tmp" "$state" && sync -f "$dir" ||
         fail "Cannot persist scan results"
     rm -f "$run/boot-report"
+    # Never clear a request from a repair that started after this scan.
+    if [ -d "$pending" ]; then
+        (
+            flock -n 9 || exit 0
+            [ ! -e "$stale" ] || exit 0
+            rmdir "$pending"
+        ) 9>/var/run/axe-nand.lock
+    fi
     echo "$today" > "$run/health-day"
 fi
 rm -f "$run/rechecking"
