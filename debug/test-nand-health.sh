@@ -104,10 +104,17 @@ echo 'NAND_CHECK_DAYS="30"' > config
 sed -i '2s/status=WARNING/status=CRITICAL/;3s/status=TAIL/status=WARNING/;4s/status=WARNING/status=OK/' data/nand-health
 rm run/health-day run/health-scanned
 sh script --alerts > alerts
-grep -q 'historical .*fw1 CRITICAL' alerts
-grep -q 'not yet rechecked' alerts
+grep -q '^  fw1 CRITICAL corrected=3 failed=0 Verify: axe-nand verify fw1$' alerts
+grep -q '^  fw2 WARNING corrected=1 failed=0 Verify: axe-nand verify fw2$' alerts
+test "$(grep -c 'NAND previous scan' alerts)" = 1
+grep -q 'read-only check: axe-nand check' alerts
+if grep -q 'data OK' alerts; then exit 1; fi
+sed -i '2s/status=CRITICAL/status=WARNING/' data/nand-health
+sh script --alerts > alerts
+test "$(grep -c 'WARNING corrected=' alerts)" = 2
+sed -i '2s/status=WARNING/status=CRITICAL/' data/nand-health
 if grep -q 'axe-nand repair' alerts; then exit 1; fi
-sh script --show | grep -q 'historical .*fw2 WARNING'
+sh script --show | grep -q 'fw2 WARNING .*axe-nand verify fw2'
 check
 test ! -f run/health-scanned
 mkdir pending

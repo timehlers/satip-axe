@@ -39,7 +39,15 @@ show() {
         fi
         [ -f "$report" ] && [ ! -L "$report" ] && [ ! -L "$dir" ] || exit 0
         # Render only fixed labels and numeric values, never raw NAND text.
-        awk -v mode="$1" -v historical="$historical" -v ram="$run/boot-report" '
+        scanned=''
+        if [ "$historical" = 1 ]; then
+            stamp=$(head -c 12 "$report" | head -n 1)
+            case "$stamp" in
+                ''|*[!0-9]*) ;;
+                *) scanned=$(date -u -d "@$stamp" '+%Y-%m-%d %H:%M UTC' 2>/dev/null || :) ;;
+            esac
+        fi
+        awk -v mode="$1" -v historical="$historical" -v scanned="$scanned" -v ram="$run/boot-report" '
             NR==1 && FILENAME==ram && $0=="boot" {stamp="boot"}
             NR==1 && /^[0-9]+$/ {stamp=$1}
             NR>=2 && NR<=4 && $1=="/dev/mtd" NR "ro" && stamp &&
@@ -48,11 +56,15 @@ show() {
                 split($NF,s,"=")
                 if (mode=="--alerts" && s[2]=="OK") next
                 label=NR==4 ? "data" : "fw" (NR-1)
-                if (historical && s[2]!="OK") {
-                    if (mode=="--show" || s[2]=="CRITICAL")
-                        print "NAND historical last_scan=" stamp, label, s[2], $3, $4
-                    else if (!notified++)
-                        print "NAND previous warnings not yet rechecked; see axe-nand-health --show"
+                if (historical) {
+                    if (!notified++)
+                        print "NAND previous scan (" (scanned ? scanned : stamp) "), not current:"
+                    msg=""
+                    if (s[2]!="OK") {
+                        warning=1
+                        msg=NR==4 ? "Inspect: axe-nand pages" : "Verify: axe-nand verify " label
+                    }
+                    print "  " label, s[2], $3, $4, msg
                     next
                 }
                 msg=""
@@ -67,6 +79,9 @@ show() {
                 else if (s[2]=="TAIL")
                     msg="Outside image; no refresh."
                 print "NAND last_scan=" stamp, label, s[2], $3, $4, msg
+            }
+            END {
+                if (warning) print "For a current read-only check: axe-nand check"
             }' "$report"
 }
 case "${1:-}" in
