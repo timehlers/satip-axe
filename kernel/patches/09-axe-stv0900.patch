@@ -1,0 +1,325 @@
+--- a/drivers/media/dvb-frontends/stv0900_core.c
++++ b/drivers/media/dvb-frontends/stv0900_core.c
+@@ -144,7 +144,7 @@
+ 		dprintk("%s: i2c error %d\n", __func__, ret);
+ }
+ 
+-u8 stv0900_read_reg(struct stv0900_internal *intp, u16 reg)
++static int stv0900_read_reg_checked(struct stv0900_internal *intp, u16 reg)
+ {
+ 	int ret;
+ 	u8 b0[] = { MSB(reg), LSB(reg) };
+@@ -164,12 +164,21 @@
+ 	};
+ 
+ 	ret = i2c_transfer(intp->i2c_adap, msg, 2);
+-	if (ret != 2)
++	if (ret != 2) {
+ 		dprintk("%s: i2c error %d, reg[0x%02x]\n",
+ 				__func__, ret, reg);
++		return ret < 0 ? ret : -EIO;
++	}
+ 
+ 	return buf;
+ }
++
++u8 stv0900_read_reg(struct stv0900_internal *intp, u16 reg)
++{
++	int val = stv0900_read_reg_checked(intp, reg);
++
++	return val < 0 ? 0 : val;
++}
+ 
+ static void extract_mask_pos(u32 label, u8 *mask, u8 *pos)
+ {
+@@ -674,9 +683,8 @@
+ 		regval,
+ 		imin,
+ 		imax,
+-		i,
+-		noise_field1,
+-		noise_field0;
++		i;
++	u32 noise_field1, noise_field0;
+ 
+ 	dprintk("%s\n", __func__);
+ 
+@@ -693,10 +701,14 @@
+ 			regval = 0;
+ 			msleep(5);
+ 			for (i = 0; i < 16; i++) {
+-				regval += MAKEWORD(stv0900_get_bits(intp,
+-								noise_field1),
+-						stv0900_get_bits(intp,
+-								noise_field0));
++				int hi, lo;
++
++				/* Both noise fields occupy whole registers. */
++				hi = stv0900_read_reg_checked(intp, noise_field1 >> 16);
++				lo = stv0900_read_reg_checked(intp, noise_field0 >> 16);
++				if (hi < 0 || lo < 0)
++					return c_n;
++				regval += MAKEWORD(hi, lo);
+ 				msleep(1);
+ 			}
+ 
+@@ -795,10 +807,8 @@
+ 		}
+ 
+ 		ber /= 5;
+-		if (stv0900_get_bits(intp, PRFVIT)) {
+-			ber *= 9766;
+-			ber = ber >> 13;
+-		}
++		if (stv0900_get_bits(intp, PRFVIT))
++			ber = ((u64)ber * 9766) >> 13;
+ 
+ 		break;
+ 	case STV0900_DVBS2_FOUND:
+@@ -809,10 +819,8 @@
+ 		}
+ 
+ 		ber /= 5;
+-		if (stv0900_get_bits(intp, PKTDELIN_LOCK)) {
+-			ber *= 9766;
+-			ber = ber >> 13;
+-		}
++		if (stv0900_get_bits(intp, PKTDELIN_LOCK))
++			ber = ((u64)ber * 9766) >> 13;
+ 
+ 		break;
+ 	}
+@@ -1647,8 +1655,10 @@
+ 
+ 	dprintk("%s: ", __func__);
+ 
+-	if (!(INRANGE(100000, c->symbol_rate, 70000000)))
+-		return DVBFE_ALGO_SEARCH_FAILED;
++	if (!(INRANGE(100000, c->symbol_rate, 70000000))) {
++		intp->result[demod].locked = FALSE;
++		return DVBFE_ALGO_SEARCH_FAILED;
++	}
+ 
+ 	if (state->config->set_ts_params)
+ 		state->config->set_ts_params(fe, 0);
+@@ -1712,6 +1722,7 @@
+ 		dprintk("Search Success\n");
+ 		return DVBFE_ALGO_SEARCH_SUCCESS;
+ 	} else {
++		intp->result[demod].locked = FALSE;
+ 		dprintk("Search Fail\n");
+ 		return DVBFE_ALGO_SEARCH_FAILED;
+ 	}
+@@ -1726,7 +1737,8 @@
+ 
+ 	if ((stv0900_status(state->internal, state->demod)) == TRUE) {
+ 		dprintk("DEMOD LOCK OK\n");
+-		*status = FE_HAS_CARRIER
++		*status = FE_HAS_SIGNAL
++			| FE_HAS_CARRIER
+ 			| FE_HAS_VITERBI
+ 			| FE_HAS_SYNC
+ 			| FE_HAS_LOCK;
+@@ -1943,6 +1955,36 @@
+ 	p->symbol_rate = p_result.locked ? p_result.symbol_rate : 0;
+ 	return 0;
+ }
++
++static int stv0900_get_properties(struct dvb_frontend *fe,
++				  struct dtv_frontend_properties *p)
++{
++	struct stv0900_state *state = fe->demodulator_priv;
++	const struct stv0900_signal_info *result =
++		&state->internal->result[state->demod];
++
++	stv0900_get_frontend(fe, p);
++	if (!result->locked)
++		return 0;
++
++	switch (result->modulation) {
++	case STV0900_QPSK:
++		p->modulation = QPSK;
++		break;
++	case STV0900_8PSK:
++		p->modulation = PSK_8;
++		break;
++	case STV0900_16APSK:
++		p->modulation = APSK_16;
++		break;
++	case STV0900_32APSK:
++		p->modulation = APSK_32;
++		break;
++	default:
++		break;
++	}
++	return 0;
++}
+ 
+ static const struct dvb_frontend_ops stv0900_ops = {
+ 	.delsys = { SYS_DVBS, SYS_DVBS2, SYS_DSS },
+@@ -1962,7 +2004,7 @@
+ 	},
+ 	.release			= stv0900_release,
+ 	.init				= stv0900_init,
+-	.get_frontend                   = stv0900_get_frontend,
++	.get_frontend                   = stv0900_get_properties,
+ 	.sleep				= stv0900_sleep,
+ 	.get_frontend_algo		= stv0900_frontend_algo,
+ 	.i2c_gate_ctrl			= stv0900_i2c_gate_ctrl,
+--- a/drivers/media/dvb-frontends/stv0900_sw.c
++++ b/drivers/media/dvb-frontends/stv0900_sw.c
+@@ -146,7 +146,7 @@
+ 
+ 	do {
+ 		stv0900_write_reg(intp, DMDISTATE, 0x1c);
+-		stv0900_write_reg(intp, CFRINIT1, (freqOffset / 256) & 0xff);
++		stv0900_write_reg(intp, CFRINIT1, ((u32)freqOffset >> 8) & 0xff);
+ 		stv0900_write_reg(intp, CFRINIT0, freqOffset & 0xff);
+ 		stv0900_write_reg(intp, DMDISTATE, 0x18);
+ 		stv0900_write_bits(intp, ALGOSWRST, 1);
+@@ -1024,9 +1024,8 @@
+ 
+ 	dprintk("%s\n", __func__);
+ 
+-	dmd_state = stv0900_get_bits(intp, HEADER_MODE);
+-
+-	while ((timer < time_out) && (lock == 0)) {
++	while ((timer < time_out) && (lock == 0)) {
++		dmd_state = stv0900_get_bits(intp, HEADER_MODE);
+ 		switch (dmd_state) {
+ 		case STV0900_SEARCH:
+ 		case STV0900_PLH_DETECTED:
+@@ -1134,26 +1133,17 @@
+ static s32 stv0900_get_carr_freq(struct stv0900_internal *intp, u32 mclk,
+ 					enum fe_stv0900_demod_num demod)
+ {
+-	s32	derot,
+-		rem1,
+-		rem2,
+-		intval1,
+-		intval2;
++	s32 derot;
++	s64 product;
+ 
+ 	derot = (stv0900_get_bits(intp, CAR_FREQ2) << 16) +
+ 		(stv0900_get_bits(intp, CAR_FREQ1) << 8) +
+ 		(stv0900_get_bits(intp, CAR_FREQ0));
+ 
+ 	derot = ge2comp(derot, 24);
+-	intval1 = mclk >> 12;
+-	intval2 = derot >> 12;
+-	rem1 = mclk % 0x1000;
+-	rem2 = derot % 0x1000;
+-	derot = (intval1 * intval2) +
+-		((intval1 * rem2) >> 12) +
+-		((intval2 * rem1) >> 12);
+-
+-	return derot;
++	/* Signed Q24, truncated towards zero without a 64-bit divide. */
++	product = (s64)derot * mclk;
++	return product < 0 ? -((-product) >> 24) : product >> 24;
+ }
+ 
+ static u32 stv0900_get_tuner_freq(struct dvb_frontend *fe)
+@@ -1397,14 +1387,12 @@
+ 	struct stv0900_internal *intp = state->internal;
+ 	enum fe_stv0900_demod_num demod = state->demod;
+ 	int timing_lck = FALSE;
+-	s32 i, timingcpt = 0,
+-		direction = 1,
++	s32 i,
+ 		nb_steps,
+ 		current_step = 0,
+ 		tuner_freq;
+ 	u32 agc2_th,
+ 		coarse_srate = 0,
+-		agc2_integr = 0,
+ 		currier_step = 1200;
+ 
+ 	if (intp->chip_id >= 0x30)
+@@ -1456,12 +1444,25 @@
+ 		currier_step = (intp->srch_range[demod] / 1000) / 10;
+ 	}
+ 
+-	current_step = 0;
+-	direction = 1;
+-
+-	tuner_freq = intp->freq[demod];
+-
+-	while ((timing_lck == FALSE) && (current_step < nb_steps)) {
++	for (current_step = 0; current_step < nb_steps; current_step++) {
++		u32 agc2_integr = 0;
++		int timingcpt = 0;
++		s32 offset = ((current_step + 1) / 2) * currier_step;
++
++		/* Alternate around the requested IF, even when skipping an edge. */
++		tuner_freq = intp->freq[demod] +
++			     ((current_step & 1) ? -offset : offset);
++		if (tuner_freq < 950000 || tuner_freq > 2150000)
++			continue;
++
++		if (current_step) {
++			if (intp->tuner_type[demod] == 3)
++				stv0900_set_tuner_auto(intp, tuner_freq,
++						intp->bw[demod], demod);
++			else
++				stv0900_set_tuner(fe, tuner_freq,
++						intp->bw[demod]);
++		}
+ 		stv0900_write_reg(intp, DMDISTATE, 0x5f);
+ 		stv0900_write_bits(intp, DEMOD_MODE, 0);
+ 
+@@ -1477,8 +1478,6 @@
+ 
+ 		agc2_integr /= 10;
+ 		coarse_srate = stv0900_get_symbol_rate(intp, intp->mclk, demod);
+-		current_step++;
+-		direction *= -1;
+ 
+ 		dprintk("lock: I2C_DEMOD_MODE_FIELD =0. Search started. tuner freq=%d agc2=0x%x srate_coarse=%d tmg_cpt=%d\n",
+ 			tuner_freq, agc2_integr, coarse_srate, timingcpt);
+@@ -1486,20 +1485,9 @@
+ 		if ((timingcpt >= 5) &&
+ 				(agc2_integr < agc2_th) &&
+ 				(coarse_srate < 55000000) &&
+-				(coarse_srate > 850000))
+-			timing_lck = TRUE;
+-		else if (current_step < nb_steps) {
+-			if (direction > 0)
+-				tuner_freq += (current_step * currier_step);
+-			else
+-				tuner_freq -= (current_step * currier_step);
+-
+-			if (intp->tuner_type[demod] == 3)
+-				stv0900_set_tuner_auto(intp, tuner_freq,
+-						intp->bw[demod], demod);
+-			else
+-				stv0900_set_tuner(fe, tuner_freq,
+-						intp->bw[demod]);
++				(coarse_srate > 850000)) {
++			timing_lck = TRUE;
++			break;
+ 		}
+ 	}
+ 
+@@ -1656,6 +1644,11 @@
+ 	k_ref_tmg = k_ref_tmg_max;
+ 
+ 	do {
++		/* A failed coarse pass can leave the external tuner off center. */
++		if (k_ref_tmg != k_ref_tmg_max && intp->tuner_type[demod] != 3 &&
++		    stv0900_get_tuner_freq(fe) != intp->freq[demod])
++			stv0900_set_tuner(fe, intp->freq[demod], intp->bw[demod]);
++
+ 		stv0900_write_reg(intp, KREFTMG, k_ref_tmg);
+ 		if (stv0900_search_srate_coarse(fe) != 0) {
+ 			coarse_srate = stv0900_search_srate_fine(fe);
+@@ -1828,6 +1821,8 @@
+ 
+ 	dprintk("%s\n", __func__);
+ 
++	/* No carrier and out-of-range exits must not reuse a prior lock. */
++	intp->result[demod].locked = FALSE;
+ 	algo = intp->srch_algo[demod];
+ 	stv0900_write_bits(intp, RST_HWARE, 1);
+ 	stv0900_write_reg(intp, DMDISTATE, 0x5c);

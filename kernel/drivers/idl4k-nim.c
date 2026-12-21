@@ -117,8 +117,9 @@ static int tuner_read(struct i2c_adapter *bus, u8 addr, u8 reg, u8 *val)
 struct nim_chip {
 	struct i2c_adapter *bus;
 	int index;
-	u8 addr, saved;
-	bool powered, ready, direct;
+	u8 addr, saved, master, old_route;
+	bool restore_route;
+	bool powered, ready, direct, quattro;
 	u32 khz[2], bw[2];
 	int error[2];
 	int (*sleep)(struct dvb_frontend *);
@@ -130,12 +131,32 @@ struct nim_chip {
 static struct nim_chip tuners[2];
 /* Both P1 gates share SSC1. Never leave them open concurrently. */
 static DEFINE_MUTEX(nim_lock);
+static DEFINE_MUTEX(sec_lock);
+static bool idle_pm = true;
+module_param(idle_pm, bool, 0444);
+MODULE_PARM_DESC(idle_pm, "Experimental IDL4K idle standby");
+static unsigned int opened;
+module_param_named(open_mask, opened, uint, 0444);
+static int idle_enter(void);
+static int idle_leave(void);
+static int idle_closed(int i);
+static bool idle_fault;
 static bool gate_fault;
 static bool sec_direct, sec_quattro;
+static u8 scr_master;
 static unsigned int bamp_db = 16;
 module_param(bamp_db, uint, 0444);
 MODULE_PARM_DESC(bamp_db, "STV6120 baseband gain in dB (0..16, even)");
 static u8 rf_pair[2];
+
+/* Both SCR paths share the configured RF input, regardless of tune order. */
+static void scr_route(u8 *selectors, u8 *power)
+{
+	if (!sec_direct) {
+		*selectors = (scr_master << 2) | scr_master;
+		*power = (*power & 0xc3) | BIT(2 + scr_master);
+	}
+}
 
 /* STV6120 channel 1 is P1, channel 0 is P2. Both selectors share
  * register 9, so program the complete, fixed pair under nim_lock.
@@ -150,22 +171,37 @@ static int tuner_route(struct nim_chip *chip)
 	u8 check;
 	int ret;
 
+	scr_route(&route[1], &route[2]);
 	if (sec_quattro) {
 		route[1] = rf_pair[chip->index];
 		route[2] |= BIT(2 + (route[1] >> 2)) | BIT(2 + (route[1] & 3));
+		/* Do not rewrite a live sibling's matrix during BW updates. */
+		if (chip->quattro && chip->direct) {
+			ret = tuner_read(chip->bus, chip->addr, 9, &check);
+			if (ret)
+				return ret;
+			if (check == route[1]) {
+				ret = tuner_read(chip->bus, chip->addr, 10, &check);
+				if (ret || check == route[2])
+					return ret;
+			}
+		}
 	}
 	ret = tuner_write(chip->bus, chip->addr, route, sizeof(route));
 	if (!ret)
 		ret = tuner_read(chip->bus, chip->addr, 9, &check);
 	if (!ret && check != route[1])
 		ret = -EIO;
-	if (!ret && sec_quattro) {
+	if (!ret && (sec_quattro || !sec_direct)) {
 		ret = tuner_read(chip->bus, chip->addr, 10, &check);
 		if (!ret && check != route[2])
 			ret = -EIO;
 	}
-	if (!ret)
+	if (!ret) {
 		chip->direct = sec_direct;
+		chip->quattro = sec_quattro;
+		chip->master = scr_master;
+	}
 	return ret;
 }
 
@@ -177,18 +213,26 @@ static int tuner_start(struct nim_chip *chip)
 	u8 board[] = { 0, second ? 0x76 : 0x74, 0x50 | (bamp_db / 2) };
 	u8 matrix[] = { 9, 1, 0x0c, 0x50 | (bamp_db / 2) };
 	u8 init[] = { 0x15, 0x8c, 0, 0, 0x8c };
-	u8 power[] = { 0x0a, 0x0f };
+	u8 power[] = { 0x0a, 0 };
 	int ret;
 
 	ret = tuner_read(bus, addr, 0x0a, &chip->saved);
 	if (ret)
 		return ret;
+	if (!sec_direct) {
+		ret = tuner_read(bus, addr, 9, &chip->old_route);
+		if (ret)
+			return ret;
+		chip->restore_route = true;
+	}
 	chip->powered = true;
 	ret = tuner_write(bus, addr, board, second && !sec_direct ? 2 : sizeof(board));
 	if (second) {
 		matrix[1] = sec_direct ? 0x0b : 0;
-		matrix[2] = sec_direct ? 0x30 : chip->saved | 0x37;
+		matrix[2] = sec_direct ? 0x30 : (chip->saved & 0xc0) | 0x37;
 	}
+	scr_route(&matrix[1], &matrix[2]);
+	power[1] = matrix[2] | 3;
 	if (!ret)
 		ret = tuner_write(bus, addr, matrix, second && !sec_direct ? 3 : sizeof(matrix));
 	if (!ret && (!second || sec_direct))
@@ -196,6 +240,17 @@ static int tuner_start(struct nim_chip *chip)
 	if (!ret && !second && !sec_direct)
 		ret = tuner_write(bus, addr, power, sizeof(power));
 	chip->direct = false;
+	chip->quattro = false;
+	chip->master = scr_master;
+	if (!ret && !sec_direct) {
+		u8 route, mask;
+
+		ret = tuner_read(bus, addr, 9, &route);
+		if (!ret)
+			ret = tuner_read(bus, addr, 10, &mask);
+		if (!ret && (route != matrix[1] || mask != power[1]))
+			ret = -EIO;
+	}
 	if (!ret && sec_direct)
 		ret = tuner_route(chip);
 	return ret;
@@ -222,7 +277,22 @@ static int pll_miss(struct nim_chip *chip, int path, u32 khz, bool peer,
 	return -ENOLCK;
 }
 
-static int tuner_program(struct nim_chip *chip, int path, u32 khz, u32 hz)
+/* P2 is live: verify pair power and preserve the P1 control high bit.
+ * Never toggle the shared enable register on this transition. */
+static int p1_burst(struct nim_chip *chip, u8 *bank)
+{
+	u8 power, ctrl;
+	int ret = tuner_read(chip->bus, chip->addr, 10, &power);
+
+	if (!ret)
+		ret = tuner_read(chip->bus, chip->addr, 11, &ctrl);
+	if (ret || (power & 3) != 3)
+		return ret ?: -EIO;
+	bank[1] |= ctrl & 0x80;
+	return tuner_write(chip->bus, chip->addr, bank, 9);
+}
+
+static int tuner_program(struct nim_chip *chip, int path, u32 khz, u32 hz, bool burst)
 {
 	struct i2c_adapter *bus = chip->bus;
 	u8 addr = chip->addr;
@@ -248,7 +318,7 @@ static int tuner_program(struct nim_chip *chip, int path, u32 khz, u32 hz)
 			  addr, path + 1, khz, status);
 	}
 program:
-	ret = tuner_write(bus, addr, bank, sizeof(bank));
+	ret = burst ? p1_burst(chip, bank) : tuner_write(bus, addr, bank, sizeof(bank));
 	if (ret)
 		return ret;
 	for (i = 0; i < 20; i++) {
@@ -312,9 +382,59 @@ static int tuner_restore(struct nim_chip *chip)
 		ret = tuner_read(chip->bus, chip->addr, 0x0a, &check);
 	if (!ret && check != chip->saved)
 		ret = -EIO;
+	if (chip->restore_route) {
+		u8 route[] = { 9, chip->old_route };
+		int rc = tuner_write(chip->bus, chip->addr, route, sizeof(route));
+
+		if (!rc)
+			rc = tuner_read(chip->bus, chip->addr, 9, &check);
+		if (!rc && check != chip->old_route)
+			rc = -EIO;
+		ret = ret ?: rc;
+		chip->restore_route = false;
+	}
 	chip->powered = false;
 	chip->khz[0] = chip->khz[1] = 0;
 	return ret;
+}
+
+/* Gate already open. P1 uses bank 0x0b and enable bit 1. Do not
+ * change RF selectors or RF supply bits when a peer may depend on them. */
+static int path_power(struct nim_chip *chip)
+{
+	unsigned int paths = chip->active;
+	u8 power, check, buf[2];
+	int ret = tuner_read(chip->bus, chip->addr, 10, &power);
+
+	if (ret)
+		return ret;
+	buf[0] = 10;
+	/* Changing either enable can interrupt the sibling's transport. */
+	buf[1] = paths ? power | 3 : (power & 0xc0) | (chip->index ? 0x30 : 0x0c);
+	if (power != buf[1]) {
+		ret = tuner_write(chip->bus, chip->addr, buf, 2);
+		if (!ret)
+			ret = tuner_read(chip->bus, chip->addr, 10, &check);
+		if (ret || check != buf[1])
+			return ret ?: -EIO;
+	}
+	for (int p = 0; p < 2; p++) {
+		if (paths & BIT(p))
+			continue;
+		buf[0] = p ? 1 : 11;
+		ret = tuner_read(chip->bus, chip->addr, buf[0], &check);
+		if (ret)
+			return ret;
+		buf[1] = (check & ~0x60) | 0x40;
+		if (check == buf[1])
+			continue;
+		ret = tuner_write(chip->bus, chip->addr, buf, 2);
+		if (!ret)
+			ret = tuner_read(chip->bus, chip->addr, buf[0], &check);
+		if (ret || check != buf[1])
+			return ret ?: -EIO;
+	}
+	return 0;
 }
 
 static int tuner_access(struct nim_chip *chip, int path, u32 khz, u32 hz)
@@ -325,18 +445,28 @@ static int tuner_access(struct nim_chip *chip, int path, u32 khz, u32 hz)
 	if (gate_fault || !chip->ready)
 		return -ENODEV;
 	ret = nim_gate(chip->bus, chip->index, true);
-	if (!ret && !khz)
+	if (!ret && !khz && idle_pm && chip->active)
+		ret = path_power(chip);
+	else if (!ret && !khz) {
 		ret = tuner_restore(chip);
-	else if (!ret) {
+		if (!ret && idle_pm)
+			ret = path_power(chip);
+	} else if (!ret) {
+		bool burst = idle_pm && !sec_direct && !path && chip->powered && !chip->khz[path] &&
+			     (chip->active & BIT(1));
+
 		if (!chip->powered) {
 			ret = tuner_start(chip);
 			if (ret && chip->powered)
 				tuner_restore(chip);
 		}
-		if (!ret && (chip->direct != sec_direct || sec_quattro))
+		if (!ret && (chip->direct != sec_direct || sec_quattro || chip->quattro ||
+			     chip->master != scr_master))
 			ret = tuner_route(chip);
+		if (!ret && idle_pm && !burst)
+			ret = path_power(chip);
 		if (!ret)
-			ret = tuner_program(chip, path, khz, hz);
+			ret = tuner_program(chip, path, khz, hz, burst);
 	}
 	close = nim_gate(chip->bus, chip->index, false);
 	if (close)
@@ -420,19 +550,24 @@ static int nim_sleep(struct dvb_frontend *fe)
 	int p = fe != frontends[2 * chip->index];
 	int ret = 0;
 
+	mutex_lock(&sec_lock);
 	mutex_lock(&nim_lock);
 	chip->active &= ~BIT(p);
 	chip->khz[p] = 0;
 	chip->bw[p] = 0;
-	if (!chip->active && chip->powered) {
-		chip->restore = tuner_access(chip, 0, 0, 0);
+	if ((!chip->active || idle_pm) && chip->powered) {
+		chip->restore = tuner_access(chip, p, 0, 0);
 		pr_notice("AXE DTV sleep addr=%02x restore_rc=%d\n",
 			  chip->addr, chip->restore);
 		ret = chip->restore;
 	}
 	mutex_unlock(&nim_lock);
 	if (chip->sleep)
-		return chip->sleep(fe) ?: ret;
+		ret = chip->sleep(fe) ?: ret;
+	ret = idle_closed(2 * chip->index + p) ?: ret;
+	if (!ret && idle_pm)
+		ret = idle_enter();
+	mutex_unlock(&sec_lock);
 	return ret;
 }
 
@@ -473,7 +608,10 @@ static int nim_check_tuner(struct nim_chip *chip)
 	/* Sleep restores power (0x0a), not the board or path-1 settings.
 	 * The preceding module may have used a different gain (low nibble).
 	 */
-	cold = v0 == 0x77 && v1 == 0x33;
+	/* Before the first tune, path_power() can park the reset bank
+	 * (0x33 -> 0x53) without programming the board register.
+	 */
+	cold = v0 == 0x77 && (v1 == 0x33 || v1 == 0x53);
 	warm = v0 == (n ? 0x76 : 0x74) &&
 	       ((v1 & 0x0f) <= 8 && ((v1 & 0xf0) == 0x50 || (v1 & 0xf0) == 0x30));
 	if (gate_fault || ret || !(cold || warm)) {
@@ -497,21 +635,77 @@ static struct axe_dmx {
 	bool reader;
 	struct dvb_demux demux;
 	struct dmxdev dev;
-	struct dmx_frontend memory;
+	struct dmx_frontend rf, memory;
+	int (*inject)(struct dmx_demux *, const char __user *, size_t);
+	bool memory_feed[PID_SLOTS];
 } streams[4];
 
 #include "quad-dvr.h"
 
 static int live_feed(struct dvb_demux_feed *feed, bool start);
 static const struct proc_ops service_ops;
+static DEFINE_MUTEX(pid_lock);
+static bool transport_reserved;
+static unsigned int memory_users;
+
+/* dmxdev switches to DMX_MEMORY_FE for a DVR writer. A filter may
+ * outlive that descriptor, and a write can be in flight without filters.
+ */
+static int memory_get(void)
+{
+	int ret = 0;
+
+	mutex_lock(&pid_lock);
+	if (transport_reserved)
+		ret = -EBUSY;
+	else
+		memory_users++;
+	mutex_unlock(&pid_lock);
+	return ret;
+}
+
+static void memory_put(void)
+{
+	mutex_lock(&pid_lock);
+	memory_users--;
+	mutex_unlock(&pid_lock);
+}
+
+static int memory_write(struct dmx_demux *d, const char __user *buf, size_t count)
+{
+	struct axe_dmx *s = container_of(d, struct axe_dmx, demux.dmx);
+	int ret = memory_get();
+
+	if (ret)
+		return ret;
+	ret = s->inject(d, buf, count);
+	memory_put();
+	return ret;
+}
 
 static int start_feed(struct dvb_demux_feed *feed)
 {
+	struct axe_dmx *s = container_of(feed->demux, struct axe_dmx, demux);
+
+	if (s->demux.dmx.frontend == &s->memory) {
+		int ret = memory_get();
+
+		if (!ret)
+			s->memory_feed[feed->index] = true;
+		return ret;
+	}
 	return live_feed(feed, true);
 }
 
 static int stop_feed(struct dvb_demux_feed *feed)
 {
+	struct axe_dmx *s = container_of(feed->demux, struct axe_dmx, demux);
+
+	if (s->memory_feed[feed->index]) {
+		s->memory_feed[feed->index] = false;
+		memory_put();
+		return 0;
+	}
 	return live_feed(feed, false);
 }
 
@@ -522,6 +716,7 @@ static void stream_remove(int i)
 
 	dvb_dmxdev_release(&s->dev);
 	d->disconnect_frontend(d);
+	d->remove_frontend(d, &s->rf);
 	d->remove_frontend(d, &s->memory);
 	dvb_dmx_release(&s->demux);
 }
@@ -545,9 +740,15 @@ static int stream_add(int i)
 	ret = d->add_frontend(d, &s->memory);
 	if (ret)
 		goto release;
-	ret = d->connect_frontend(d, &s->memory);
+	s->inject = d->write;
+	d->write = memory_write;
+	s->rf.source = DMX_FRONTEND_0;
+	ret = d->add_frontend(d, &s->rf);
 	if (ret)
 		goto remove;
+	ret = d->connect_frontend(d, &s->rf);
+	if (ret)
+		goto remove_rf;
 	s->dev.filternum = s->demux.filternum;
 	s->dev.demux = d;
 	ret = dvb_dmxdev_init(&s->dev, &adapters[i]);
@@ -556,6 +757,8 @@ static int stream_add(int i)
 		return 0;
 	}
 	d->disconnect_frontend(d);
+remove_rf:
+	d->remove_frontend(d, &s->rf);
 remove:
 	d->remove_frontend(d, &s->memory);
 release:
@@ -767,6 +970,11 @@ static int idl4k_nim_init(void)
 	flow_entry = proc_create_single("axe_flow", 0400, NULL, flow_show);
 	if (!flow_entry)
 		pr_err("AXE cannot create /proc/axe_flow\n");
+	if (idle_pm) {
+		mutex_lock(&sec_lock);
+		idle_enter();
+		mutex_unlock(&sec_lock);
+	}
 	return 0;
 detach:
 	dvb_frontend_detach(frontends[i]);
@@ -782,6 +990,11 @@ static void __exit idl4k_nim_exit(void)
 {
 	proc_remove(sec_entry);
 	sec_shutdown();
+	mutex_lock(&sec_lock);
+	idle_pm = false;
+	if (idle_leave())
+		pr_err("AXE idle restore failed on unload\n");
+	mutex_unlock(&sec_lock);
 	proc_remove(live_entry);
 	proc_remove(ring_entry);
 	proc_remove(tune_entry);
@@ -794,7 +1007,7 @@ static void __exit idl4k_nim_exit(void)
 module_init(idl4k_nim_init);
 module_exit(idl4k_nim_exit);
 MODULE_LICENSE("GPL");
-MODULE_VERSION("100-rc3-" __stringify(AXE_SIZE));
+MODULE_VERSION("100-rc17-" __stringify(AXE_SIZE));
 #else
 static ssize_t start_dvb(struct file *file, const char __user *buf,
 			 size_t len, loff_t *pos)
@@ -1122,7 +1335,6 @@ static void tp_slot(void __iomem *slot, int ch)
 }
 
 static DEFINE_MUTEX(service_lock);
-static DEFINE_MUTEX(pid_lock);
 static struct task_struct *worker;
 static void __iomem *live_regs;
 static DECLARE_COMPLETION(started);
@@ -1132,6 +1344,9 @@ static struct live_pid {
 	u16 pid, refs;
 } filters[4][PID_SLOTS];
 static int feed_slot[4][PID_SLOTS];
+static u16 applied[4][PID_SLOTS];
+static unsigned int dvr_feeds[4];
+static bool dvr_tail[4];
 static unsigned int feed_count[4]; /* STFE channel, includes shared PIDs */
 
 static bool pid_dirty[4];
@@ -1158,12 +1373,12 @@ static int live_feed(struct dvb_demux_feed *feed, bool start)
 	struct axe_dmx *s = container_of(feed->demux, struct axe_dmx, demux);
 	int ch = (s - streams) ^ 1;
 	struct live_pid *table = filters[ch];
+	bool dvr = feed->type == DMX_TYPE_TS &&
+		   (feed->ts_type & (TS_PACKET | TS_DEMUX)) == TS_PACKET;
 	int i, free = -1, ret = 0;
 	int *owner = &feed_slot[ch][feed->index];
 
 	mutex_lock(&pid_lock);
-	if (!live_regs)
-		goto out;
 	if (!start) {
 		if (!*owner)
 			goto out;
@@ -1175,11 +1390,29 @@ static int live_feed(struct dvb_demux_feed *feed, bool start)
 		 * against swfilter until the worker sees the closed input.
 		 */
 		mutex_lock(&delivery_lock);
-		if (!--feed_count[ch] && gated) {
-			lockdep_assert_held(&s->dev.mutex);
-			axe_dvr_flush_locked(ch ^ 1, tune_epoch[ch ^ 1], "last");
+		feed_count[ch]--;
+		if (dvr && !--dvr_feeds[ch]) {
+			/* A section stop/restart must not discard a readable tail. */
+			/* Retry on first reopen even if the last-stop flush
+			 * could not exclude a concurrent reader. */
+			dvr_tail[ch] = gated;
+			if (gated && !feed_count[ch]) {
+				lockdep_assert_held(&s->dev.mutex);
+				dvr_tail[ch] = axe_dvr_flush_locked(ch ^ 1, tune_epoch[ch ^ 1], "last");
+			}
+		}
+		if (gated && !feed_count[ch]) {
+			/* Force the worker through disable + empty even if the
+			 * same PID is reopened before its next poll. */
+			int a = ch ^ 1;
+
+			WRITE_ONCE(tune_epoch[a], tune_epoch[a] + 1);
 		}
 		mutex_unlock(&delivery_lock);
+		goto out;
+	}
+	if (!live_regs) {
+		ret = -ENODEV;
 		goto out;
 	}
 	if (*owner || feed->pid > 0x1fff) {
@@ -1187,7 +1420,8 @@ static int live_feed(struct dvb_demux_feed *feed, bool start)
 		goto out;
 	}
 	for (i = 0; i < PID_SLOTS; i++) {
-		if (!table[i].refs && free < 0)
+		/* Preserve a pending removal if the PID returns before sync. */
+		if (!table[i].refs && (free < 0 || applied[ch][i] == feed->pid))
 			free = i;
 		if (table[i].refs && table[i].pid == feed->pid)
 			break;
@@ -1204,6 +1438,14 @@ static int live_feed(struct dvb_demux_feed *feed, bool start)
 	table[i].refs++;
 	*owner = i + 1;
 	mutex_lock(&delivery_lock);
+	if (dvr) {
+		if (!dvr_feeds[ch] && dvr_tail[ch]) {
+			lockdep_assert_held(&s->dev.mutex);
+			axe_dvr_flush_locked(ch ^ 1, tune_epoch[ch ^ 1], "reopen");
+			dvr_tail[ch] = false;
+		}
+		dvr_feeds[ch]++;
+	}
 	feed_count[ch]++;
 	mutex_unlock(&delivery_lock);
 out:
@@ -1234,11 +1476,34 @@ static void check_dreq(struct stfe_test *st, void __iomem *r, int ch,
 }
 
 #include "quad-pat.h"
-#define AXE_SKIP_CC_PROBES
 #define AXE_PID_RUNS
 #define AXE_DVR_BLOCK
 #include "quad-runs.h"
 #include "quad-batch.h"
+
+static int dma_cc_set(const char *val, const struct kernel_param *kp)
+{
+	bool enable;
+	int ret = kstrtobool(val, &enable);
+
+	if (ret)
+		return ret;
+	mutex_lock(&delivery_lock);
+	if (dma_cc != enable) {
+		for (int ch = 0; ch < 4; ch++)
+			cc_reset[ch] = true;
+		dma_cc = enable;
+	}
+	mutex_unlock(&delivery_lock);
+	return 0;
+}
+
+static const struct kernel_param_ops dma_cc_ops = {
+	.set = dma_cc_set,
+	.get = param_get_bool,
+};
+module_param_cb(dma_cc, &dma_cc_ops, &dma_cc, 0644);
+MODULE_PARM_DESC(dma_cc, "Monitor DMA continuity for active PID filters (default off)");
 
 /* Preserve the last session through stop. Never dereference a live DMA
  * allocation from procfs, or hold the delivery lock during formatting. */
@@ -1246,20 +1511,35 @@ struct flow_sample {
 	u32 drained, discarded, bad, peak, full, fast, fallback;
 };
 static struct flow_sample flow[4];
+/* pid_lock protects the mapping lifetime and the final post-STOP sample. */
+#define TP_PUSH_FAILURES 0x44dc
+static u32 last_push_failures;
 
 static int flow_show(struct seq_file *m, void *unused)
 {
 	struct flow_sample snap[4];
+	struct cc_stats cc[4];
+	bool enabled;
+	u32 failures;
 
+	mutex_lock(&pid_lock);
+	failures = live_regs ? readl(live_regs + TP_PUSH_FAILURES) : last_push_failures;
+	mutex_unlock(&pid_lock);
+	seq_printf(m, "push_failures=%u\n", failures);
 	mutex_lock(&delivery_lock);
 	memcpy(snap, flow, sizeof(snap));
+	memcpy(cc, cc_totals, sizeof(cc));
+	enabled = dma_cc;
 	mutex_unlock(&delivery_lock);
 	for (int i = 0; i < 4; i++) {
 		struct flow_sample *s = &snap[i];
+		struct cc_stats *c = &cc[i ^ 1];
 
-		seq_printf(m, "adapter=%d drained=%u discarded=%u bad=%u peak=%u full=%u fast=%u fallback=%u\n",
+		seq_printf(m, "adapter=%d drained=%u discarded=%u bad=%u peak=%u full=%u fast=%u fallback=%u"
+			   " dma_cc=%u cc_packets=%u cc_start_gaps=%u cc_gaps=%u cc_headers=%u\n",
 			   i, s->drained, s->discarded, s->bad, s->peak, s->full,
-			   s->fast, s->fallback);
+			   s->fast, s->fallback, enabled, c->packets, c->start_gaps,
+			   c->gaps, c->headers);
 	}
 	return 0;
 }
@@ -1290,6 +1570,20 @@ static int drain_channel(struct stfe_test *st, void __iomem *r, int ch, bool fin
 	u32 count = readl(b + 0x1c), qwp = readl(b + 0x14);
 	u32 off = st->offset[ch];
 	int n = ring_pending(st->consumed[ch], off, count, qwp, readl(b + 0x1c));
+	bool overrun = false;
+
+	/* Only acknowledge a lost lap if both producer counters agree
+	 * with the previous cursor. Never deliver overwritten packets. */
+	if (n == -EOVERFLOW && !final && off < TP_OUTPUT && !(off % TS_BYTES)) {
+		u32 pending = count - st->consumed[ch];
+
+		if (pending >= OUT_PACKETS && pending <= 0x7fffffff &&
+		    (off + pending % OUT_PACKETS * TS_BYTES) % TP_OUTPUT == qwp) {
+			overrun = true;
+			n = pending;
+			st->full[ch]++;
+		}
+	}
 
 	if (n == -EAGAIN && !final) {
 		st->skipped[ch]++;
@@ -1306,11 +1600,14 @@ static int drain_channel(struct stfe_test *st, void __iomem *r, int ch, bool fin
 		struct axe_boundary *g = &st->gate[a];
 
 		mutex_lock(&delivery_lock);
-		if (gated && (!feed_count[ch] || g->closed || g->epoch != READ_ONCE(tune_epoch[a]) ||
-			      !(READ_ONCE(stream_locks) & BIT(a))))
+		if (overrun || (gated && (!feed_count[ch] || g->closed ||
+			      g->epoch != READ_ONCE(tune_epoch[a]) ||
+			      !(READ_ONCE(stream_locks) & BIT(a))))) {
 			g->discarded += n;
-		else
+			cc_reset[ch] = true;
+		} else {
 			cached_batch(st, ch, off, n);
+		}
 		flow[a] = (struct flow_sample) {
 			.drained = count, .discarded = g->discarded, .bad = bad_ts[ch],
 			.peak = st->peak[ch], .full = st->full[ch],
@@ -1650,8 +1947,6 @@ static int tp_cycle(struct tp_test *t, int irq, const dma_addr_t *bus,
 	pr_notice("AXE STFE mode=%x errors=%x in=%u sync_errors=%u pushed=%u\n",
 		  readl(s + 0xc24), readl(s + 0xc08), readl(t->regs + 0x44d0),
 		  readl(t->regs + 0x44d4), readl(t->regs + 0x44d8));
-	pr_notice("AXE pipeline push_failures=%u pulled=%u\n",
-		  readl(t->regs + 0x44dc), readl(t->regs + 0x44e0));
 	if (readl(s + 0xc24) != 15 || readl(s + 0xc08) ||
 	    readl(t->regs + 0x44d4))
 		ret = -EIO;
@@ -1850,6 +2145,7 @@ static int tp_quad(struct tp_test *t, int irq, const dma_addr_t *bus,
 	mutex_unlock(&sec_lock);
 	mutex_lock(&delivery_lock);
 	memset(flow, 0, sizeof(flow));
+	memset(cc_totals, 0, sizeof(cc_totals));
 	memset(run_stats, 0, sizeof(run_stats));
 	mutex_unlock(&delivery_lock);
 	for (ch = 0; ch < 4; ch++)
@@ -1857,8 +2153,9 @@ static int tp_quad(struct tp_test *t, int irq, const dma_addr_t *bus,
 			applied[ch][i] = PID_UNUSED;
 	mutex_lock(&pid_lock);
 	memset(pat_state, 0, sizeof(pat_state));
-	memset(samples, 0, sizeof(samples));
+	memset(cc_index, 0, sizeof(cc_index));
 	memset(bad_ts, 0, sizeof(bad_ts));
+	last_push_failures = 0;
 	live_regs = r;
 	service_rc = 0;
 	mutex_unlock(&pid_lock);
@@ -1874,6 +2171,9 @@ static int tp_quad(struct tp_test *t, int irq, const dma_addr_t *bus,
 		ret = 0;
 	}
 	mutex_lock(&pid_lock);
+	last_push_failures = readl(r + TP_PUSH_FAILURES);
+	pr_notice("AXE pipeline push_failures=%u pulled=%u\n",
+		  last_push_failures, readl(r + 0x44e0));
 	live_regs = NULL;
 	mutex_unlock(&pid_lock);
 	return ret;
@@ -1936,7 +2236,10 @@ release:
 	return ret;
 }
 
-static int transport_probe(void)
+/* Only inspected after kthread_stop joins the worker. */
+static bool probe_read_only;
+
+static int transport_probe(bool *read_only)
 {
 	const unsigned long ckga = 0xfdab8000, stfe = 0xfda40000;
 	const unsigned long nodes = 0xfea00000;
@@ -2006,6 +2309,7 @@ static int transport_probe(void)
 	st.nodes = ioremap(nodes, 128);
 	i = -ENOMEM;
 	if (st.nodes) {
+		*read_only = false;
 		i = quad_test(&st);
 		iounmap(st.nodes);
 	}
@@ -2020,7 +2324,10 @@ out:
 }
 static int transport_worker(void *unused)
 {
-	int ret = transport_probe();
+	int ret;
+
+	probe_read_only = true;
+	ret = transport_probe(&probe_read_only);
 
 	WRITE_ONCE(service_rc, ret);
 	complete_all(&started);
@@ -2059,44 +2366,64 @@ static ssize_t service_write(struct file *file, const char __user *buf,
 		return -EINVAL;
 	mutex_lock(&service_lock);
 	if (cmd == '1') {
-		if (worker || service_rc) {
+		if (worker || READ_ONCE(service_rc)) {
 			ret = -EBUSY;
 			goto out;
 		}
 		mutex_lock(&pid_lock);
+		if (memory_users || requested_adapters()) {
+			mutex_unlock(&pid_lock);
+			ret = -EBUSY;
+			goto out;
+		}
+		transport_reserved = true;
 		adds = removes = polls = fixes = 0;
 		mutex_unlock(&pid_lock);
 		reinit_completion(&started);
 		/* Proc writes alone do not pin the worker's module. */
 		if (!try_module_get(THIS_MODULE)) {
 			ret = -ENODEV;
-			goto out;
+			goto release;
 		}
 		worker = kthread_run(transport_worker, NULL, "axe-dvb-xp70");
 		if (IS_ERR(worker)) {
 			module_put(THIS_MODULE);
 			ret = PTR_ERR(worker);
 			worker = NULL;
-			goto out;
+			goto release;
 		}
 		wait_for_completion(&started);
 		ret = READ_ONCE(service_rc);
 		if (!ret)
 			goto out;
+	} else if (worker) {
+		mutex_lock(&pid_lock);
+		if (requested_adapters()) {
+			mutex_unlock(&pid_lock);
+			ret = -EBUSY;
+			goto out;
+		}
+		/* Close admission atomically with the last-owner check. */
+		live_regs = NULL;
+		mutex_unlock(&pid_lock);
 	}
 	if (worker) {
 		ret = kthread_stop(worker);
 		worker = NULL;
-		if (!ret)
-			module_put(THIS_MODULE);
-		else
+		if (ret && !probe_read_only) {
 			pr_err("AXE transport failed; keeping module until cold restart\n");
-		mutex_lock(&pid_lock);
-		memset(filters, 0, sizeof(filters));
-		memset(feed_slot, 0, sizeof(feed_slot));
-		memset(feed_count, 0, sizeof(feed_count));
-		mutex_unlock(&pid_lock);
+			goto out;
+		}
+		WRITE_ONCE(service_rc, 0);
+		module_put(THIS_MODULE);
+	} else {
+		ret = READ_ONCE(service_rc);
+		goto out;
 	}
+release:
+	mutex_lock(&pid_lock);
+	transport_reserved = false;
+	mutex_unlock(&pid_lock);
 out:
 	mutex_unlock(&service_lock);
 	return ret ? ret : (ssize_t)len;

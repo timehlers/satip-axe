@@ -15,8 +15,6 @@ static u8 requested_adapters(void)
 	return mask;
 }
 
-static u16 applied[4][PID_SLOTS];
-
 static inline u8 pending_inputs(u8 locks, u8 feeds, u8 started_ib)
 {
 	u8 ready = locks & feeds;
@@ -42,11 +40,7 @@ static int sync_filters(void __iomem *r, u8 locks)
 			if (ret)
 				return ret;
 			applied[ch][i] = want;
-			if (old != PID_UNUSED)
-				for (int k = 0; k < 4; k++)
-					if (tracked[ch][k] == old)
-						memset(&samples[ch][k].cc, 0,
-						       sizeof(samples[ch][k].cc));
+			cc_map(ch, i, old, want);
 		}
 	}
 	return 0;

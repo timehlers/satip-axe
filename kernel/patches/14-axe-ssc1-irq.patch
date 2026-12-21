@@ -1,0 +1,20 @@
+--- a/drivers/i2c/busses/i2c-st.c
++++ b/drivers/i2c/busses/i2c-st.c
+@@ -872,9 +872,14 @@
+ 
+ 	i2c_dev->dev = &pdev->dev;
+ 
+-	ret = devm_request_threaded_irq(&pdev->dev, i2c_dev->irq,
+-			NULL, st_i2c_isr_thread,
+-			IRQF_ONESHOT, pdev->name, i2c_dev);
++	/* Refill the IDL4K tuner FIFO without scheduling an IRQ thread. */
++	if (i2c_dev->stx7108 && pdev->id == 0 && res->start == 0xfd741000)
++		ret = devm_request_irq(&pdev->dev, i2c_dev->irq, st_i2c_isr_thread,
++				       IRQF_NO_THREAD, pdev->name, i2c_dev);
++	else
++		ret = devm_request_threaded_irq(&pdev->dev, i2c_dev->irq,
++				NULL, st_i2c_isr_thread,
++				IRQF_ONESHOT, pdev->name, i2c_dev);
+ 	if (ret) {
+ 		dev_err(&pdev->dev, "Failed to request irq %i\n", i2c_dev->irq);
+ 		return ret;

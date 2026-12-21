@@ -57,7 +57,7 @@ static void axe_dvr_install(struct axe_dmx *s)
 
 /* delivery_lock already excludes the XP70 worker. Never wait here for a
  * reader: it might itself be waiting for packets from the next tune. */
-static void axe_dvr_flush_locked(int adapter, u32 epoch, const char *phase)
+static bool axe_dvr_flush_locked(int adapter, u32 epoch, const char *phase)
 {
 	struct axe_dmx *s = &streams[adapter];
 	struct dmxdev *d = &s->dev;
@@ -65,18 +65,22 @@ static void axe_dvr_flush_locked(int adapter, u32 epoch, const char *phase)
 	const char *result = "read-busy";
 	unsigned long flags;
 	ssize_t bytes = 0;
+	bool retry = false;
 
-	if (!mutex_trylock(&s->reading))
+	if (!mutex_trylock(&s->reading)) {
+		retry = true;
 		goto report;
+	}
 	spin_lock_irqsave(&d->lock, flags);
 	result = "no-reader";
 	if (READ_ONCE(s->reader) && buf->data && !d->exit && !d->may_do_mmap) {
 		bytes = dvb_ringbuffer_avail(buf);
 		if (buf->error)
 			result = "error";
-		else if (bytes % 188)
+		else if (bytes % 188) {
+			retry = true;
 			result = "partial";
-		else if (bytes) {
+		} else if (bytes) {
 			dvb_ringbuffer_flush(buf);
 			result = "flushed";
 		} else
@@ -87,6 +91,7 @@ static void axe_dvr_flush_locked(int adapter, u32 epoch, const char *phase)
 report:
 	pr_notice("AXE %s adapter=%d epoch=%u bytes=%zd result=%s\n",
 		  phase, adapter, epoch, bytes, result);
+	return retry;
 }
 
 static void axe_dvr_cut(int adapter, u32 epoch)

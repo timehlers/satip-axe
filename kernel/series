@@ -4,3 +4,10 @@
 05-i2c.patch
 06-dvb.patch
 07-sensors-rng.patch
+08-axe-relock.patch
+09-axe-stv0900.patch
+10-axe-dmx.patch
+11-axe-lock.patch
+12-axe-native.patch
+13-axe-oneshot.patch
+14-axe-ssc1-irq.patch

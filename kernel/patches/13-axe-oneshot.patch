@@ -1,0 +1,36 @@
+--- a/drivers/media/dvb-core/dvb_frontend.c
++++ b/drivers/media/dvb-core/dvb_frontend.c
+@@ -735,7 +735,20 @@
+ 			case DVBFE_ALGO_CUSTOM:
+ 				dev_dbg(fe->dvb->device, "%s: Frontend ALGO = DVBFE_ALGO_CUSTOM, state=%d\n", __func__, fepriv->state);
+ #ifdef CONFIG_CPU_SUBTYPE_STX7108
+-				/* A short fade may have cleared before this retry.
++				if (fepriv->tune_mode_flags & FE_TUNE_MODE_ONESHOT) {
++					/* Only an explicit tune arms a scan. Leave status
++					 * polling to the client, including after failure. */
++					if ((fepriv->state & FESTATE_RETUNE) &&
++					    (fepriv->algo_status & DVBFE_ALGO_SEARCH_AGAIN)) {
++						fepriv->state = FESTATE_TUNED;
++						fepriv->algo_status = fe->ops.search ?
++							fe->ops.search(fe) : DVBFE_ALGO_SEARCH_FAILED;
++					}
++					fepriv->algo_status &= ~DVBFE_ALGO_SEARCH_AGAIN;
++					fepriv->delay = 3 * HZ;
++					break;
++				}
++				/* A short fade may have cleared before this retry.
+ 				 * Never skip a new tune or trust a failed search.
+ 				 */
+ 				if (fepriv->state == FESTATE_TUNED &&
+@@ -2380,7 +2393,10 @@
+ 	fepriv->algo_status |= DVBFE_ALGO_SEARCH_AGAIN;
+ 
+ 	dvb_frontend_clear_events(fe);
+-	dvb_frontend_add_event(fe, 0);
++#ifdef CONFIG_CPU_SUBTYPE_STX7108
++	if (!(fepriv->tune_mode_flags & FE_TUNE_MODE_ONESHOT))
++#endif
++		dvb_frontend_add_event(fe, 0);
+ 	dvb_frontend_wakeup(fe);
+ 	fepriv->status = 0;
+ 

@@ -1,0 +1,30 @@
+--- a/drivers/media/dvb-frontends/stv0900_sw.c
++++ b/drivers/media/dvb-frontends/stv0900_sw.c
+@@ -1062,5 +1062,6 @@
+ {
+ 
+-	s32 timer = 0, lock = 0;
++	ktime_t deadline;
++	s32 lock;
+ 
+ 	dprintk("%s\n", __func__);
+@@ -1081,11 +1082,10 @@
+ 		lock = 0;
+-
+-		dprintk("%s: Timer = %d, time_out = %d\n",
+-				__func__, timer, fec_timeout);
+-
+-		while ((timer < fec_timeout) && (lock == 0)) {
+-			lock = stv0900_get_bits(intp, TSFIFO_LINEOK);
+-			msleep(1);
+-			timer++;
+-		}
++		/* Include I2C and scheduling time in the FIFO budget. */
++		deadline = ktime_add_ms(ktime_get(), fec_timeout);
++		while (fec_timeout > 0) {
++			lock = stv0900_get_bits(intp, TSFIFO_LINEOK);
++			if (lock || !ktime_before(ktime_get(), deadline))
++				break;
++			usleep_range(1000, 1500);
++		}
+ 	}

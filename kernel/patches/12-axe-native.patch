@@ -1,0 +1,93 @@
+--- a/drivers/media/dvb-core/dvb_frontend.c
++++ b/drivers/media/dvb-core/dvb_frontend.c
+@@ -1049,7 +1049,10 @@
+ 	c->rolloff = ROLLOFF_AUTO;
+ 	c->voltage = SEC_VOLTAGE_OFF;
+ 	c->sectone = SEC_TONE_OFF;
+-	c->pilot = PILOT_AUTO;
++	c->pilot = PILOT_AUTO;
++#ifdef CONFIG_CPU_SUBTYPE_STX7108
++	c->inversion = INVERSION_AUTO;
++#endif
+ 
+ 	c->isdbt_partial_reception = 0;
+ 	c->isdbt_sb_mode = 0;
+@@ -1945,7 +1948,11 @@
+ 		c->bandwidth_hz = data;
+ 		break;
+ 	case DTV_INVERSION:
+-		c->inversion = data;
++#ifdef CONFIG_CPU_SUBTYPE_STX7108
++		if (data > INVERSION_AUTO)
++			return -EINVAL;
++#endif
++		c->inversion = data;
+ 		break;
+ 	case DTV_SYMBOL_RATE:
+ 		c->symbol_rate = data;
+@@ -2055,7 +2062,11 @@
+ 
+ 	/* Physical layer scrambling support */
+ 	case DTV_SCRAMBLING_SEQUENCE_INDEX:
+-		c->scrambling_sequence_index = data;
++#ifdef CONFIG_CPU_SUBTYPE_STX7108
++		if (data >= 0x3ffff)
++			return -EINVAL;
++#endif
++		c->scrambling_sequence_index = data;
+ 		break;
+ 
+ 	/* ATSC-MH */
+--- a/drivers/media/dvb-frontends/stv0900_core.c
++++ b/drivers/media/dvb-frontends/stv0900_core.c
+@@ -1672,7 +1672,17 @@
+ 	p_search.search_range = 10000000;
+ 	p_search.fec = STV0900_FEC_UNKNOWN;
+ 	p_search.standard = STV0900_AUTO_SEARCH;
+-	p_search.iq_inversion = STV0900_IQ_AUTO;
++	switch (c->inversion) {
++	case INVERSION_OFF:
++		p_search.iq_inversion = STV0900_IQ_FORCE_NORMAL;
++		break;
++	case INVERSION_ON:
++		p_search.iq_inversion = STV0900_IQ_FORCE_SWAPPED;
++		break;
++	default:
++		p_search.iq_inversion = STV0900_IQ_AUTO;
++		break;
++	}
+ 	p_search.search_algo = STV0900_BLIND_SEARCH;
+ 	if (known_dvbs2 && c->delivery_system == SYS_DVBS2) {
+ 		p_search.standard = STV0900_SEARCH_DVBS2;
+@@ -1967,7 +1977,12 @@
+ 	if (!result->locked)
+ 		return 0;
+ 
+-	switch (result->modulation) {
++	/* Event generation passes the live tuning cache. Keep AUTO on retry. */
++	if (p != &fe->dtv_property_cache)
++		p->inversion = result->spectrum == STV0900_IQ_SWAPPED ?
++			       INVERSION_ON : INVERSION_OFF;
++
++	switch (result->modulation) {
+ 	case STV0900_QPSK:
+ 		p->modulation = QPSK;
+ 		break;
+@@ -1987,7 +2002,7 @@
+ }
+ 
+ static const struct dvb_frontend_ops stv0900_ops = {
+-	.delsys = { SYS_DVBS, SYS_DVBS2, SYS_DSS },
++	.delsys = { SYS_DVBS, SYS_DVBS2 },
+ 	.info = {
+ 		.name			= "STV0900 frontend",
+ 		.frequency_min_hz	=  950 * MHz,
+@@ -1996,7 +2011,7 @@
+ 		.symbol_rate_min	= 1000000,
+ 		.symbol_rate_max	= 45000000,
+ 		.symbol_rate_tolerance	= 500,
+-		.caps			= FE_CAN_FEC_1_2 | FE_CAN_FEC_2_3 |
++		.caps			= FE_CAN_INVERSION_AUTO | FE_CAN_FEC_1_2 | FE_CAN_FEC_2_3 |
+ 					  FE_CAN_FEC_3_4 | FE_CAN_FEC_5_6 |
+ 					  FE_CAN_FEC_7_8 | FE_CAN_QPSK    |
+ 					  FE_CAN_2G_MODULATION |

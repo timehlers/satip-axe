@@ -1,11 +1,17 @@
 /* SPDX-License-Identifier: GPL-2.0 */
-/* SCR/JESS share P1. Conventional cables each have their own SEC path. */
+/* SCR/JESS share one connector. Conventional cables each have their own SEC path. */
 #include "lnbh24.h"
 
-static DEFINE_MUTEX(sec_lock);
 static struct dvb_frontend supply[4];
 static const u8 lnb_addr[] = { 0x08, 0x0a, 0x09, 0x0b };
-static u8 direct_volts[4], high_band, direct_failed;
+static u8 direct_volts[4], high_band;
+static bool plane_pm;
+/* One four-adapter nibble per step: voltage, tone, committed,
+ * uncommitted, mini. Only a successful retry clears its own step. */
+static u32 direct_failed;
+static bool scr_off_pending;
+static bool scr_per_fe;
+static int scr_owner = -1;
 static u8 requested_volts[4], requested_high;
 static int (*init_orig)(struct dvb_frontend *);
 static bool sec_enabled, sec_jess;
@@ -51,20 +57,26 @@ static void direct_mute(int i)
 static int direct_voltage(int i, enum fe_sec_voltage v)
 {
 	int ret;
+	u8 level = v == SEC_VOLTAGE_OFF ? 0 : v == SEC_VOLTAGE_13 ? 13 : 18;
 
-	direct_mute(i);
-	direct_failed &= ~BIT(i);
-	if (v == SEC_VOLTAGE_OFF)
-		high_band &= ~BIT(i);
+	/* In Quattro the connector number is NOT the receiving frontend. */
+	if (!sec_quattro && (!level || direct_volts[i] != level))
+		direct_mute(i);
+	/* Supply OFF does not issue a demod tone command. */
 	ret = supply[i].ops.set_voltage(&supply[i], v);
 	if (ret) {
+		if (!sec_quattro)
+			direct_mute(i);
 		direct_failed |= BIT(i);
 		sec_error = ret;
 		if (supply[i].ops.set_voltage(&supply[i], SEC_VOLTAGE_OFF))
 			return ret;
+		level = 0;
 		v = SEC_VOLTAGE_OFF;
+	} else {
+		direct_failed &= ~BIT(i);
 	}
-	direct_volts[i] = v == SEC_VOLTAGE_OFF ? 0 : v == SEC_VOLTAGE_13 ? 13 : 18;
+	direct_volts[i] = level;
 	if (i == 0)
 		volts = v;
 	return ret;
@@ -72,7 +84,7 @@ static int direct_voltage(int i, enum fe_sec_voltage v)
 
 static int sec_power(enum fe_sec_voltage v)
 {
-	int ret = supply[0].ops.set_voltage(&supply[0], v);
+	int ret = supply[scr_master].ops.set_voltage(&supply[scr_master], v);
 
 	if (!ret)
 		volts = v;
@@ -84,18 +96,154 @@ static int sec_power(enum fe_sec_voltage v)
 	return ret;
 }
 
+static int rx_power(int i, bool sleep);
+
+static int direct_off(unsigned int mask)
+{
+	int ret = 0;
+
+	for (int i = 0; i < 4; i++) {
+		int rc;
+
+		if (!(mask & BIT(i)))
+			continue;
+		if ((high_band & BIT(i)) || (direct_failed & BIT(i + 4))) {
+			rc = tone_orig(frontends[i], SEC_TONE_OFF);
+			if (!rc) {
+				high_band &= ~BIT(i);
+				direct_failed &= ~BIT(i + 4);
+			} else {
+				direct_failed |= BIT(i + 4);
+				ret = rc;
+			}
+		}
+		if (direct_volts[i] || (direct_failed & BIT(i))) {
+			rc = direct_voltage(i, SEC_VOLTAGE_OFF);
+			ret = ret ?: rc;
+		}
+	}
+	if (ret)
+		sec_error = ret;
+	return ret;
+}
+
+/* The matrix can route any of the four physical planes to any receiver. */
+static u8 plane_users(int plane)
+{
+	u8 users = 0;
+
+	for (int i = 0; i < 4; i++) {
+		int shift = i & 1 ? 0 : 2;
+
+		if ((commanded & BIT(i)) && ((rf_pair[i / 2] >> shift) & 3) == plane)
+			users |= BIT(i);
+	}
+	return users;
+}
+
+static int quattro_update(void)
+{
+	u8 unused = 0;
+	bool started = false;
+
+	for (int i = 0; i < 4; i++) {
+		int ret;
+
+		if (plane_pm && !plane_users(i)) {
+			unused |= BIT(i);
+			continue;
+		}
+		if (direct_volts[i] && !(direct_failed & (0x11 << i)))
+			continue;
+		ret = direct_voltage(i, i & 1 ? SEC_VOLTAGE_13 : SEC_VOLTAGE_18);
+		if (!ret) {
+			ret = tone_orig(frontends[i], i < 2 ? SEC_TONE_ON : SEC_TONE_OFF);
+			if (ret)
+				direct_failed |= BIT(i + 4);
+			else {
+				direct_failed &= ~BIT(i + 4);
+				if (i < 2)
+					high_band |= BIT(i);
+			}
+		}
+		if (ret) {
+			direct_off(plane_pm ? BIT(i) : 0xf);
+			return ret;
+		}
+		started = true;
+	}
+	if (plane_pm && started)
+		msleep(100);
+	return direct_off(unused);
+}
+
+static int idle_closed(int i)
+{
+	lockdep_assert_held(&sec_lock);
+	opened &= ~BIT(i);
+	if (!sec_enabled)
+		return 0;
+	direct_mute(i);
+	if (scr_per_fe) {
+		memset(&current_cmd[i], 0, sizeof(current_cmd[i]));
+		if (scr_owner != i && scr_owner >= 0)
+			return 0;
+		scr_owner = -1;
+		if (!opened && volts != SEC_VOLTAGE_OFF)
+			return sec_power(SEC_VOLTAGE_OFF);
+		return volts == SEC_VOLTAGE_18 ? sec_power(SEC_VOLTAGE_13) : 0;
+	}
+	if (sec_direct) {
+		requested_high &= ~BIT(i);
+		requested_volts[i] = 0;
+		/* End the switch session, but retain an uncertain supply fault. */
+		direct_failed &= ~(0x11100U << i);
+		if (!sec_quattro) {
+			int ret = direct_off(BIT(i));
+
+			if (ret)
+				return ret;
+		}
+		if (!idle_pm)
+			return 0;
+		if (!opened)
+			return sec_quattro ? direct_off(0xf) : 0;
+		if (plane_pm) {
+			int ret = quattro_update();
+
+			if (ret)
+				return ret;
+		}
+		return rx_power(i, true);
+	}
+	memset(&current_cmd[i], 0, sizeof(current_cmd[i]));
+	if (i == scr_master)
+		scr_off_pending = false;
+	if ((!opened || (scr_off_pending && opened == BIT(scr_master))) &&
+	    volts != SEC_VOLTAGE_OFF) {
+		scr_off_pending = false;
+		return sec_power(SEC_VOLTAGE_OFF);
+	}
+	return 0;
+}
+
 static int sec_voltage(struct dvb_frontend *fe, enum fe_sec_voltage v)
 {
 	int i = sec_index(fe), ret;
 
+	if (v != SEC_VOLTAGE_OFF && v != SEC_VOLTAGE_13 && v != SEC_VOLTAGE_18)
+		return -EINVAL;
 	mutex_lock(&sec_lock);
 	if (sec_enabled && sec_direct) {
 		if (sec_quattro) {
-			direct_mute(i);
-			requested_volts[i] = v == SEC_VOLTAGE_OFF ? 0 :
-					     v == SEC_VOLTAGE_13 ? 13 : 18;
+			u8 level = v == SEC_VOLTAGE_OFF ? 0 : v == SEC_VOLTAGE_13 ? 13 : 18;
+
+			if (!level || requested_volts[i] != level)
+				direct_mute(i);
+			requested_volts[i] = level;
+			ret = !level && plane_pm ? quattro_update() : 0;
 			mutex_unlock(&sec_lock);
-			return 0;
+			return ret;
 		}
 		ret = direct_voltage(i, v);
 		pr_notice("AXE SEC voltage adapter=%d volts=%u rc=%d\n",
@@ -103,9 +251,43 @@ static int sec_voltage(struct dvb_frontend *fe, enum fe_sec_voltage v)
 		mutex_unlock(&sec_lock);
 		return ret;
 	}
-	if (i) {
+	if (sec_enabled && scr_per_fe) {
+		/* Separate ioctls form one transaction. Never lower a peer's
+		 * supply between its 18 V request and its return to 13 V. */
+		if (v == SEC_VOLTAGE_OFF) {
+			direct_mute(i);
+			memset(&current_cmd[i], 0, sizeof(current_cmd[i]));
+		}
+		if (scr_owner >= 0 && scr_owner != i) {
+			mutex_unlock(&sec_lock);
+			return v == SEC_VOLTAGE_OFF ? 0 : -EBUSY;
+		}
+		if (v == SEC_VOLTAGE_OFF && (opened & ~BIT(i)) &&
+		    volts != SEC_VOLTAGE_OFF)
+			v = SEC_VOLTAGE_13;
+		ret = v == volts ? 0 : sec_power(v);
+		scr_owner = !ret && v == SEC_VOLTAGE_18 ? i : -1;
+		if (ret)
+			sec_error = ret;
+		mutex_unlock(&sec_lock);
+		return ret;
+	}
+	if (i != scr_master) {
 		mutex_unlock(&sec_lock);
 		return v == SEC_VOLTAGE_OFF ? 0 : -EACCES;
+	}
+	/* DVB core powers down the master before calling sleep. Keep the shared
+	 * supply at 13 V until the last other frontend has closed. */
+	scr_off_pending = sec_enabled && v == SEC_VOLTAGE_OFF &&
+			  (opened & ~BIT(scr_master)) && volts != SEC_VOLTAGE_OFF;
+	if (scr_off_pending) {
+		direct_mute(i);
+		memset(&current_cmd[i], 0, sizeof(current_cmd[i]));
+		if (volts == SEC_VOLTAGE_13) {
+			mutex_unlock(&sec_lock);
+			return 0;
+		}
+		v = SEC_VOLTAGE_13;
 	}
 	ret = sec_enabled ? sec_power(v) : (v == SEC_VOLTAGE_OFF ? 0 : -EACCES);
 	if (ret && sec_enabled) {
@@ -120,11 +302,15 @@ static int sec_tone(struct dvb_frontend *fe, enum fe_sec_tone_mode tone)
 {
 	int ret;
 
+	if (tone != SEC_TONE_ON && tone != SEC_TONE_OFF)
+		return -EINVAL;
 	mutex_lock(&sec_lock);
 	if (sec_enabled && sec_direct) {
 		int i = sec_index(fe);
+		u8 band = sec_quattro ? requested_high : high_band;
 
-		direct_mute(i);
+		if (!!(band & BIT(i)) != (tone == SEC_TONE_ON))
+			direct_mute(i);
 		if (sec_quattro) {
 			requested_high &= ~BIT(i);
 			if (tone == SEC_TONE_ON)
@@ -134,9 +320,11 @@ static int sec_tone(struct dvb_frontend *fe, enum fe_sec_tone_mode tone)
 		}
 		ret = tone_orig(fe, tone);
 		if (ret) {
-			direct_failed |= BIT(i);
+			direct_mute(i);
+			direct_failed |= BIT(i + 4);
 			sec_error = ret;
 		} else {
+			direct_failed &= ~BIT(i + 4);
 			high_band &= ~BIT(i);
 			if (tone == SEC_TONE_ON)
 				high_band |= BIT(i);
@@ -146,7 +334,7 @@ static int sec_tone(struct dvb_frontend *fe, enum fe_sec_tone_mode tone)
 	} else if (tone != SEC_TONE_OFF) {
 		ret = -EOPNOTSUPP;
 	} else {
-		ret = sec_index(fe) ? 0 : tone_orig(fe, tone);
+		ret = scr_per_fe || sec_index(fe) != scr_master ? 0 : tone_orig(fe, tone);
 	}
 	mutex_unlock(&sec_lock);
 	return ret;
@@ -165,12 +353,160 @@ static int sec_write(u8 addr, u16 reg, const u8 *buf, int n)
 	return ret == 1 ? 0 : (ret < 0 ? ret : -EIO);
 }
 
+#include "idl4k-idle.h"
+
+/* Preserve SEC, shared FEC/TS, and the other path's clock bits.
+ * The SCR master may remain open long after its own stream ends. */
+static u8 parked;
+module_param_named(parked_mask, parked, byte, 0444);
+static u8 saved_path[4][3];
+
+/* Original STV0900 order: stop both clocks before SYNTCTRL standby;
+ * wake the synthesizer first. Preserve bits not owned by idle PM. */
+static u8 shared_clk[2][2], saved_synt[2];
+
+static int clock_write_checked(u8 addr, u16 reg, u8 *buf, int len)
+{
+	int ret = sec_write(addr, reg, buf, len);
+
+	for (int n = 0; !ret && n < len; n++) {
+		u8 check;
+
+		ret = nim_read(tuners[0].bus, addr, reg + n, &check);
+		if (!ret && check != buf[n])
+			ret = -EIO;
+	}
+	return ret;
+}
+
+static int path_clocks(int i, bool sleep)
+{
+	const u8 mask[] = { i & 1 ? 0x48 : 0x22, i & 1 ? 0x14 : 0x0a };
+	const u8 shared[] = { 0x10, 0x01 };
+	int c = i / 2, ret;
+	/* Fixed high-band tones must survive use of the other demod. */
+	bool pair = (parked & BIT(i ^ 1)) && !(sec_quattro && !c);
+	u8 addr = 0x68 + c, clk[2], old[2], synt = 0, prev = 0;
+
+	lockdep_assert_held(&sec_lock);
+	if (pair && sleep && (commanded & (3 << (2 * c))))
+		return -EBUSY;
+	for (int n = 0; n < 2; n++) {
+		ret = nim_read(tuners[0].bus, addr, R0900_STOPCLK1 + n, &old[n]);
+		if (ret)
+			return ret;
+		if (sleep)
+			saved_path[i][n] = old[n] & mask[n];
+		clk[n] = (old[n] & ~mask[n]) | (sleep ? mask[n] : saved_path[i][n]);
+		if (pair) {
+			if (sleep)
+				shared_clk[c][n] = old[n] & shared[n];
+			clk[n] = (clk[n] & ~shared[n]) | (sleep ? shared[n] : shared_clk[c][n]);
+		}
+	}
+	if (pair) {
+		ret = nim_read(tuners[0].bus, addr, R0900_SYNTCTRL, &prev);
+		if (ret)
+			return ret;
+		if (sleep)
+			saved_synt[c] = prev & 0x80;
+		synt = (prev & 0x7f) | (sleep ? 0x80 : saved_synt[c]);
+	}
+	if (pair && !sleep) {
+		ret = clock_write_checked(addr, R0900_SYNTCTRL, &synt, 1);
+		msleep(20);
+		if (ret)
+			goto rollback;
+	}
+	ret = clock_write_checked(addr, R0900_STOPCLK1, clk, 2);
+	if (!ret && pair && sleep)
+		ret = clock_write_checked(addr, R0900_SYNTCTRL, &synt, 1);
+	if (!ret) {
+		if (pair)
+			pr_debug("AXE idle demod=%02x sleep=%d clocks=%02x/%02x synt=%02x\n",
+				  addr, sleep, clk[0], clk[1], synt);
+		return 0;
+	}
+rollback:
+	if (pair && sleep) {
+		clock_write_checked(addr, R0900_SYNTCTRL, &prev, 1);
+		msleep(20);
+	}
+	clock_write_checked(addr, R0900_STOPCLK1, old, 2);
+	if (pair && !sleep)
+		clock_write_checked(addr, R0900_SYNTCTRL, &prev, 1);
+	return ret;
+}
+
+static int rx_power(int i, bool sleep)
+{
+	u16 reg[] = { i & 1 ? R0900_TSTTNR3 : R0900_TSTTNR1,
+		      R0900_STOPCLK1, R0900_STOPCLK2 };
+	u8 mask[] = { 2, i & 1 ? 0x48 : 0x22, i & 1 ? 0x14 : 0x0a };
+	u8 addr = 0x68 + i / 2, v, check;
+	int ret;
+
+	lockdep_assert_held(&sec_lock);
+	if (!!(parked & BIT(i)) == sleep)
+		return 0;
+	if (!scr_per_fe) {
+		if (path_clocks(i, sleep))
+			goto fail;
+		goto done;
+	}
+	for (int n = 0; n < 3; n++) {
+		int j = sleep ? n : 2 - n;
+		ret = nim_read(tuners[0].bus, addr, reg[j], &v);
+		if (ret)
+			goto fail;
+		if (sleep)
+			saved_path[i][j] = v & mask[j];
+		v = (v & ~mask[j]) | (sleep ? (j ? mask[j] : 0) : saved_path[i][j]);
+		ret = sec_write(addr, reg[j], &v, 1);
+		if (!ret)
+			ret = nim_read(tuners[0].bus, addr, reg[j], &check);
+		if (ret || (check & mask[j]) != (v & mask[j]))
+			goto fail;
+	}
+done:
+	parked ^= BIT(i);
+	pr_notice("AXE idle rx=%d park=%d mask=%x\n", i, sleep, parked);
+	return 0;
+fail:
+	idle_fault = true;
+	pr_err("AXE idle rx=%d park=%d failed\n", i, sleep);
+	return -EIO;
+}
+
+static int park_rx(int i)
+{
+	struct nim_chip *chip = &tuners[i / 2];
+	int p = i & 1, ret = 0;
+
+	if (!sec_enabled || sec_direct || !idle_pm || asleep || idle_fault)
+		return -EACCES;
+	direct_mute(i);
+	memset(&current_cmd[i], 0, sizeof(current_cmd[i]));
+	mutex_lock(&nim_lock);
+	if (chip->active & BIT(p)) {
+		chip->active &= ~BIT(p);
+		chip->khz[p] = chip->bw[p] = 0;
+		ret = tuner_access(chip, p, 0, 0);
+		if (ret)
+			idle_fault = true;
+	}
+	mutex_unlock(&nim_lock);
+	if (ret)
+		return ret;
+	return rx_power(i, true);
+}
+
 /* Equivalent to the legacy NOREPSTART sequence: STOP between writes,
  * with no other I2C client allowed to observe FIFO addressing mode. */
 static int sec_burst(int adapter, const u8 *bytes, u8 len, u8 mode)
 {
 	struct i2c_adapter *bus = tuners[0].bus;
-	int port = sec_direct ? adapter : 0;
+	int port = sec_direct ? adapter : scr_master;
 	u8 addr = 0x68 + port / 2;
 	u16 control = port & 1 ? R0900_P2_DISTXCTL : R0900_P1_DISTXCTL;
 	u16 status = port & 1 ? R0900_P2_DISTXSTATUS : R0900_P1_DISTXSTATUS;
@@ -206,17 +542,30 @@ static int sec_burst(int adapter, const u8 *bytes, u8 len, u8 mode)
 			goto failed;
 	}
 	step = "tx-before";
-	ret = nim_read(bus, addr, status, &before);
-	if (ret)
-		goto failed;
+	for (int n = 0; ; n++) {
+		ret = nim_read(bus, addr, status, &before);
+		if (ret)
+			goto failed;
+		if (!(before & (F0900_P1_FIFO_FULL | F0900_P1_TXFIFO_BYTES)))
+			break;
+		if (n == 20) {
+			tx = before;
+			ret = -ETIMEDOUT;
+			goto failed;
+		}
+		msleep(5);
+	}
 	memcpy(fifo + 2, bytes, len);
 	i2c_lock_bus(bus, I2C_LOCK_SEGMENT);
 	select_rc = __i2c_transfer(bus, &msg[0], 1);
 	if (select_rc == 1)
 		fifo_rc = __i2c_transfer(bus, &msg[1], 1);
-	back = __i2c_transfer(bus, &msg[2], 1);
-	if (back != 1)
+	/* Retry only the shared bus configuration, never the frame. */
+	for (int n = 0; n < 3; n++) {
 		back = __i2c_transfer(bus, &msg[2], 1);
+		if (back == 1)
+			break;
+	}
 	i2c_unlock_bus(bus, I2C_LOCK_SEGMENT);
 	if (back != 1 || select_rc != 1 || fifo_rc != 1) {
 		pr_warn("AXE SEC burst adapter=%d select=%d fifo=%d restore=%d\n",
@@ -270,12 +619,18 @@ failed:
 static int direct_send(int i, const u8 *bytes, u8 len, u8 mode)
 {
 	int ret;
+	unsigned int step = BIT(i + (len != 4 ? 16 : bytes[2] == 0x38 ? 8 : 12));
 
-	if (!sec_enabled || !sec_direct || !direct_volts[i])
+	if (!sec_enabled || !sec_direct || (!sec_quattro && !direct_volts[i]))
 		return -EACCES;
+	if (sec_quattro) {
+		/* Fixed wiring supports only the default satellite position. */
+		if (len == 4)
+			return bytes[3] & (bytes[2] == 0x38 ? 0x0c : 0x0f) ?
+			       -EOPNOTSUPP : 0;
+		return mode == 3 ? 0 : -EOPNOTSUPP;
+	}
 	direct_mute(i);
-	if (sec_quattro)
-		return 0;
 	ret = sec_burst(i, bytes, len, mode);
 	/* Only conventional switch commands. Never log SCR/JESS payloads. */
 	if (len == 4) {
@@ -289,11 +644,12 @@ static int direct_send(int i, const u8 *bytes, u8 len, u8 mode)
 			  i, mode == 3 ? 'A' : 'B', ret);
 	}
 	if (ret) {
-		direct_failed |= BIT(i);
+		direct_failed |= step;
 		sec_error = last_send_rc = ret;
 		last_send_adapter = i;
 		send_errors++;
 	} else {
+		direct_failed &= ~step;
 		sent++;
 	}
 	return ret;
@@ -323,24 +679,27 @@ static int sec_send(struct dvb_frontend *fe, struct dvb_diseqc_master_cmd *cmd)
 	    (cmd->msg[2] == 0x38 || cmd->msg[2] == 0x39)) {
 		mutex_lock(&sec_lock);
 		ret = direct_send(sec_index(fe), cmd->msg, 4, STV0900_DISEQC_2_3_PWM);
-		mutex_unlock(&sec_lock);
-		return ret;
+		goto out;
 	}
 	if (jess)
 		slot = cmd->msg[1] >> 3;
 	else if (cmd->msg_len == 5 && cmd->msg[0] == 0xe0 &&
 		 cmd->msg[1] == 0x10 && cmd->msg[2] == 0x5a)
 		slot = cmd->msg[3] >> 5;
-	else
-		return -EOPNOTSUPP;
+	else {
+		mutex_lock(&sec_lock);
+		ret = -EOPNOTSUPP;
+		goto out;
+	}
 	mutex_lock(&sec_lock);
-	if (!sec_enabled || sec_direct || sec_index(fe) || jess != sec_jess ||
+	if (!sec_enabled || sec_direct ||
+	    sec_index(fe) != (scr_per_fe ? scr_owner : scr_master) || jess != sec_jess ||
 	    volts != SEC_VOLTAGE_18)
 		goto out;
 	for (i = 0; i < 4; i++)
 		if (slots[i] == slot)
 			break;
-	if (i == 4) {
+	if (i == 4 || (scr_per_fe && i != scr_owner)) {
 		i = -1;
 		ret = -EINVAL;
 		goto out;
@@ -360,14 +719,23 @@ static int sec_send(struct dvb_frontend *fe, struct dvb_diseqc_master_cmd *cmd)
 	mutex_unlock(&delivery_lock);
 	ret = sec_burst(i, cmd->msg, cmd->msg_len, STV0900_DISEQC_2_3_PWM);
 	if (!ret) {
-		current_cmd[i] = *cmd;
-		commanded |= BIT(i);
+		/* A zero tuning word releases this UB, not the shared input. */
+		if (jess ? !(cmd->msg[1] & 7) && !cmd->msg[2] :
+			   !(cmd->msg[3] & 3) && !cmd->msg[4]) {
+			searched &= ~BIT(i);
+			memset(&current_cmd[i], 0, sizeof(current_cmd[i]));
+		} else {
+			current_cmd[i] = *cmd;
+			commanded |= BIT(i);
+		}
 		sent++;
 	}
 out:
-	if (ret && sec_enabled && !sec_direct && !sec_index(fe)) {
+	if (ret && sec_enabled && !sec_direct &&
+	    sec_index(fe) == (scr_per_fe ? scr_owner : scr_master)) {
 		int power_rc = 0;
 
+		scr_owner = -1;
 		sec_error = ret;
 		send_errors++;
 		last_send_rc = ret;
@@ -390,6 +758,7 @@ static int sec_prepare(int i)
 	struct i2c_adapter *bus = tuners[0].bus;
 	u8 addr = 0x68 + i / 2, iq, clk[2];
 	u8 pls[] = { i ? 0 : 4, 0, i ? 1 : 0 };
+	const struct dtv_frontend_properties *c = &frontends[i]->dtv_property_cache;
 	u16 root = i & 1 ? R0900_P2_PLROOT2 : R0900_P1_PLROOT2;
 	int ret;
 
@@ -412,6 +781,14 @@ static int sec_prepare(int i)
 		if (ret)
 			return ret;
 	}
+	/* Keep the board's default root encoding for Gold 0. */
+	if (c->delivery_system == SYS_DVBS2 && c->scrambling_sequence_index) {
+		u32 code = c->scrambling_sequence_index;
+
+		pls[0] = 4 | (code >> 16);
+		pls[1] = code >> 8;
+		pls[2] = code;
+	}
 	return sec_write(addr, root, pls, sizeof(pls));
 }
 
@@ -425,6 +802,13 @@ static enum dvbfe_search sec_search(struct dvb_frontend *fe)
 	locked &= ~BIT(i);
 	WRITE_ONCE(stream_locks, commanded & locked);
 	/* With SEC disabled keep the disconnected IF and retune tests usable. */
+	if (idle_fault || asleep)
+		goto out;
+	/* A peer may be between voltage and command ioctls. Let CUSTOM
+	 * retry instead of holding sec_lock through a long acquisition.
+	 */
+	if (sec_enabled && !sec_direct && volts == SEC_VOLTAGE_18)
+		goto out;
 	if (sec_enabled) {
 		/* Same-band retunes need not send any switch command. */
 		if (sec_direct) {
@@ -443,12 +827,29 @@ static enum dvbfe_search sec_search(struct dvb_frontend *fe)
 				rf_pair[i / 2] |= input << shift;
 				mutex_unlock(&nim_lock);
 				commanded |= BIT(i);
+				if (plane_pm) {
+					sec_error = quattro_update();
+					if (sec_error) {
+						direct_mute(i);
+						goto out;
+					}
+				}
 				pr_notice("AXE quattro adapter=%d input=%d\n", i, input);
-			} else if (!sec_quattro && direct_volts[i] && !(direct_failed & BIT(i)))
+			} else if (!sec_quattro && direct_volts[i] &&
+				   !(direct_failed & (0x11111U << i)))
 				commanded |= BIT(i);
 		}
 		if (!(commanded & BIT(i)))
 			goto out;
+		if (idle_pm && !sec_direct) {
+			for (int j = 0; j < 4; j++) {
+				if (j != i && (commanded & BIT(j)))
+					continue;
+				sec_error = rx_power(j, j != i);
+				if (sec_error)
+					goto out;
+			}
+		}
 		sec_error = sec_prepare(i);
 		if (sec_error)
 			goto out;
@@ -471,8 +872,14 @@ static int sec_status(struct dvb_frontend *fe, enum fe_status *status)
 	int i = sec_index(fe), ret;
 
 	mutex_lock(&sec_lock);
+	if (parked & BIT(i)) {
+		*status = 0;
+		mutex_unlock(&sec_lock);
+		return 0;
+	}
 	ret = status_orig(fe, status);
-	if (sec_enabled && !(commanded & BIT(i)))
+	/* A late lock after a failed search has no valid result to publish. */
+	if (sec_enabled && !(commanded & searched & BIT(i)))
 		*status = 0;
 	/* A stale carrier after a changed command must not reopen delivery. */
 	if (ret || !(*status & FE_HAS_LOCK))
@@ -492,7 +899,23 @@ static int sec_init(struct dvb_frontend *fe)
 	int ret;
 
 	mutex_lock(&sec_lock);
-	if (sec_quattro) {
+	ret = idle_leave();
+	if (!ret && sec_direct && idle_pm) {
+		int i = sec_index(fe);
+
+		/* Protect open paths even during SEC setup, before search. */
+		ret = rx_power(i, false);
+		for (int j = 0; !ret && j < 4; j++)
+			if (j != i && !(opened & BIT(j)))
+				ret = rx_power(j, true);
+		if (!ret && sec_quattro && !opened && !plane_pm)
+			ret = quattro_update();
+	}
+	if (ret) {
+		mutex_unlock(&sec_lock);
+		return ret;
+	}
+	if (sec_quattro || (scr_per_fe && scr_owner >= 0 && sec_index(fe) == scr_master)) {
 		int i = sec_index(fe);
 		u32 field = i & 1 ? F0900_P2_RST_HWARE : F0900_P1_RST_HWARE;
 		u8 addr = 0x68 + i / 2, value;
@@ -506,6 +929,14 @@ static int sec_init(struct dvb_frontend *fe)
 		}
 	} else {
 		ret = init_orig(fe);
+		if (!ret && sec_direct)
+			high_band &= ~BIT(sec_index(fe));
+	}
+	if (!ret)
+		opened |= BIT(sec_index(fe));
+	else if (sec_direct && idle_pm && !opened) {
+		if (!sec_quattro || !direct_off(0xf))
+			idle_enter();
 	}
 	mutex_unlock(&sec_lock);
 	return ret;
@@ -533,29 +964,40 @@ static int sec_off_locked(void)
 {
 	int ret = 0;
 
+	if (parked) {
+		int rc = idle_leave();
+
+		for (int i = 0; !rc && i < 4; i++)
+			rc = rx_power(i, false);
+		ret = ret ?: rc;
+		if (ret)
+			pr_err("AXE idle restore paths failed\n");
+	}
 	if (sec_enabled) {
 		if (sec_direct) {
+			int rc = direct_off(0xf);
+
+			ret = ret ?: rc;
 			for (int i = 0; i < 4; i++) {
-				int rc;
-
-				if (sec_quattro)
-					tone_orig(frontends[i], SEC_TONE_OFF);
-				rc = direct_voltage(i, SEC_VOLTAGE_OFF);
-
-				if (rc && !ret)
-					ret = rc;
+				direct_mute(i);
 				supply[i].ops.release_sec(&supply[i]);
 			}
 			high_band = direct_failed = 0;
 			mutex_lock(&nim_lock);
 			sec_direct = false;
 			sec_quattro = false;
+			plane_pm = false;
 			mutex_unlock(&nim_lock);
 		} else {
-			ret = sec_power(SEC_VOLTAGE_OFF);
-			supply[0].ops.release_sec(&supply[0]);
+			int rc = sec_power(SEC_VOLTAGE_OFF);
+
+			if (!ret)
+				ret = rc;
+			supply[scr_master].ops.release_sec(&supply[scr_master]);
 		}
 		sec_enabled = false;
+		scr_per_fe = false;
+		scr_owner = -1;
 		if (ret)
 			sec_error = ret;
 	}
@@ -572,7 +1014,9 @@ static void sec_shutdown(void)
 static ssize_t sec_control(struct file *file, const char __user *buf,
 			   size_t len, loff_t *pos)
 {
-	char cmd[20], *cursor;
+	char cmd[32], *cursor;
+	bool per_fe;
+	u8 master = 0;
 	u8 selected[4] = {};
 	bool jess, direct, quattro;
 	unsigned int seen = 0;
@@ -585,16 +1029,37 @@ static ssize_t sec_control(struct file *file, const char __user *buf,
 	cmd[len] = 0;
 	if (memchr(cmd, 0, len))
 		return -EINVAL;
-	if (sysfs_streq(cmd, "off")) {
+	if (len == 6 && !memcmp(cmd, "park:", 5) && cmd[5] >= '0' && cmd[5] <= '3') {
 		mutex_lock(&sec_lock);
-		ret = sec_off_locked();
+		ret = park_rx(cmd[5] - '0');
 		mutex_unlock(&sec_lock);
 		return ret ? ret : len;
 	}
-	quattro = sysfs_streq(cmd, "quattro");
+	if (sysfs_streq(cmd, "off")) {
+		mutex_lock(&sec_lock);
+		ret = sec_off_locked();
+		if (!ret && idle_pm)
+			ret = idle_enter();
+		mutex_unlock(&sec_lock);
+		return ret ? ret : len;
+	}
+	quattro = sysfs_streq(cmd, "quattro") || sysfs_streq(cmd, "quattro-pm");
+	if (!idle_pm && sysfs_streq(cmd, "quattro-pm"))
+		return -EINVAL;
 	direct = quattro || sysfs_streq(cmd, "direct");
-	jess = !strncmp(cmd, "jess:", 5);
-	cursor = cmd + (jess ? 5 : 0);
+	cursor = cmd;
+	per_fe = !strncmp(cursor, "fe:", 3);
+	if (per_fe)
+		cursor += 3;
+	if (!strncmp(cursor, "lnb", 3)) {
+		if (cursor[3] < '1' || cursor[3] > '4' || cursor[4] != ':')
+			return -EINVAL;
+		master = cursor[3] - '1';
+		cursor += 5;
+	}
+	jess = !strncmp(cursor, "jess:", 5);
+	if (jess)
+		cursor += 5;
 	for (int i = 0; !direct && i < 4; i++) {
 		char *field = strsep(&cursor, ",");
 
@@ -608,12 +1073,14 @@ static ssize_t sec_control(struct file *file, const char __user *buf,
 	mutex_lock(&sec_lock);
 	if (sec_enabled) {
 		ret = -EBUSY;
+	} else if (direct && !idle_pm && idle_leave()) {
+		ret = -EIO;
 	} else {
-		for (int i = 0; i < (direct ? 4 : 1); i++) {
+		for (int i = master; i < (direct ? 4 : master + 1); i++) {
 			if (lnbh24_attach(&supply[i], tuners[0].bus, 0,
 					  LNBH24_TEN | LNBH24_LLC, lnb_addr[i]))
 				continue;
-			while (i) {
+			while (i > master) {
 				i--;
 				supply[i].ops.release_sec(&supply[i]);
 			}
@@ -622,13 +1089,18 @@ static ssize_t sec_control(struct file *file, const char __user *buf,
 		}
 		mutex_lock(&nim_lock);
 		sec_direct = direct;
+		scr_master = master;
 		sec_quattro = quattro;
+		plane_pm = sysfs_streq(cmd, "quattro-pm");
 		rf_pair[0] = 1;
 		rf_pair[1] = 11;
 		mutex_unlock(&nim_lock);
 		memset(direct_volts, 0, sizeof(direct_volts));
 		memcpy(slots, selected, sizeof(slots));
 		sec_jess = jess;
+		scr_per_fe = per_fe;
+		scr_owner = -1;
+		scr_off_pending = false;
 		volts = SEC_VOLTAGE_OFF;
 		sent = commanded = locked = searched = sec_error = 0;
 		WRITE_ONCE(stream_locks, 0);
@@ -636,17 +1108,10 @@ static ssize_t sec_control(struct file *file, const char __user *buf,
 		if (quattro) {
 			memset(requested_volts, 0, sizeof(requested_volts));
 			requested_high = 0;
-			for (int i = 0; i < 4; i++) {
-				ret = direct_voltage(i, i & 1 ? SEC_VOLTAGE_13 : SEC_VOLTAGE_18);
-				if (!ret)
-					ret = tone_orig(frontends[i], i < 2 ? SEC_TONE_ON : SEC_TONE_OFF);
-				if (ret) {
-					sec_off_locked();
-					break;
-				}
-			}
-			if (!ret)
-				high_band = 3;
+			if (!idle_pm || opened)
+				ret = quattro_update();
+			if (ret)
+				sec_off_locked();
 		}
 	}
 	mutex_unlock(&sec_lock);
@@ -657,17 +1122,21 @@ static int sec_show(struct seq_file *m, void *unused)
 {
 	mutex_lock(&sec_lock);
 	if (sec_direct) {
-		seq_printf(m, "enabled=1 mode=%s volts=%u,%u,%u,%u high=%x sent=%u commanded=%x lock=%x rc=%d\n",
+		seq_printf(m, "enabled=1 mode=%s volts=%u,%u,%u,%u high=%x sent=%u commanded=%x lock=%x rc=%d failed_steps=%05x",
 			   sec_quattro ? "quattro" : "direct",
 			   direct_volts[0], direct_volts[1], direct_volts[2], direct_volts[3],
-			   high_band, sent, commanded, locked, sec_error);
+			   high_band, sent, commanded, locked, sec_error, direct_failed);
+		if (sec_quattro)
+			seq_printf(m, " plane_pm=%d HH=%x VH=%x HL=%x VL=%x",
+				   plane_pm, plane_users(0), plane_users(1), plane_users(2), plane_users(3));
+		seq_putc(m, '\n');
 		mutex_unlock(&sec_lock);
 		return 0;
 	}
-	seq_printf(m, "enabled=%d slots=%u,%u,%u,%u volts=%d sent=%u commanded=%x lock=%x rc=%d\n",
+	seq_printf(m, "enabled=%d slots=%u,%u,%u,%u volts=%d input=%u sent=%u commanded=%x lock=%x rc=%d\n",
 		   sec_enabled, slots[0], slots[1], slots[2], slots[3],
 		   volts == SEC_VOLTAGE_OFF ? 0 : volts == SEC_VOLTAGE_13 ? 13 : 18,
-		   sent, commanded, locked, sec_error);
+		   scr_master + 1, sent, commanded, locked, sec_error);
 	mutex_unlock(&sec_lock);
 	return 0;
 }

@@ -1,0 +1,280 @@
+--- a/drivers/media/dvb-core/dmxdev.c
++++ b/drivers/media/dvb-core/dmxdev.c
+@@ -55,1 +55,2 @@
+-				      size_t count, loff_t *ppos)
++				      size_t count, loff_t *ppos,
++				      bool single_batch)
+@@ -82,2 +83,5 @@
+ 		if (src->error) {
++			/* Return copied bytes first; report overflow on the next read. */
++			if (todo != count)
++				break;
+ 			ret = src->error;
+@@ -96,2 +100,5 @@
+ 		buf += ret;
++		/* Do not wait across a DVR retune after delivering data. */
++		if (single_batch && ret)
++			return ret;
+ 	}
+@@ -278,1 +285,1 @@
+-				      buf, count, ppos);
++				      buf, count, ppos, true);
+@@ -485,7 +492,8 @@
+ 	switch (dmxdevfilter->type) {
+ 	case DMXDEV_TYPE_SEC:
+ 		del_timer(&dmxdevfilter->timer);
+-		dmxdevfilter->feed.sec->stop_filtering(dmxdevfilter->feed.sec);
++		if (dmxdevfilter->feed.sec->is_filtering)
++			dmxdevfilter->feed.sec->stop_filtering(dmxdevfilter->feed.sec);
+ 		break;
+ 	case DMXDEV_TYPE_PES:
+ 		list_for_each_entry(feed, &dmxdevfilter->feed.ts, next)
+@@ -497,59 +505,59 @@
+ 	return 0;
+ }
+ 
+-/* start feed associated with the specified filter */
+-static int dvb_dmxdev_feed_start(struct dmxdev_filter *filter)
+-{
+-	struct dmxdev_feed *feed;
+-	int ret;
+-
+-	dvb_dmxdev_filter_state_set(filter, DMXDEV_STATE_GO);
+-
+-	switch (filter->type) {
+-	case DMXDEV_TYPE_SEC:
+-		return filter->feed.sec->start_filtering(filter->feed.sec);
+-	case DMXDEV_TYPE_PES:
+-		list_for_each_entry(feed, &filter->feed.ts, next) {
+-			ret = feed->ts->start_filtering(feed->ts);
+-			if (ret < 0) {
+-				dvb_dmxdev_feed_stop(filter);
+-				return ret;
+-			}
+-		}
+-		break;
+-	default:
+-		return -EINVAL;
+-	}
+-
+-	return 0;
+-}
+-
+-/* restart section feed if it has filters left associated with it,
+-   otherwise release the feed */
++/* A terminal filter still owns its section filter until STOP or close. */
+ static int dvb_dmxdev_feed_restart(struct dmxdev_filter *filter)
+ {
+-	int i;
+ 	struct dmxdev *dmxdev = filter->dev;
+-	u16 pid = filter->params.sec.pid;
++	struct dmx_section_feed *sec = filter->feed.sec;
++	struct dmxdev_filter *peer;
++	bool attached = false;
++	int i, ret;
++
++	filter->feed.sec = NULL;
++	for (i = 0; i < dmxdev->filternum; i++) {
++		peer = &dmxdev->filter[i];
++		if (peer->type != DMXDEV_TYPE_SEC ||
++		    peer->state < DMXDEV_STATE_GO || peer->feed.sec != sec)
++			continue;
++		attached = true;
++		if (peer->state == DMXDEV_STATE_GO)
++			break;
++	}
+ 
+-	for (i = 0; i < dmxdev->filternum; i++)
+-		if (dmxdev->filter[i].state >= DMXDEV_STATE_GO &&
+-		    dmxdev->filter[i].type == DMXDEV_TYPE_SEC &&
+-		    dmxdev->filter[i].params.sec.pid == pid) {
+-			dvb_dmxdev_feed_start(&dmxdev->filter[i]);
+-			return 0;
+-		}
++	if (!attached)
++		return dmxdev->demux->release_section_feed(dmxdev->demux, sec);
++	if (i == dmxdev->filternum)
++		return 0;
+ 
+-	filter->dev->demux->release_section_feed(dmxdev->demux,
+-						 filter->feed.sec);
++	/* Restart the feed once, without rearming any individual filter. */
++	ret = sec->start_filtering(sec);
++	if (ret >= 0)
++		return 0;
+ 
+-	return 0;
++	/* Keep ownership for normal teardown, but wake stranded readers. */
++	for (i = 0; i < dmxdev->filternum; i++) {
++		peer = &dmxdev->filter[i];
++		if (peer->type != DMXDEV_TYPE_SEC ||
++		    peer->state != DMXDEV_STATE_GO || peer->feed.sec != sec)
++			continue;
++		del_timer_sync(&peer->timer);
++		spin_lock_irq(&dmxdev->lock);
++		if (peer->state == DMXDEV_STATE_GO) {
++			peer->buffer.error = ret;
++			peer->state = DMXDEV_STATE_DONE;
++		}
++		spin_unlock_irq(&dmxdev->lock);
++		wake_up(&peer->buffer.queue);
++	}
++	return ret;
+ }
+ 
+ static int dvb_dmxdev_filter_stop(struct dmxdev_filter *dmxdevfilter)
+ {
+ 	struct dmxdev_feed *feed;
+ 	struct dmx_demux *demux;
++	int ret = 0;
+ 
+ 	if (dmxdevfilter->state < DMXDEV_STATE_GO)
+ 		return 0;
+@@ -558,13 +566,14 @@
+ 	case DMXDEV_TYPE_SEC:
+ 		if (!dmxdevfilter->feed.sec)
+ 			break;
++		del_timer_sync(&dmxdevfilter->timer);
+ 		dvb_dmxdev_feed_stop(dmxdevfilter);
+ 		if (dmxdevfilter->filter.sec)
+ 			dmxdevfilter->feed.sec->
+ 			    release_filter(dmxdevfilter->feed.sec,
+ 					   dmxdevfilter->filter.sec);
+-		dvb_dmxdev_feed_restart(dmxdevfilter);
+-		dmxdevfilter->feed.sec = NULL;
++		dmxdevfilter->filter.sec = NULL;
++		ret = dvb_dmxdev_feed_restart(dmxdevfilter);
+ 		break;
+ 	case DMXDEV_TYPE_PES:
+ 		dvb_dmxdev_feed_stop(dmxdevfilter);
+@@ -581,7 +590,7 @@
+ 	}
+ 
+ 	dvb_ringbuffer_flush(&dmxdevfilter->buffer);
+-	return 0;
++	return ret;
+ }
+ 
+ static void dvb_dmxdev_delete_pids(struct dmxdev_filter *dmxdevfilter)
+@@ -639,12 +648,11 @@
+ 	else if (otype == DMX_OUT_TAP)
+ 		ts_type |= TS_PACKET | TS_DEMUX | TS_PAYLOAD_ONLY;
+ 
+-	ret = dmxdev->demux->allocate_ts_feed(dmxdev->demux, &feed->ts,
++	ret = dmxdev->demux->allocate_ts_feed(dmxdev->demux, &tsfeed,
+ 					      dvb_dmxdev_ts_callback);
+ 	if (ret < 0)
+ 		return ret;
+ 
+-	tsfeed = feed->ts;
+ 	tsfeed->priv = filter;
+ 
+ 	ret = tsfeed->set(tsfeed, feed->pid, ts_type, ts_pes, timeout);
+@@ -659,6 +667,7 @@
+ 		return ret;
+ 	}
+ 
++	feed->ts = tsfeed;
+ 	return 0;
+ }
+ 
+@@ -672,8 +681,9 @@
+ 	if (filter->state < DMXDEV_STATE_SET)
+ 		return -EINVAL;
+ 
+-	if (filter->state >= DMXDEV_STATE_GO)
+-		dvb_dmxdev_filter_stop(filter);
++	ret = dvb_dmxdev_filter_stop(filter);
++	if (ret < 0)
++		return ret;
+ 
+ 	if (!filter->buffer.data) {
+ 		mem = vmalloc(filter->buffer.size);
+@@ -732,8 +742,10 @@
+ 
+ 		ret = (*secfeed)->allocate_filter(*secfeed, secfilter);
+ 		if (ret < 0) {
+-			dvb_dmxdev_feed_restart(filter);
+-			filter->feed.sec->start_filtering(*secfeed);
++			int restart = dvb_dmxdev_feed_restart(filter);
++
++			if (restart < 0)
++				return restart;
+ 			dprintk("could not get filter\n");
+ 			return ret;
+ 		}
+@@ -756,8 +768,12 @@
+ 		filter->todo = 0;
+ 
+ 		ret = filter->feed.sec->start_filtering(filter->feed.sec);
+-		if (ret < 0)
++		if (ret < 0) {
++			(*secfeed)->release_filter(*secfeed, *secfilter);
++			*secfilter = NULL;
++			dvb_dmxdev_feed_restart(filter);
+ 			return ret;
++		}
+ 
+ 		dvb_dmxdev_filter_timer(filter);
+ 		break;
+@@ -766,7 +782,12 @@
+ 		list_for_each_entry(feed, &filter->feed.ts, next) {
+ 			ret = dvb_dmxdev_start_feed(dmxdev, filter, feed);
+ 			if (ret < 0) {
+-				dvb_dmxdev_filter_stop(filter);
++				/* Still SET: only earlier entries have live feeds. */
++				list_for_each_entry_continue_reverse(feed, &filter->feed.ts, next) {
++					feed->ts->stop_filtering(feed->ts);
++					dmxdev->demux->release_ts_feed(dmxdev->demux, feed->ts);
++					feed->ts = NULL;
++				}
+ 				return ret;
+ 			}
+ 		}
+@@ -881,6 +902,10 @@
+ 	    (!list_empty(&filter->feed.ts)))
+ 		return -EINVAL;
+ 
++	list_for_each_entry(feed, &filter->feed.ts, next)
++		if (feed->pid == pid)
++			return 0;
++
+ 	feed = kzalloc(sizeof(struct dmxdev_feed), GFP_KERNEL);
+ 	if (feed == NULL)
+ 		return -ENOMEM;
+@@ -910,13 +935,15 @@
+ 		return -EINVAL;
+ 
+ 	list_for_each_entry_safe(feed, tmp, &filter->feed.ts, next) {
+-		if ((feed->pid == pid) && (feed->ts != NULL)) {
++		if (feed->pid != pid)
++			continue;
++		if (feed->ts) {
+ 			feed->ts->stop_filtering(feed->ts);
+ 			filter->dev->demux->release_ts_feed(filter->dev->demux,
+ 							    feed->ts);
+-			list_del(&feed->next);
+-			kfree(feed);
+ 		}
++		list_del(&feed->next);
++		kfree(feed);
+ 	}
+ 
+ 	return 0;
+@@ -930,6 +957,7 @@
+ 		__func__, params->pid, params->flags, params->timeout);
+ 
+ 	dvb_dmxdev_filter_stop(dmxdevfilter);
++	dvb_dmxdev_filter_reset(dmxdevfilter);
+ 
+ 	dmxdevfilter->type = DMXDEV_TYPE_SEC;
+ 	memcpy(&dmxdevfilter->params.sec,
+@@ -989,1 +1017,1 @@
+-						buf, hcount, ppos);
++						buf, hcount, ppos, false);
+@@ -1010,1 +1038,1 @@
+-					buf, count, ppos);
++					buf, count, ppos, false);
+@@ -1032,1 +1060,1 @@
+-					     buf, count, ppos);
++					     buf, count, ppos, false);
