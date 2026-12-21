@@ -61,6 +61,9 @@ if [ "$wd_recovery" = no ]; then
 fi
 /bin/axe-network || { echo 'AXE network setup failed'; boot_result=failed; }
 wd_stop "$boot_result" || echo 'AXE boot WDT cleanup failed'
+for feature in sg gro; do
+    /sbin/ethtool -K eth0 "$feature" on || echo "AXE eth0: cannot enable $feature"
+done
 /bin/axe-offload gso off
 if [ "$AXE_DEV" = /dev ]; then
     /bin/axe-nfsd || echo 'AXE NFSD failed, no automatic exports'
