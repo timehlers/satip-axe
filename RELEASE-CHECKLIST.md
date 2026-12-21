@@ -12,7 +12,10 @@ gates on the final image, including a cold boot and restart without TTL.
   passed without client CC gaps. FE3 alone with FE1/2/4 parked and repeated
   full standby with all feeds and tones off verified from driver state.
   Evidence on olcay: /tmp/axe-acceptance-nncvmxw2.
-- [ ] Direct: 100 alternating 2413/2431 HTTP cycles and final standby.
+- [x] RC17 Direct: 50/50 cycles each in orders 2413 and 2431, no baseline
+  or client CC gaps in 760.2 s. FE2 and FE4 stayed live throughout.
+  Evidence on olcay: /tmp/axe-2413-z7kywmlm.
+- [ ] Confirm final standby after the HTTP cycles; the client does not poll it.
 - [ ] Quattro: same suite with fixed feeds, then optional plane PM on
   compatible wiring. Verify shared HL survives retunes and last-user close.
 - [ ] Confirm power separately when a meter is available. Register readback
