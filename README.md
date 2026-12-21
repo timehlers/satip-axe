@@ -5,6 +5,38 @@ The previous firmware and its build instructions are preserved on
 `legacy-2.6`. See [published releases](https://github.com/timehlers/satip-axe/releases)
 for existing firmware.
 
+## What changed since Linux 2.6
+
+This port was developed with AI assistance for driver analysis, implementation,
+test tooling and documentation. **RC17 is a USB test build, not a production
+release.** The [release checklist](RELEASE-CHECKLIST.md) distinguishes host
+simulations from tests on receivers and lists the remaining hardware checks.
+
+**Updated platform.** The firmware moves the IDL4K from Linux 2.6.32 to
+6.12.122 on SH4. It builds the kernel, initramfs and userspace together
+and runs minisatip 2.0.227 against the Linux DVB API. Existing CFGVER 15
+and 20 configurations can be used without converting the data partition.
+
+**New on these receivers.** Each of the four DVB-S/S2 tuners appears as
+`/dev/dvb/adapter0` through `adapter3`. Applications tune via `frontend0`,
+select PIDs with `demux0` and read the transport stream from `dvr0`.
+The driver handles tuning, lock changes, PID filters and stream boundaries
+on retune. With minisatip disabled, `axe-satip board` lets a native DVB
+application use the hardware directly. This mode is experimental: use
+individual PIDs, not a whole-multiplex filter. VDR is not yet validated.
+
+The new driver manages independent feeds, a Quattro input matrix and
+shared SCR/JESS inputs. It parks unused reception paths while peers
+continue streaming and supports full standby after the last frontend
+closes. Other additions include optional DMA continuity counters,
+NAND health checks and a USB test image with a runtime watchdog.
+
+**What is no longer needed.** The receiver no longer loads the proprietary
+STAPI, `axe_fe`, `axe_dmx` or `axe_dmxts` Linux modules. Applications do not
+need the old AXE-specific tuner interface or a SAT>IP round trip to use
+local tuners. The XP70 transport processor still needs vendor firmware;
+the [build](#native-build) extracts it from the supplied image.
+
 **[Flashing and recovery guide](FLASH-RECOVERY.md)**: identify the boot
 slot, prepare USB recovery, back up data, install and verify firmware,
 and distinguish ECC warnings from firmware and JFFS2 CRC errors.
@@ -140,10 +172,42 @@ discarded includes retune boundaries, fast and fallback count packets on
 the respective DVB paths, not successful client deliveries. Peak and full
 refer to the DMA ring. Counters survive stop until the next LIVE session.
 Kernel and syslog history can include older sessions or have rolled over.
+On builds with the updated report, compare `standby`, `standby_fault` and
+`open_mask` across samples. These are frontend states, not proof of TS
+delivery. If the driver failed to load, look for STV6120 and DVB probe
+errors in the event history. SEC burst select/fifo/restore values are
+transfer results, not DiSEqC payloads.
+
+On RC14 and later with SCR/JESS, dropping the last client releases its PIDs but does not
+immediately park the hardware. Adapter close follows the minisatip timeout
+(default 30 seconds; zero disables automatic close). The shared input may
+remain open while other adapters use it. Check standby after all clients
+have disconnected and the timeout has elapsed.
+
+### Optional DMA continuity counters (RC13 and later)
+
+On the receiver, before starting a stream:
+
+    echo Y > /sys/module/idl4k_nim/parameters/dma_cc
+    cat /proc/axe_flow
+
+Compare with a second sample during or after streaming. Disable with
+`echo N > /sys/module/idl4k_nim/parameters/dma_cc` (default). No restart
+is needed. The monitor observes packets before DVB delivery, without
+changing their contents, delaying lock intentionally or polling I2C.
+
+Each adapter reports `dma_cc` (1 when enabled), `cc_packets` (checked
+packets for programmed PIDs except null packets), `cc_headers` (invalid
+TS headers), and two disjoint counts of continuity jumps:
+`cc_start_gaps` in the first four packets per PID and `cc_gaps` thereafter.
+These count events, not missing packets. A jump need not reach the client.
+History restarts on filter replacement, discarded batches and re-enabling.
+Totals survive toggles, wrap at 32 bits and reset on LIVE initialization.
+Zero gaps with no increase in `cc_packets` is not a successful test.
 
 ## Native build
 
-Build 100-rc3 is a [test image, not a release](RELEASE-CHECKLIST.md). Do not use
+Build 100-rc17 is a [test image, not a release](RELEASE-CHECKLIST.md). Do not use
 the legacy flash scripts or assume module compatibility with Stage 116.
 
 Use a Linux host with GNU make, GCC, binutils, flex, bison, bc, Perl,
@@ -156,8 +220,8 @@ No Docker, STLinux installation, root privileges or previous build is required.
 
 ```sh
 make -j4 release
-(cd out && sha256sum -c satip-axe-100-rc3-nand.fw.sha256)
-python3 tools/check_image.py out/satip-axe-100-rc3-nand.fw
+(cd out && sha256sum -c satip-axe-100-rc17-nand.fw.sha256)
+python3 tools/check_image.py out/satip-axe-100-rc17-nand.fw
 ```
 
 The build uses an existing `sh4-linux-gcc` and `sh4-linux-g++` on PATH
@@ -166,7 +230,7 @@ SHA256 before extraction and installs it locally under `out/`. This
 requires an x86-64 Linux host and the `file` utility. Run `make toolchain`
 to prepare it separately. The archive is cached in `out/downloads/`.
 
-The result is `out/satip-axe-100-rc3-nand.fw`, a gzip uImage with the initramfs embedded.
+The result is `out/satip-axe-100-rc17-nand.fw`, a gzip uImage with the initramfs embedded.
 These checks cover the image format, not operation on hardware. The build
 never flashes a device. Use `make kernel` for the kernel and modules only,
 or `make kernel-config` to stop after configuration.
@@ -202,15 +266,91 @@ watchdog modules are under `out/modules/`. Do not commit `out/`.
 Check redistribution rights for the vendor image and derived firmware
 before publishing a release.
 
+## Remote diagnostics
+
+For ongoing logging, configure a trusted LAN syslog receiver (UDP 514),
+set `SYSLOGD_OPTS="-R 192.168.1.85:514"` with its address and reboot.
+Check arrival with `logger -t axe test`. Local logread stays available.
+UDP delivery is not guaranteed. Keep logs private.
+
+For short tests, run `sh debug/axe-klog.sh 192.168.1.13` on a host with
+working key-based SSH and a verified host key. Each connection replays
+the available kernel ring with sequence numbers and microsecond timestamps,
+then streams new records or a heartbeat every five quiet seconds. Logs
+grow in the host working directory until Ctrl+C; monitor disk space.
+Neither method guarantees the final messages of a lockup.
+
+### Watchdogs
+
+The supplied USB script sets `axe.bootwdt=1` for Linux startup. This
+overrides the boot watchdog setting, not the runtime watchdog. An
+`axe-status` line of `boot WDT: stopped ok` is expected after a normal boot.
+On a standard image, a missing `WATCHDOG_RUNTIME` setting means off, including
+on legacy CFGVER 15. To opt in, set exactly one `WATCHDOG_RUNTIME="yes"`
+in `/etc/sysconfig/config`, not the RAM copy `/etc/axe-active.config`.
+After reboot check for `armed=Y runtime=Y` and increasing pings in two
+`axe-status` samples at least 20 seconds apart. A failed or skipped
+startup is not the same as a deliberately disabled watchdog.
+
+For supervised USB tests only, `make usb USB_WDT=1` creates a separate
+`satip-axe-100-rc17-usb-wdt.zip`. Use the USB instructions below with this
+archive and its matching filenames. On a successful configured boot it
+overrides WATCHDOG_RUNTIME even if set to no. Check `axe-status` for
+increasing pings. A stalled feeder may reset the box after about 86 s;
+loss of network alone need not trigger it. Do not use for NAND maintenance.
+Boot the normal USB image to return to the configured policy.
+
+### Netconsole (optional)
+
+For the RC5 watchdog test on 192.168.1.13, run
+`sh debug/axe-netconsole-run.sh` from the test host on the same /24.
+It requires key-based SSH, Python 3, curl, /tmp/axe-ts-check and free
+UDP port 6666. It starts the receiver, checks delivery, captures ARD
+for 20 seconds and unloads netconsole. Evidence stays in /tmp on the
+host. Pass a foreground command as arguments to replace the capture.
+The manual alternative follows.
+
+Use only on a trusted LAN: UDP logs are unencrypted and may contain
+private information. Start the receiver on the same subnet first,
+allow UDP 6666 from the box and monitor free disk space:
+
+    python3 debug/axe-netconsole.py 192.168.1.85 192.168.1.13
+
+On the box, substitute the actual addresses. Resolve the receiver's
+Ethernet address first to avoid broadcasting kernel messages:
+
+    ping -c 1 192.168.1.85
+    mac=$(awk '$1=="192.168.1.85" && $3=="0x2" && $6=="eth0" {print $4; exit}' /proc/net/arp)
+    test -n "$mac" && modprobe netconsole netconsole="+6665@192.168.1.13/eth0,6666@192.168.1.85/$mac"
+    echo '<3>AXE netconsole test' > /dev/kmsg
+
+Confirm the test in the receiver before starting a workload. The plus
+sign requests kernel sequence numbers and timestamps. The module needs
+no userspace forwarder after loading, but a stalled CPU, NIC or lost
+packet can still hide a crash. Unload with `rmmod netconsole` or reboot.
+Stop the receiver with Ctrl+C. This does not change remote syslog.
+
 ## USB RAM test (no serial console required)
 
-Run `make usb`. Extract `out/satip-axe-100-rc3-usb.zip` at the root of
+Run `make usb`. Extract `out/satip-axe-100-rc17-usb.zip` at the root of
 the first partition of a separate empty FAT32 stick. Keep the filenames
-`satip-axe-100-rc3-usb.fw`, `idl4k.scr` and `SHA256SUMS` unchanged.
+`satip-axe-100-rc17-usb.fw`, `idl4k.scr` and `SHA256SUMS` unchanged.
 Verify with `sha256sum -c SHA256SUMS` from the stick. Do not add the NAND image.
 On IDL4K units configured to run updatefw before booting NAND, cold boot
 with the stick in USB0. The script loads the test kernel into RAM, without
 saving the U-Boot environment or programming either NAND firmware slot.
+
+Verify the running image, not just the presence of a mounted stick:
+
+```sh
+cat /etc/axe-usb-test
+cat /sys/module/idl4k_nim/version
+axe-status
+```
+
+For stock RC17 expect `100` and `100-rc17-21504`. A warm reboot can
+miss USB and start NAND instead. If the marker is missing, stop; do
+not start maintenance. After a clean shutdown, retry a cold USB boot.
 
 USB boots use the existing NAND settings and SSH keys. As on NAND boots,
 the data filesystem mounts read/write after successful FLEX and BBT checks.
@@ -308,14 +448,48 @@ It does not check SSH keys or test services. Keep a private external backup.
   Without `-u`, `-j` or `-Q` in `MINISATIP_OPTS`, the launcher assumes four
   independent universal LNB feeds. Experimental `-Q` / `--quattro` fixes
   inputs 1..4 to HH, VH, HL, VL respectively (18/13/18/13 V, tone on
-  inputs 1 and 2). All four stay powered while the service is active.
+  inputs 1 and 2). RC17 powers all four from the first frontend open
+  until the last close by default. Direct turns off each feed separately.
+  Both modes park unused PLLs and demod clocks, then enter full standby
+  on last close. Allow for the adapter timeout. Check `standby` and
+  `open_mask`; `parked_mask` tracks individual paths outside full standby.
+  In Quattro, `/proc/axe_sec` shows HH/VH/HL/VL as hexadecimal masks
+  of routed frontends (bit 0 = FE1, e.g. HL=c means FE3 and FE4).
+  These reflect tune requests, not HTTP client counts or lock success.
+  Experimental `QUATTRO_PLANE_PM="yes"` in the active configuration
+  powers only requested planes on tune, including shared routes. Use
+  only if the installation supports independent feed power. Leave unset
+  or set to "no" otherwise. Restart axe-satip to apply.
   The launcher consumes this option; the driver routes each tuner to the
   requested plane. Only one satellite position is supported in this mode.
-  SAT>IP fe=1..4 maps to adapter 0..3. Check `axe-satip check` and
+  With all four inputs enabled, SAT>IP `fe=1..4` maps to adapters 0..3.
+  With only C and D enabled (`-e 2,3`), use `fe=1` for C and `fe=2` for D.
+  The adapter numbers in `-A` and `/proc/axe_tune` remain 2 and 3.
+  Check `axe-satip check` and
   `cat /proc/axe_sec`: direct mode reports four requested voltages and a
   high-band mask (bit 0 = adapter 0). These are not electrical measurements.
+  For separate universal LNB feeds on different satellites (experimental,
+  host-tested only), use e.g. `MINISATIP_OPTS="-e 0-2 -A 0:0:0,0:1:0,1:2:0"`.
+  This connects Astra to inputs 1 and 2, Hotbird to input 3 and leaves
+  input 4 unused. Request `src=1` for Astra or `src=2` for Hotbird and
+  omit `fe=` for automatic tuner selection. Example VDR sources.conf:
+  `S19.2E 1 Astra` and `S13E 2 Hotbird` on separate lines.
+  Each `-A` entry is zero-based source:adapter:local-position. Map each
+  enabled adapter exactly once; only local position 0 is supported here.
+  This is not a physical DiSEqC switch. Do not combine these options with
+  `-Q`, `-u` or `-j`.
   Single-cable installations must explicitly configure quad EN50494 (`-u`)
   or JESS (`-j`); there is no implicit 1210/1420/1680/2040 MHz fallback.
+  The shared cable defaults to LNB1. To use LNB2, LNB3 or LNB4, add
+  `--scr-input 2`, `--scr-input 3` or `--scr-input 4` to `MINISATIP_OPTS`.
+  This launcher option selects the physical input for all four receivers,
+  LNB power and SCR/JESS commands. Do not renumber the user bands.
+  Alternatively use one complete zero-based minisatip mapping:
+  `-S 1-3:0`, `-S 0:1,2-3:1`, `-S 0-1:2,3:2` or `-S 0-2:3`, respectively
+  for LNB1 through LNB4. Mixed masters are not supported. Check the
+  generated mapping with `axe-satip check` and the selected connector
+  with `cat /proc/axe_sec` (`input=1..4`). Alternate inputs are experimental
+  and have not yet been verified on hardware.
   JESS entries use
   adapter:slot-MHz with an optional -PIN (1..255). As with upstream
   minisatip, the PIN is visible in process arguments and may appear in
@@ -324,6 +498,22 @@ It does not check SSH keys or test services. Keep a private external backup.
   with the explicitly configured user bands in JESS mode for this run only.
   Use axe-satip live to return to the stored configuration. With MINISATIP="yes", autostart and
   restart enable the live transport path as well as the daemon.
+- Native DVB (experimental, RC11): with `MINISATIP="no"`, configure the
+  physical wiring in `MINISATIP_OPTS` as above. Run `axe-satip board`
+  manually before starting a native tuner application. This enables SEC
+  and LIVE, not the daemon or playlist. The application must tune the
+  frontend itself; for SCR/JESS use the configured master for commands.
+  Alternatively use `axe-satip board per-fe` for SCR/JESS clients that
+  send commands on each frontend. Assign each FE its configured slot and
+  frequency. All bursts still use the same physical input. Serialize the
+  18 V / command / 13 V sequence across clients: a competing request can
+  return EBUSY. Always restore 13 V or close the writer after a command.
+  Do not use this mode for a shared master application or a dynamic UB pool.
+  Only DVB-S/S2 are advertised. DTV_CLEAR defaults to automatic inversion;
+  explicit inversion and DVB-S2 Gold indices 0..262142 need RF validation.
+  Use individual PIDs (64 feed slots per adapter, no wildcard 0x2000).
+  Close all feeds and frontend writers before `axe-satip stop`. Check
+  `axe-satip status` for `mini: board`. This is not a VDR compatibility claim.
 - OSCam is opt-in. Supply your own `/etc/sysconfig/oscam/oscam.conf`,
   set `OSCAMD="yes"` and include the matching DVBAPI endpoint in
   MINISATIP_OPTS (e.g. `-o 127.0.0.1:9000`). No default password is installed.

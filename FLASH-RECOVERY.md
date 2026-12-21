@@ -1,6 +1,7 @@
 # IDL4K flashing and recovery
 
-Experimental Linux 6.12 tools, tested with 100-rc3. Not for production
+Experimental Linux 6.12 tools. The hardware example used 100-rc3;
+the RC12 USB test is not a NAND release. Not for production
 receivers. These are **manual checkpoints**, not a script. Stop on any
 unexpected result. If a write has already failed, **keep power connected,
 stay in the running recovery system and do not boot the target slot**.
@@ -59,8 +60,10 @@ wait for maintenance to finish and retry, never remove the lock.
 ## Maintenance and backup
 
 Use stable power and an interactive terminal. Boot with
-`WATCHDOG_RUNTIME="no"`; confirm runtime watchdog off and module unloaded
-in `axe-status`. Stop recording clients and other users of data first.
+`WATCHDOG_RUNTIME="no"` on the normal USB image, never the forced
+`usb-wdt` variant. Confirm `cat /tmp/axe-runtime-wdt` says exactly
+`off` (not `skipped`, `failed` or `stopped`) and `axe-status` says
+`WDT module: unloaded`. Stop recording clients and other users of data first.
 
 ```sh
 axe-satip stop
@@ -96,19 +99,23 @@ directory. A failed `cd` would leave you writing to the wrong filesystem.
 ```sh
 tar czf data.tar.gz -C /mnt/data .
 cat /dev/mtd4ro > data.bin
+cat /dev/mtd0ro > env.bin
+cat /dev/mtd1ro > system.bin
 cat /dev/mtd2ro > fw1.bin
 cat /dev/mtd3ro > fw2.bin
 sync
 tar tzf data.tar.gz >/dev/null
 cmp /dev/mtd4ro data.bin
-sha256sum data.tar.gz data.bin fw1.bin fw2.bin > SHA256SUMS
+sha256sum data.tar.gz data.bin env.bin system.bin fw1.bin fw2.bin > SHA256SUMS
 sha256sum -c SHA256SUMS
 cd /
 ```
 
 Verify the archive on another computer and check important files against
 known-good copies. Compare the working firmware dump with its device too.
-These reads do not save spare bytes. A damaged slot dump is evidence,
+These reads do not save spare bytes or SPI flash. In particular,
+`env.bin` is not a backup of the SPI U-Boot environment. Do not write
+these dumps back as firmware. A damaged slot dump is evidence,
 not trusted firmware, even if its backup checksum passes.
 
 ## Install firmware
@@ -117,20 +124,21 @@ Preserve the known-working default slot. Only target an independently
 identified **inactive** slot. If the damaged slot is the default, stop:
 this procedure does not switch the default or guarantee fallback.
 Use the matching **NAND** image, never the USB image. Transfer it from
-your computer to the receiver's RAM, for example:
+your computer to the receiver's RAM. Replace `BUILD` in both filenames
+below with the exact available NAND build. Do not rename a USB image.
 
 ```sh
-scp satip-axe-100-rc3-nand.fw root@RECEIVER:/var/run/
+scp satip-axe-BUILD-nand.fw root@RECEIVER:/var/run/
 ```
 
 On the receiver replace the placeholders with `fw1` or `fw2` and the
-trusted 64-character SHA256 of that exact NAND build. Do not derive the
+trusted 64-character lowercase SHA256 of that exact NAND build. Do not derive the
 expected digest from the transferred file.
 
 ```sh
 cd /var/run
 slot=REPLACE_WITH_INACTIVE_SLOT
-image=satip-axe-100-rc3-nand.fw
+image=satip-axe-BUILD-nand.fw
 digest=REPLACE_WITH_TRUSTED_SHA256
 upgrade-fw image "$image" "$digest"
 upgrade-fw plan "$slot" "$image" "$digest"
@@ -183,6 +191,10 @@ axe-nand verify "$slot"
 
 Require both passes to report `mismatched_blocks=0`. Otherwise stop and
 investigate. This compares reads, not the original distribution image.
+An intermittent ECC correction can change the per-page correction map
+even when `data_changed=0`. The repair planner uses the union of affected
+blocks across three reads; it does not relax the byte comparison or
+post-write ECC check. Do not treat every mismatch as harmless.
 
 ```sh
 axe-nand repair "$slot"
