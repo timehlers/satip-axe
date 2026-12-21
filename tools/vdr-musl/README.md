@@ -15,8 +15,15 @@ NFS export so that /mnt/mnt/axe-vdr-2.8.4 is visible on the receiver.
 Do not unpack over existing settings. Allow the mapped NFS user to write
 to the package directory and config. Keep sufficient free recording space.
 Use a normal USB boot with existing SCR settings, NOT the RAM rehearsal.
-Only the input 1 EN50494 profile 4:1175, 1:1025, 2:1075, 3:1125 is supplied.
+The default run.sh uses input 1 EN50494 profile 4:1175, 1:1025, 2:1075, 3:1125.
 Never use these bands simultaneously on another receiver.
+
+For the .3 receiver (input 1, 0:1210, 3:2040, 2:1680, 1:1420), use
+`sh run-3.sh --check` in the package directory while minisatip is running.
+This creates config-3 from the supplied defaults on first use and tests
+NFS execution and write access without tuning. Skip the RAM copy below
+and substitute `sh run-3.sh` for `sh run.sh` after switching to board mode.
+Keep this trusted NFS export available throughout the session.
 
 With all clients stopped, on the receiver, in a single shell:
 

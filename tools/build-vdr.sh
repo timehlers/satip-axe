@@ -64,7 +64,7 @@ pkg=$(mktemp -d "$PWD/package.XXXXXX")
 dir=$pkg/axe-vdr-2.8.4
 mkdir -p "$dir/config"
 sh4-linux-strip -o "$dir/vdr" vdr-2.8.4/vdr
-cp "$root/tools/vdr-musl/run.sh" vdr-2.8.4/COPYING "$dir/"
+cp "$root/tools/vdr-musl/run.sh" "$root/tools/vdr-musl/run-3.sh" vdr-2.8.4/COPYING "$dir/"
 printf '%s\n' '<fontconfig/>' > "$dir/fonts.conf"
 cp vdr-2.8.4/sources.conf "$dir/config/"
 for channel in 'Das Erste HD' 'ZDF HD' '3sat HD' 'RTL Television'; do
@@ -76,6 +76,6 @@ printf '%s\n' 'DiSEqC = 1' 'UpdateChannels = 0' 'EPGScanTimeout = 0' > "$dir/con
 printf '%s\n' '1:' '4 1175' '2:' '1 1025' '3:' '2 1075' '4:' '3 1125' > "$dir/config/scr.conf"
 sed -n '/^# S19.2E .*\[E0 10 5A /s/^# //p' vdr-2.8.4/diseqc.conf > "$dir/config/diseqc.conf"
 test "$(wc -l < "$dir/config/diseqc.conf")" = 4
-(cd "$dir" && sha256sum vdr run.sh > SHA256SUMS)
+(cd "$dir" && sha256sum vdr run.sh run-3.sh > SHA256SUMS)
 tar czf "$root/out/axe-vdr-2.8.4-sh4.tar.gz" -C "$pkg" axe-vdr-2.8.4
 echo "$dir"
