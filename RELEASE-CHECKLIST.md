@@ -7,8 +7,12 @@ gates on the final image, including a cold boot and restart without TTL.
 
 - [x] Simulated SEC and clock transitions: 256 assignments each for
   Direct, fixed Quattro and selective Quattro (debug/axe-idle-faults.sh).
-- [ ] Direct: cold USB boot, acceptance with 3 starts and 300 s soak,
-  FE3 alone, sibling reopen, switching, return to standby, alternate cycles.
+- [x] RC17 USB Direct, 16 dB: FE1 reopen, shared FE3, FE4 close/reopen
+  and band/polarization changes, four streams for 300 s and 3/3 ARD starts
+  passed without client CC gaps. FE3 alone with FE1/2/4 parked and repeated
+  full standby with all feeds and tones off verified from driver state.
+  Evidence on olcay: /tmp/axe-acceptance-nncvmxw2.
+- [ ] Direct: 100 alternating 2413/2431 HTTP cycles and final standby.
 - [ ] Quattro: same suite with fixed feeds, then optional plane PM on
   compatible wiring. Verify shared HL survives retunes and last-user close.
 - [ ] Confirm power separately when a meter is available. Register readback
