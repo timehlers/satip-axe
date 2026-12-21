@@ -1,0 +1,81 @@
+#!/bin/sh
+# Build the optional native NFS recorder after a firmware build.
+set -eu
+cd "$(dirname "$0")/.."
+root=$PWD
+out=${AXE_OUT:-$root/out}
+mkdir -p out/vdr-sh4
+cd out/vdr-sh4
+prefix=$PWD/sysroot
+export PATH="$out/sh-sh4--musl--stable-2025.08-1/bin:$PATH"
+export CC=sh4-linux-gcc CXX=sh4-linux-g++ AR=sh4-linux-ar RANLIB=sh4-linux-ranlib
+export PKG_CONFIG_LIBDIR=$prefix/lib/pkgconfig
+export CFLAGS=-Os CXXFLAGS=-Os
+jobs=${JOBS:-6}
+deb=https://deb.debian.org/debian/pool/main
+fetch() {
+    f=${1##*/}
+    test -f "$f" || curl -fLSs "$1" -o "$f.part"
+    test -f "$f" || mv "$f.part" "$f"
+    echo "$2  $f" | sha256sum -c -
+    if [ ! -d "$3" ]; then
+        mkdir "$3.tmp"
+        tar xf "$f" -C "$3.tmp" --strip-components=1
+        mv "$3.tmp" "$3"
+    fi
+}
+fetch https://codeload.github.com/vdr-projects/vdr/tar.gz/refs/tags/2.8.4 46a76e576d67de7c38fe642226d826fbf8bdf4bf420b332bd9f52d9336ee2c30 vdr-2.8.4
+fetch "$deb/f/freetype/freetype_2.13.3+dfsg.orig.tar.xz" 686ec73cbf6783b245dd068a09ce807b729ac0f8a46dd70f7867923c32fdf4de ft
+fetch "$deb/f/fontconfig/fontconfig_2.15.0.orig.tar.xz" 63a0658d0e06e0fa886106452b58ef04f21f58202ea02a94c39de0d3335d7c0e fc
+fetch "$deb/e/expat/expat_2.7.1.orig.tar.gz" 85372797ff0673a8fc4a6be16466bb5a0ca28c0dcf3c6f7ac1686b4a3ba2aabb expat
+fetch "$deb/libj/libjpeg-turbo/libjpeg-turbo_2.1.5.orig.tar.gz" 254f3642b04e309fee775123133c6464181addc150499561020312ec61c1bf7c jpeg
+build() {
+    src=$1
+    shift
+    cmake -S "$src" -B "$src/build-sh" -DCMAKE_SYSTEM_NAME=Linux -DCMAKE_SYSTEM_PROCESSOR=sh4 \
+        -DCMAKE_INSTALL_PREFIX="$prefix" -DCMAKE_INSTALL_LIBDIR="$prefix/lib" "$@"
+    cmake --build "$src/build-sh" -j "$jobs"
+    cmake --install "$src/build-sh"
+}
+test -f "$prefix/lib/libjpeg.a" || build jpeg -DENABLE_SHARED=OFF -DWITH_TURBOJPEG=OFF -DWITH_SIMD=OFF
+test -f "$prefix/lib/libexpat.a" || build expat/expat -DEXPAT_SHARED_LIBS=OFF -DEXPAT_BUILD_TOOLS=OFF -DEXPAT_BUILD_EXAMPLES=OFF -DEXPAT_BUILD_TESTS=OFF -DEXPAT_BUILD_DOCS=OFF
+test -f "$prefix/lib/libfreetype.a" || build ft -DFT_DISABLE_ZLIB=ON -DFT_DISABLE_BZIP2=ON -DFT_DISABLE_PNG=ON -DFT_DISABLE_HARFBUZZ=ON -DFT_DISABLE_BROTLI=ON
+if [ ! -f "$prefix/lib/libfontconfig.a" ]; then
+    (cd fc
+     ./configure --host=sh4-linux --prefix="$prefix" --disable-shared --disable-docs --disable-nls --disable-cache-build
+     make -C src -j"$jobs" install)
+fi
+set -- "$out"/pkg/nfs.*/libcap-*/libcap
+cap=$1
+if ! cmp -s "$root/tools/vdr-musl/vdr.patch" vdr-2.8.4/.axe-patch; then
+    tar xf 2.8.4 vdr-2.8.4/vdr.c vdr-2.8.4/i18n.c
+    patch -d vdr-2.8.4 -p1 < "$root/tools/vdr-musl/vdr.patch"
+    cp "$root/tools/vdr-musl/vdr.patch" vdr-2.8.4/.axe-patch
+    touch vdr-2.8.4/vdr.c vdr-2.8.4/i18n.c
+fi
+make -C vdr-2.8.4 -j"$jobs" NO_KBD=1 CXX="$CXX" AR="$AR" \
+    MAKEDEP="$CXX -MM -MG -I$root/tools/vdr-musl -include compat.h" \
+    CXXFLAGS="-Os -I$root/tools/vdr-musl -include compat.h" \
+    INCLUDES="-I$PWD/fc -I$prefix/include -I$prefix/include/freetype2 -I$cap/include" \
+    LDFLAGS="-L$prefix/lib -static -Wl,-z,stack-size=1048576" \
+    LIBS="-ljpeg $cap/libcap.a -lfontconfig -lfreetype -lexpat -lpthread -ldl -lm" vdr
+
+pkg=$(mktemp -d "$PWD/package.XXXXXX")
+dir=$pkg/axe-vdr-2.8.4
+mkdir -p "$dir/config"
+sh4-linux-strip -o "$dir/vdr" vdr-2.8.4/vdr
+cp "$root/tools/vdr-musl/run.sh" vdr-2.8.4/COPYING "$dir/"
+printf '%s\n' '<fontconfig/>' > "$dir/fonts.conf"
+cp vdr-2.8.4/sources.conf "$dir/config/"
+for channel in 'Das Erste HD' 'ZDF HD' '3sat HD' 'RTL Television'; do
+    grep "^$channel[;,]" vdr-2.8.4/channels.conf >> "$dir/config/channels.conf"
+done
+test "$(wc -l < "$dir/config/channels.conf")" = 4
+printf '%s\n' '127.0.0.1' > "$dir/config/svdrphosts.conf"
+printf '%s\n' 'DiSEqC = 1' 'UpdateChannels = 0' 'EPGScanTimeout = 0' > "$dir/config/setup.conf"
+printf '%s\n' '1:' '4 1175' '2:' '1 1025' '3:' '2 1075' '4:' '3 1125' > "$dir/config/scr.conf"
+sed -n '/^# S19.2E .*\[E0 10 5A /s/^# //p' vdr-2.8.4/diseqc.conf > "$dir/config/diseqc.conf"
+test "$(wc -l < "$dir/config/diseqc.conf")" = 4
+(cd "$dir" && sha256sum vdr run.sh > SHA256SUMS)
+tar czf "$root/out/axe-vdr-2.8.4-sh4.tar.gz" -C "$pkg" axe-vdr-2.8.4
+echo "$dir"

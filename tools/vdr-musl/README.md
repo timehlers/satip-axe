@@ -1,0 +1,42 @@
+# Native VDR 2.8.4 on IDL4K (experimental)
+
+Build from the repository root after building the firmware, including the
+NFS package (libcap). Requires CMake, pkg-config, make, patch, curl and tar.
+
+    AXE_OUT="$PWD/out/rc18/out" sh tools/build-vdr.sh
+
+This is a static headless build, without dynamic plugins, keyboard, OSD
+fonts or libc backtraces. The rwlock preference uses musl defaults.
+QEMU can check --version and config loading, not DVB reception.
+For private testing only. Do not include the binary in firmware releases.
+
+Extract out/axe-vdr-2.8.4-sh4.tar.gz into a new directory on a trusted
+NFS export so that /mnt/mnt/axe-vdr-2.8.4 is visible on the receiver.
+Do not unpack over existing settings. Allow the mapped NFS user to write
+to the package directory and config. Keep sufficient free recording space.
+Use a normal USB boot with existing SCR settings, NOT the RAM rehearsal.
+Only the input 1 EN50494 profile 4:1175, 1:1025, 2:1075, 3:1125 is supplied.
+Never use these bands simultaneously on another receiver.
+
+With all clients stopped, on the receiver, in a single shell:
+
+    cd /mnt/mnt/axe-vdr-2.8.4 || exit 1
+    sha256sum -c SHA256SUMS || exit 1
+    cp vdr /var/run/axe-vdr && chmod 700 /var/run/axe-vdr || exit 1
+    /var/run/axe-vdr --version || exit 1
+    grep '^MINISATIP=' /etc/axe-active.config
+    # Continue only for MINISATIP="yes".
+    axe-satip stop || exit 1
+    sed -i 's/^MINISATIP="yes"$/MINISATIP="no"/' /etc/axe-active.config
+    axe-satip board per-fe && sh run.sh
+
+Use a second SSH session for logread and /proc/axe_sec. SVDRP is configured
+for localhost only, port 6419. Try LSTC and STAT disk. No recording starts
+automatically. Stop VDR with Ctrl-C before restoring minisatip:
+
+    axe-satip stop || exit 1
+    sed -i 's/^MINISATIP="no"$/MINISATIP="yes"/' /etc/axe-active.config
+    axe-satip live
+
+Only the active RAM snapshot is changed. A reboot restores the stored
+configuration. Do not reboot or unmount the export during a recording.
