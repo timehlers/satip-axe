@@ -13,5 +13,5 @@ trap cleanup EXIT
 trap 'exit 1' INT TERM HUP
 for i in 1 2 3; do
     echo "NFS CPU comparison $i/3 (no perf)"
-    /mnt/mnt/axe-nfs-tasks "$dir"
+    /mnt/mnt/axe-nfs-tasks2 "$dir" /proc/[0-9]*/stat
 done

@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // Build with AXE_TASKS, AXE_PROFILE, AXE_TICK_SWEEP and AXE_LEGACY (no perf).
-#include <dirent.h>
 
 #if !defined(AXE_LEGACY) || !defined(AXE_PROFILE)
 #error "Task comparison requires the no-perf legacy profile"
@@ -18,6 +17,7 @@ struct snapshot {
 };
 
 static struct snapshot first, last;
+static char **stat_paths;
 
 static int parse_task(char *line, struct task_cpu *t)
 {
@@ -40,24 +40,29 @@ static int parse_task(char *line, struct task_cpu *t)
 
 static void snapshot(struct snapshot *s)
 {
-    DIR *dir = opendir("/proc");
-    check(!dir, "opendir /proc");
+    // Both endpoints use the same shell-expanded list. Ignore new processes.
     s->count = s->missed = 0;
-    struct dirent *entry;
-    while ((entry = readdir(dir))) {
-        int pid = atoi(entry->d_name);
-        if (pid <= 0 || pid == getpid()) continue;
-        char path[64], line[1024];
-        snprintf(path, sizeof(path), "/proc/%d/stat", pid);
-        FILE *f = fopen(path, "r");
-        if (f && s->count < 512 && fgets(line, sizeof(line), f) &&
-            parse_task(line, &s->tasks[s->count]))
+    int self = getpid();
+    for (char **path = stat_paths; *path; path++) {
+        if (atoi(*path + 6) == self) continue;
+        char line[1024];
+        int fd = open(*path, O_RDONLY);
+        ssize_t n = fd < 0 ? -1 : read(fd, line, sizeof(line)-1);
+        if (fd >= 0) close(fd);
+        if (n <= 0 || s->count >= 512) {
+            s->missed++;
+            continue;
+        }
+        line[n] = 0;
+        if (parse_task(line, &s->tasks[s->count]))
             s->count++;
         else
             s->missed++;
-        if (f) fclose(f);
     }
-    closedir(dir);
+    if (!s->count) {
+        fprintf(stderr, "No readable task counters\n");
+        finish(1);
+    }
 }
 
 static void report_tasks(struct cpu a, struct cpu b)

@@ -99,7 +99,9 @@ static void run(int bulk, int block, int discard)
 #ifdef AXE_TICK_SWEEP
     unsigned phases[4] = {0};
 #endif
-#ifndef AXE_TASKS
+#ifdef AXE_TASKS
+    fprintf(stderr, "Block %d: opening files\n", block);
+#else
     printf("%s files=%d block=%d ", discard ? "null" : "NFS", files, block);
 #endif
     fflush(stdout);
@@ -115,7 +117,9 @@ static void run(int bulk, int block, int discard)
         check(fd[i] < 0, "open");
     }
 #ifdef AXE_TASKS
+    fprintf(stderr, "Reading initial task counters\n");
     snapshot(&first);
+    fprintf(stderr, "Tasks=%d, writing for ~12 s then flushing\n", first.count);
 #endif
 #ifdef AXE_PROFILE
     profile_start();
@@ -156,8 +160,10 @@ static void run(int bulk, int block, int discard)
     double end = now();
     struct cpu b = cpu();
 #ifdef AXE_TASKS
+    fprintf(stderr, "Flush complete, reading final counters\n");
     profile_end(rounds * files * (size / block));
     snapshot(&last);
+    fflush(stdout);
     printf("%s files=%d block=%d ", discard ? "null" : "NFS", files, block);
 #endif
     double pct = b.total > a.total ? 100.0 / (b.total-a.total) : 0;
@@ -185,8 +191,18 @@ int main(int argc, char **argv)
 {
     static const char entered[] = "NFS probe: entered main\n";
     if (write(STDERR_FILENO, entered, sizeof(entered)-1) < 0) return 1;
+#ifdef AXE_TASKS
+    if (argc < 3) return 2;
+    stat_paths = argv + 2;
+    for (char **p = stat_paths; *p; p++) {
+        if (strncmp(*p, "/proc/", 6)) return 2;
+        size_t digits = strspn(*p + 6, "0123456789");
+        if (!digits || strcmp(*p + 6 + digits, "/stat")) return 2;
+    }
+#else
     if (argc > 2) return 2;
-    check(chdir(argc == 2 ? argv[1] : "/mnt/mnt/axe-vdr-2.8.4/video"), "NFS video directory");
+#endif
+    check(chdir(argc >= 2 ? argv[1] : "/mnt/mnt/axe-vdr-2.8.4/video"), "NFS video directory");
     fprintf(stderr, "Checking NFS and free space\n");
     struct statfs fs;
     struct statvfs space;
