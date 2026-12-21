@@ -187,3 +187,16 @@ mkdir pending
 check
 test ! -e run/manual-report
 echo 'PASS manual check updates RAM only; incomplete scans preserve the previous report'
+sed -i '2s/corrected=109 failed=1 status=CRITICAL/corrected=0 failed=0 status=OK/' data/nand-health
+test -z "$(sh script --alerts)"
+sh script --login > login
+grep -q '^NAND OK .*this boot, .* UTC$' login
+grep -Fxq 'For a current read-only check: axe-nand check' login
+rm run/health-scanned
+sh script --login | grep -q '^NAND OK .*saved scan before boot, .* UTC$'
+touch stale
+if sh script --login | grep -q '^NAND OK'; then exit 1; fi
+rm stale
+sed -i '4d' data/nand-health
+if sh script --login | grep -q '^NAND OK'; then exit 1; fi
+echo 'PASS login-only NAND summary for complete clean reports'

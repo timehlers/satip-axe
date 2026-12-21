@@ -5,7 +5,7 @@ case "$-" in
     *) return ;;
 esac
 if [ -x /bin/axe-nand-health ]; then
-    /bin/axe-nand-health --alerts
+    /bin/axe-nand-health --login
 fi
 # Keep the original root profile out of automatic login-shell discovery.
 # Only this guarded path may source executable NAND profiles.

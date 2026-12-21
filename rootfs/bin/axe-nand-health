@@ -14,6 +14,8 @@ cfg=/etc/axe-active.config
 warn() { logger -p daemon.warning -t axe-nand "$*" || :; }
 fail() { warn "$*"; exit 1; }
 show() {
+        login=0
+        if [ "$1" = --login ]; then login=1; set -- --alerts; fi
         report=$state
         if [ -f "$run/boot-report" ]; then report=$run/boot-report; fi
         if [ -f "$run/manual-report" ]; then report=$run/manual-report; fi
@@ -22,6 +24,7 @@ show() {
            { [ -d "$pending" ] && [ "$report" = "$state" ]; }; then
             echo 'NAND stale after maintenance; run axe-nand-health --refresh'
             historical=1
+            login=0
         elif [ "$report" = "$state" ] && [ ! -f "$run/health-scanned" ]; then
             historical=1
         fi
@@ -41,14 +44,14 @@ show() {
         [ -f "$report" ] && [ ! -L "$report" ] && [ ! -L "$dir" ] || exit 0
         # Render only fixed labels and numeric values, never raw NAND text.
         scanned=''
-        if [ "$historical" = 1 ]; then
+        if [ "$historical" = 1 ] || [ "$login" = 1 ]; then
             stamp=$(head -c 12 "$report" | head -n 1)
             case "$stamp" in
                 ''|*[!0-9]*) ;;
                 *) scanned=$(date -u -d "@$stamp" '+%Y-%m-%d %H:%M UTC' 2>/dev/null || :) ;;
             esac
         fi
-        awk -v mode="$1" -v historical="$historical" -v scanned="$scanned" -v ram="$run/boot-report" -v manual="$run/manual-report" '
+        awk -v mode="$1" -v login="$login" -v historical="$historical" -v scanned="$scanned" -v ram="$run/boot-report" -v manual="$run/manual-report" '
             NR==1 && FILENAME==manual && $0=="boot" {stamp="boot"}
             NR==1 && FILENAME==ram && $0=="boot" {stamp="boot"}
             NR==1 && /^[0-9]+$/ {stamp=$1}
@@ -56,6 +59,7 @@ show() {
             $3~/^corrected=[0-9]+$/ && $4~/^failed=[0-9]+$/ &&
             $NF~/^status=(WARNING|CRITICAL|TAIL|OK)$/ {
                 split($NF,s,"=")
+                if (s[2]=="OK" && $3=="corrected=0" && $4=="failed=0") healthy++
                 if (mode=="--alerts" && s[2]=="OK") next
                 label=NR==4 ? "data" : "fw" (NR-1)
                 if (historical) {
@@ -63,7 +67,7 @@ show() {
                         print "NAND previous scan (" (scanned ? scanned : stamp) "), not current:"
                     msg=""
                     if (s[2]!="OK") {
-                        warning=1
+                        hint=1
                         msg=NR==4 ? "Inspect: axe-nand pages" : "Verify: axe-nand verify " label
                     }
                     print "  " label, s[2], $3, $4, msg
@@ -83,11 +87,16 @@ show() {
                 print (FILENAME==manual ? "NAND manual last_scan=" : "NAND last_scan=") stamp, label, s[2], $3, $4, msg
             }
             END {
-                if (warning) print "For a current read-only check: axe-nand check"
+                if (login && NR==4 && healthy==3) {
+                    when = stamp=="boot" ? "time unavailable" : (scanned ? scanned : stamp)
+                    print "NAND OK (fw1, fw2, data) - " (historical ? "saved scan before boot" : "checked this boot") ", " when
+                    hint=1
+                }
+                if (hint) print "For a current read-only check: axe-nand check"
             }' "$report"
 }
 case "${1:-}" in
-    --show|--alerts) show "$1"; exit 0 ;;
+    --show|--alerts|--login) show "$1"; exit 0 ;;
     ''|--refresh|--boot|--check) ;;
     *) exit 2 ;;
 esac
