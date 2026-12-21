@@ -6,7 +6,7 @@ startup_enabled CROND || exit 0
 umask 077
 tab=/var/spool/cron/crontabs/root
 legacy=/etc/sysconfig/crontabs/root
-if startup_enabled CRON_IMPORT; then
+if startup_enabled CRON_IMPORT && { [ -e "$legacy" ] || [ -L "$legacy" ]; }; then
     startup_check
     trusted_node /etc/sysconfig/crontabs && [ -f "$legacy" ] && trusted_node "$legacy" ||
         { echo 'AXE cron: missing or unsafe root crontab' >&2; exit 1; }
@@ -14,7 +14,7 @@ if startup_enabled CRON_IMPORT; then
     mv "$tab.new" "$tab"
     echo 'AXE cron: legacy root jobs enabled in RAM'
 else
-    touch "$tab"
+    : > "$tab"
     echo 'AXE cron: RAM only, no legacy jobs'
 fi
 exec /usr/sbin/crond -S -c /var/spool/cron/crontabs

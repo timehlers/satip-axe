@@ -39,6 +39,9 @@ case "$1" in
     config)
         [ ! -e config ] && [ ! -L config ]
         awk -v mode=config -f /bin/axe-config.awk /etc/config.default >/dev/null
+        if [ ! -e crontabs ] && [ ! -L crontabs ]; then
+            mkdir crontabs
+        fi
         if [ -f /etc/axe-first.pub ] && [ ! -e authorized_keys ] && [ ! -L authorized_keys ]; then
             publish /etc/axe-first.pub authorized_keys
         fi

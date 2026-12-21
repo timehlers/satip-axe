@@ -15,7 +15,7 @@ DROPBEAR="yes"
 STV6210_BAMP="16dB"
 CROND="yes"
 # Import /etc/sysconfig/crontabs/root into RAM at boot (requires CROND).
-CRON_IMPORT="no"
+CRON_IMPORT="yes"
 NAND_CHECK_DAYS="30"
 NFSD="no"
 #NFS_SHARE="server:/export"
@@ -37,6 +37,6 @@ TTYUSB3_NAME="ttyUSBupper1"
 TTYUSB4_DEV="3-1.2:1.0"         # USB hub port#2 in lower port
 TTYUSB4_NAME="ttyUSBlower2"
 
-# Hardware watchdogs (independent, opt-in)
-WATCHDOG_BOOT="no"
-WATCHDOG_RUNTIME="no"
+# Hardware watchdogs (independent)
+WATCHDOG_BOOT="yes"
+WATCHDOG_RUNTIME="yes"

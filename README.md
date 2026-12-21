@@ -285,6 +285,7 @@ Neither method guarantees the final messages of a lockup.
 The supplied USB script sets `axe.bootwdt=1` for Linux startup. This
 overrides the boot watchdog setting, not the runtime watchdog. An
 `axe-status` line of `boot WDT: stopped ok` is expected after a normal boot.
+New CFGVER 20 installations enable both WATCHDOG_BOOT and WATCHDOG_RUNTIME.
 On a standard image, a missing `WATCHDOG_RUNTIME` setting means off, including
 on legacy CFGVER 15. To opt in, set exactly one `WATCHDOG_RUNTIME="yes"`
 in `/etc/sysconfig/config`, not the RAM copy `/etc/axe-active.config`.
@@ -379,7 +380,7 @@ On writable, checked JFFS2, both USB and NAND boots create missing
 as `config` if absent, even alongside unrelated data. Existing files,
 including invalid or empty configurations, are never reset. The firmware
 does not format a missing or unreadable filesystem. Defaults follow build
-27: DHCP, satip-axe, Direct minisatip, 16 dB, cron without imported jobs
+27: DHCP, satip-axe, Direct minisatip, 16 dB, cron with root crontab import
 and OSCam only with its own configuration. Configure SCR before streaming
 on a shared cable. Telnet, FTP and SSH password login remain disabled.
 
@@ -420,15 +421,17 @@ configuration it tries DHCP; check the lease if the static address is absent.
 The version 20 template is installed only if the file is absent.
 
 **Review custom startup tasks before enabling them.** Both USB and NAND
-boots use the same persistent settings. The following switches are off by
-default on CFGVER 15 and 20. They take effect after reboot, not during
+boots use the same persistent settings. Missing switches remain off on
+CFGVER 15 and 20. They take effect after reboot, not during
 watchdog recovery. Never enable old scripts that load 2.6 drivers.
 
 - Set `CROND="yes"` and `CRON_IMPORT="yes"` to copy
   `/etc/sysconfig/crontabs/root` into RAM at startup. Use standard
   five-field schedules, not `@reboot`. Edit the NAND file for permanent
   changes; `crontab -e` edits only the RAM copy. Without import, crond
-  starts with an empty list.
+  starts with an empty list. Newly generated configs enable both switches:
+  a trusted root crontab will run even if it predates the new config.
+  A missing crontab starts an empty schedule.
 - Set `BOOT_HOOKS="yes"` to allow the following root shell scripts:
   `EARLY_CUSTOMD="/etc/sysconfig/early-customd"` after module setup and
   before networking, and `CUSTOMD="/etc/sysconfig/customd"` after network

@@ -9,11 +9,13 @@ cfg=$t/mnt/data/satip-axe/sysconfig
 ln -s "$cfg" "$t/etc/sysconfig"
 cp rootfs/etc/config.default "$t/etc/"
 cp rootfs/bin/axe-config.awk "$t/bin/"
-for file in axe-config axe-firstboot axe-startup axe-ssh; do
+mkdir -p "$t/spool/crontabs"
+for file in axe-config axe-firstboot axe-startup axe-ssh axe-cron; do
     sed -e "s|/sys/module/axe_flex_ro/parameters|$t/params|g" \
         -e "s|/proc/mounts|$t/proc/mounts|g" \
         -e "s|/bin/axe-|$t/bin/axe-|g;s|/sbin/axe-data|true|g" \
         -e "s|/bin/dropbear |/bin/echo |g;s|/root/.ssh|$t/auth|g" \
+        -e "s|/usr/sbin/crond |/bin/echo |g;s|/var/spool/cron/|$t/spool/|g" \
         -e "s|/etc/|$t/etc/|g;s|/mnt/|$t/mnt/|g" \
         -e "s| /tmp/axe-| $t/tmp/axe-|g;s|^hostname |: |" \
         -e "s|^export PATH=.*|export PATH=$t/bin:/usr/bin:/bin|" \
@@ -48,6 +50,19 @@ boot
 cmp "$cfg/config" rootfs/etc/config.default
 grep -qx 'NAND 20' "$t/tmp/axe-config-source"
 test "$(stat -c %a "$cfg/config")" = 600
+for option in WATCHDOG_BOOT WATCHDOG_RUNTIME CRON_IMPORT; do
+    grep -qx "$option=\"yes\"" "$t/etc/axe-active.config"
+done
+cron() { "$t/bin/axe-cron" | grep -q '^-S -c '; }
+cron
+test ! -s "$t/spool/crontabs/root"
+echo '0 1 * * * true' > "$cfg/crontabs/root"
+chmod 600 "$cfg/crontabs/root"
+cron
+cmp "$cfg/crontabs/root" "$t/spool/crontabs/root"
+chmod 666 "$cfg/crontabs/root"
+if cron; then exit 1; fi
+rm "$cfg/crontabs/root"
 if "$t/bin/axe-ssh"; then exit 1; fi
 key=$cfg/dropbear_ed25519_host_key
 grep -qx TEST "$key"
@@ -80,5 +95,6 @@ chmod +x "$t/bin/mount"
 mounts tmpfs tmpfs rw
 boot
 grep -qx 'RAM 20' "$t/tmp/axe-config-source"
+cron
 cmp "$t/etc/axe-first.pub" "$cfg/authorized_keys"
 echo 'PASS first boot, recovery, storage guards, config preservation and key handling'
