@@ -4,13 +4,14 @@ cd "$(dirname "$0")/.."
 t=$(mktemp -d)
 trap 'rm -rf "$t"' EXIT
 export t
-sed -e "s|/var/run/axe-time|$t/run|g;s|/mnt/data/satip-axe|$t/data|g" \
+sed -e "s|/var/run/axe-time|$t/clock|g;s|/mnt/data/satip-axe|$t/data|g" \
+    -e "s|/var/run/axe-health|$t/run|g" \
     -e "s|/var/run/axe-nand-stale|$t/stale|g" \
     -e "s|/etc/axe-active.config|$t/config|g;s|/tmp/axe-profile-ready|$t/profile|g" \
     -e "s|/proc/mounts|$t/mounts|g;s|/proc/mtd|$t/mtd|g" \
     -e "s|/bin/axe-nand check|scan|g" rootfs/bin/axe-nand-health > "$t/script"
 cd "$t"
-mkdir run data
+mkdir run data clock
 touch profile config scans
 echo 'mtd:nand-data /mnt/data jffs2 rw,nosuid' > mounts
 printf 'mtd2: 02000000 00020000 "nand-fw1"\nmtd3: 02000000 00020000 "nand-fw2"\nmtd4: 03b60000 00020000 "nand-data"\n' > mtd
@@ -39,7 +40,7 @@ now=1728000000 bits=0 status=0
 sh script --show | grep -q 'waiting for NTP'
 check
 test ! -s scans
-mkdir run/ready
+mkdir clock/ready
 check
 test "$(head -1 data/nand-health)" = "$now"
 grep -q 'daemon.warning.*mtd4ro.*corrected=8' messages
@@ -113,4 +114,39 @@ test "$(wc -l < alerts)" = 1
 sh script --show > report
 grep -q 'fw2 OK corrected=0 failed=0' report
 grep -q 'data OK corrected=0 failed=0' report
-echo 'PASS NTP gate, due dates, ECC trends, incomplete scan, disable and RO'
+boot() ( set -- --boot; . ./script )
+mv run previous
+rmdir clock/ready clock
+cp data/nand-health saved
+: > scans
+now=42
+echo 'NAND_CHECK_DAYS="0"' > config
+boot
+echo 'NAND_CHECK_DAYS="30"' > config
+echo 'tmpfs /mnt/data tmpfs rw,nosuid' > mounts
+boot
+test ! -s scans
+echo 'mtd:nand-data /mnt/data jffs2 rw,nosuid' > mounts
+status=2
+if boot; then exit 1; fi
+test ! -e run/boot-report
+status=1
+boot
+test ! -d clock
+sh script --show | grep -q '^NAND last_scan=boot fw2 CRITICAL'
+sh script --alerts | grep -q '^NAND last_scan=boot data WARNING'
+boot
+mkdir clock
+boot
+mkdir clock/ready
+now=1800000000
+check
+boot
+test "$(wc -l < scans)" = 2
+cmp saved data/nand-health
+now=$((now + 86400))
+check
+test "$(wc -l < scans)" = 3
+test ! -e run/boot-report
+test "$(head -1 data/nand-health)" = "$now"
+echo 'PASS NTP scheduling, ECC trends, incomplete scan, disable, RO, boot fallback and late sync'

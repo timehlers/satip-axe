@@ -43,6 +43,9 @@ cron)
             logger -t axe-time "no clock update after 30s, releasing cron" || :
         fi
     fi
+    if [ ! -d "$state/ready" ]; then
+        /bin/nice -n 19 /bin/axe-nand-health --boot </dev/null >/dev/null 2>&1 &
+    fi
     exec /bin/axe-cron
     ;;
 *) exit 2 ;;

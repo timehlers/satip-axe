@@ -1,9 +1,10 @@
 #!/bin/sh
-# Called after a successful ntpd update. All scheduling uses UTC days.
+# Use UTC days after synchronization, otherwise keep one boot scan in RAM.
 set -eu
 umask 077
 export PATH=/bin:/sbin:/usr/bin:/usr/sbin LC_ALL=C
-run=/var/run/axe-time
+clock=/var/run/axe-time
+run=/var/run/axe-health
 dir=/mnt/data/satip-axe
 state=$dir/nand-health
 stale=/var/run/axe-nand-stale
@@ -11,6 +12,8 @@ cfg=/etc/axe-active.config
 warn() { logger -p daemon.warning -t axe-nand "$*" || :; }
 fail() { warn "$*"; exit 1; }
 show() {
+        report=$state
+        if [ -f "$run/boot-report" ]; then report=$run/boot-report; fi
         historical=0
         if [ -e "$stale" ] || [ -e "$run/rechecking" ]; then
             echo 'NAND stale after maintenance; run axe-nand check'
@@ -20,20 +23,21 @@ show() {
         fi
         if grep -Eq '^[[:space:]]*NAND_CHECK_DAYS="0"[[:space:]]*(#.*)?$' "$cfg" 2>/dev/null; then
             [ "$1" != --show ] || echo 'NAND automatic checks disabled'
-        elif [ ! -d "$run/ready" ]; then
-            if [ -d "$run" ]; then
-                echo 'NAND waiting for NTP synchronization'
-            else
-                echo 'NAND automatic checks inactive: configure NTPD_OPTS'
-            fi
         elif ! grep -q '^mtd:nand-data /mnt/data jffs2 rw,' /proc/mounts; then
             echo 'NAND automatic checks require writable data'
-        elif [ ! -s "$state" ]; then
+        elif [ ! -d "$clock/ready" ] && [ "$report" = "$state" ]; then
+            if [ -d "$clock" ]; then
+                echo 'NAND waiting for NTP synchronization'
+            else
+                echo 'NAND no completed boot scan'
+            fi
+        elif [ ! -s "$report" ]; then
             echo 'NAND no completed scan'
         fi
-        [ -f "$state" ] && [ ! -L "$state" ] && [ ! -L "$dir" ] || exit 0
+        [ -f "$report" ] && [ ! -L "$report" ] && [ ! -L "$dir" ] || exit 0
         # Render only fixed labels and numeric values, never raw NAND text.
-        awk -v mode="$1" -v historical="$historical" '
+        awk -v mode="$1" -v historical="$historical" -v ram="$run/boot-report" '
+            NR==1 && FILENAME==ram && $0=="boot" {stamp="boot"}
             NR==1 && /^[0-9]+$/ {stamp=$1}
             NR>=2 && NR<=4 && $1=="/dev/mtd" NR "ro" && stamp &&
             $3~/^corrected=[0-9]+$/ && $4~/^failed=[0-9]+$/ &&
@@ -60,19 +64,34 @@ show() {
                 else if (s[2]=="TAIL")
                     msg="Outside image; no refresh."
                 print "NAND last_scan=" stamp, label, s[2], $3, $4, msg
-            }' "$state"
+            }' "$report"
 }
 case "${1:-}" in
     --show|--alerts) show "$1"; exit 0 ;;
-    ''|--refresh) ;;
+    ''|--refresh|--boot) ;;
     *) exit 2 ;;
 esac
-[ -d "$run/ready" ] && [ -f /tmp/axe-profile-ready ] || exit 0
+[ -f /tmp/axe-profile-ready ] || exit 0
+mkdir -p "$run"
 exec 8>"$run/health.lock"
 flock -n 8 || exit 0
-now=$(date -u +%s)
-today=$((now / 86400))
-[ "$now" -ge 1577836800 ] || exit 0
+today=boot
+if [ -d "$clock/ready" ]; then
+    now=$(date -u +%s)
+    [ "$now" -ge 1577836800 ] || exit 0
+    today=$((now / 86400))
+    # A late NTP update must not repeat a completed boot scan.
+    if [ -f "$run/boot-report" ] && [ ! -e "$run/health-day" ]; then
+        echo "$today" > "$run/health-day"
+    fi
+elif [ "$#" = 0 ]; then
+    exit 0
+elif [ "$1" = --boot ] && [ -f "$run/boot-report" ]; then
+    exit 0
+else
+    now=0
+fi
+if [ "${1:-}" = --boot ]; then set --; fi
 if [ "$#" = 0 ] && [ ! -e "$stale" ] && [ -f "$run/health-day" ] && [ "$(cat "$run/health-day")" = "$today" ]; then
     exit 0
 fi
@@ -136,12 +155,18 @@ awk '
         esac
         logger -p "$level" -t axe-nand "$line" || :
     done
-tmp=$(mktemp "$dir/.nand-health.XXXXXX") || fail "Cannot create health record"
-trap 'rm -f "$tmp"; [ ! -e "$run/rechecking" ] || mv "$run/rechecking" "$stale"' EXIT
-{ date -u +%s && cat "$result"; } > "$tmp" &&
-    sync "$tmp" && mv -f "$tmp" "$state" && sync -f "$dir" ||
-    fail "Cannot persist scan results"
+if [ "$today" = boot ]; then
+    { echo boot && cat "$result"; } > "$run/boot-new"
+    mv "$run/boot-new" "$run/boot-report"
+else
+    tmp=$(mktemp "$dir/.nand-health.XXXXXX") || fail "Cannot create health record"
+    trap 'rm -f "$tmp"; [ ! -e "$run/rechecking" ] || mv "$run/rechecking" "$stale"' EXIT
+    { date -u +%s && cat "$result"; } > "$tmp" &&
+        sync "$tmp" && mv -f "$tmp" "$state" && sync -f "$dir" ||
+        fail "Cannot persist scan results"
+    rm -f "$run/boot-report"
+    echo "$today" > "$run/health-day"
+fi
 rm -f "$run/rechecking"
 touch "$run/health-scanned"
-echo "$today" > "$run/health-day"
 show --alerts | while read -r line; do warn "$line"; done

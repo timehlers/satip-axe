@@ -52,9 +52,13 @@ After NTP synchronization the receiver checks once per UTC day whether
 a firmware and data scan is due. No cron service or external host is required.
 Configure a reachable time server with `NTPD_OPTS="-p 0.pool.ntp.org"`
 or a local NTP server. The template comments this setting out. Without
-a successful BusyBox ntpd update, no scheduled NAND checks run.
+NTP, one background scan runs at boot. With NTP configured, the same
+fallback runs if synchronization has not succeeded after 30 seconds.
+The undated report stays in RAM (`last_scan=boot`); it never overwrites
+the dated NAND record. Late synchronization resumes scheduling without
+repeating the scan that UTC day.
 Set `NAND_CHECK_DAYS="30"` in the boot configuration (default 30 days,
-1..999, 0 disables automatic checks). Missed scans run in the background
+1..999, 0 disables automatic checks including the boot fallback). Missed scans run in the background
 after synchronization. Automatic scans require writable JFFS2 data and
 are skipped in recovery mode. Both firmware slots are read only.
 
