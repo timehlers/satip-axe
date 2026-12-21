@@ -1,5 +1,8 @@
-"""Astra 19.2 E direct-input test. Run on a LAN host with Python 3."""
+"""Astra 19.2 E four-frontend tests. Run on a LAN host with Python 3."""
 import argparse
+from collections import deque
+import os
+from pathlib import Path
 import subprocess
 import time
 import urllib.request
@@ -24,7 +27,7 @@ def stream(host, fe, station, ready, stop=None, hold=15):
         raise ValueError(f"FE{fe} {station[0]} {phase} +{time.monotonic()-start:.1f}s: {exc}") from exc
 
 
-def capture(host, fe, station, ready, stop, hold):
+def capture(host, fe, station, ready, stop, hold, on_gap=None):
     name, freq, pol, tsid, video, audio = station
     tag = f"FE{fe} {name}"
     mode = ("dvbs2&mtype=8psk&sr=22000&fec=23" if freq < 11700
@@ -34,14 +37,20 @@ def capture(host, fe, station, ready, stop, hold):
     counts = dict.fromkeys((0, video, audio), 0)
     last, cc = {}, {}
     gaps = 0
+    recent = deque(maxlen=8)
+    evidence = os.environ.get("AXE_EVIDENCE")
+    previous_packet, repeated = {}, set()
     start = time.monotonic()
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     with opener.open(url, timeout=10) as response:
         while stop is None or not stop.is_set():
+            read_start = time.monotonic()
             buf = response.read(188 * 128)
             now = time.monotonic()
             if len(buf) != 188 * 128:
                 raise ValueError(f"{tag}: short read")
+            if evidence:
+                recent.append(buf)
             for i in range(0, len(buf), 188):
                 sync, hi, lo, flags = buf[i:i+4]
                 pid = (hi & 31) * 256 + lo
@@ -51,8 +60,23 @@ def capture(host, fe, station, ready, stop, hold):
                     continue
                 if flags & 192:
                     raise ValueError(f"{tag}: scrambled PID {pid}")
-                if pid in cc and (cc[pid] + 1) % 16 != flags & 15:
+                pkt = buf[i:i+188]
+                if flags & 32 and pkt[4] > 182:
+                    raise ValueError(f"{tag}: invalid adaptation length")
+                if previous_packet.get(pid) == pkt and pid not in repeated:
+                    repeated.add(pid)
+                    continue
+                previous_packet[pid] = pkt
+                repeated.discard(pid)
+                disc = flags & 32 and pkt[4] and pkt[5] & 128
+                if not disc and pid in cc and (cc[pid] + 1) % 16 != flags & 15:
                     gaps += 1
+                    if on_gap is not None:
+                        on_gap(fe, pid, now)
+                    if gaps == 1 and evidence:
+                        path = Path(evidence) / f"fe{fe}-{name}-{int(time.monotonic()*1e9)}.ts"
+                        path.write_bytes(b"".join(recent))
+                        print(f"{tag} {path.name} packet={(len(recent)-1)*128+i//188+1}", flush=True)
                     if gaps <= 5:
                         print(f"{tag} +{now-start:.1f}s CC gap PID {pid}", flush=True)
                 cc[pid] = flags & 15
@@ -80,7 +104,10 @@ def capture(host, fe, station, ready, stop, hold):
                     since = now
                     print(f"{tag} TSID={tsid} live", flush=True)
             elif now - min(last.values()) > 3 or now - previous > 3:
-                raise TimeoutError(f"{tag}: stalled")
+                ages = ", ".join(f"{pid}:{now-last[pid]:.3f}s" for pid in counts)
+                raise TimeoutError(
+                    f"{tag}: stalled block_interval={now-previous:.3f}s "
+                    f"http_read={now-read_start:.3f}s pid_age=[{ages}]")
             elif stop is None and now - since >= hold:
                 break
             previous = now
@@ -112,7 +139,7 @@ def wait_idle(host):
         time.sleep(5)
 
 
-def run(host, fixed, switched, stations, hold=15, isolate=False):
+def run(host, fixed, switched, stations, hold=15, isolate=False, pause=2):
     stop = Event()
     peers = []
     gaps = 0
@@ -134,7 +161,11 @@ def run(host, fixed, switched, stations, hold=15, isolate=False):
             for station in stations:
                 job = pool.submit(stream, host, switched, station, Event(), None, hold)
                 sample_at = time.monotonic() + 2
+                progress = time.monotonic() + 60
                 while not job.done():
+                    if time.monotonic() >= progress:
+                        print(f"FE{switched} {station[0]} still running", flush=True)
+                        progress = time.monotonic() + 60
                     if isolate and time.monotonic() >= sample_at:
                         snapshot(host)
                         sample_at = time.monotonic() + 3
@@ -143,7 +174,7 @@ def run(host, fixed, switched, stations, hold=15, isolate=False):
                             peer.result()
                     time.sleep(0.2)
                 gaps += job.result()
-                time.sleep(2)
+                time.sleep(pause)
         finally:
             stop.set()
             for peer in peers:
@@ -198,6 +229,17 @@ def diagnose(host, isolate=False, compare=False):
         raise ValueError(f"{failures}/{len(cases)} diagnostic cases failed")
 
 
+def stability(host):
+    # Keep one viewer while a second opens and closes on the same FE.
+    # Leave time for the sibling's adapter timeout between D sessions.
+    print("--- C first, shared C, D close/reopen", flush=True)
+    run(host, [(3, ARD)], 3, (ARD, ARD), hold=6)
+    run(host, [(3, ARD)], 4, (ZDF, ZDF), hold=6, pause=45)
+    print("--- C/D/B held, A switching", flush=True)
+    run(host, [(3, ARD), (4, ZDF), (2, SAT3)], 1, (RTL, SPORT, RTL), hold=10)
+    print("PASS shared client, sibling reopen and four frontend continuity")
+
+
 def quattro(host):
     for fe in range(1, 5):
         peer = fe % 4 + 1
@@ -212,13 +254,22 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("host")
     modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--stability", action="store_true", help="HTTP only: shared FE, sibling reopen and zapping")
+    modes.add_argument("--soak", type=int, metavar="SECONDS", help="HTTP only: hold four streams together")
     modes.add_argument("--quattro", action="store_true", help="Exercise all 16 tuner/plane routes")
     modes.add_argument("--diagnose", action="store_true", help="Quick HTTP tests without waiting for power-off")
     modes.add_argument("--isolate", action="store_true", help="Wait for idle inputs via SSH and compare tuner pairs")
     modes.add_argument("--compare", action="store_true", help="HTTP only: swap polarizations and check FE3 on stock or USB firmware")
     args = parser.parse_args()
+    if args.soak is not None and args.soak < 1:
+        parser.error("--soak requires positive seconds")
     try:
-        if args.quattro:
+        if args.stability:
+            stability(args.host)
+        elif args.soak:
+            run(args.host, [(3, ARD), (4, ZDF), (2, SAT3)], 1, (RTL,), hold=args.soak)
+            print(f"PASS four streams for {args.soak}s")
+        elif args.quattro:
             quattro(args.host)
         elif args.diagnose or args.isolate or args.compare:
             diagnose(args.host, args.isolate, args.compare)
