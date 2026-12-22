@@ -18,9 +18,10 @@ Use a normal USB boot with existing SCR settings, NOT the RAM rehearsal.
 The default run.sh uses input 1 EN50494 profile 4:1175, 1:1025, 2:1075, 3:1125.
 Never use these bands simultaneously on another receiver.
 
-For the .3 receiver (input 1, 0:1210, 3:2040, 2:1680, 1:1420), use
+For input 1 with 1210/2040/1680/1420 (slots 0,3,2,1), or slots 0,1,2,3
+with either 1210/1420/1680/2040 or 975/1025/1075/1125, use
 `sh run-3.sh --check` in the package directory while minisatip is running.
-This creates config-3 from the supplied defaults on first use and tests
+This creates config-3, config-1210 or config-975 on first use and tests
 NFS execution and write access without tuning. Skip the RAM copy below
 and substitute `sh run-3.sh` for `sh run.sh` after switching to board mode.
 Keep this trusted NFS export available throughout the session.
@@ -47,3 +48,11 @@ automatically. Stop VDR with Ctrl-C before restoring minisatip:
 
 Only the active RAM snapshot is changed. A reboot restores the stored
 configuration. Do not reboot or unmount the export during a recording.
+
+Each recorder uses an 8 MiB ring buffer rounded down to whole TS packets.
+The SCR mutex also covers the initial 13 V request on concurrent tune-ins.
+The recorder batches TS continuations in the existing ring buffer. The
+frame parser, PAT boundaries and continuity checks remain enabled. Index
+regeneration uses the original non-batched mode. To compare frame offsets
+and error flags on synthetic video, run the build with TEST_BATCH=1
+(requires ffmpeg with libx264 and qemu-sh4 on PATH).

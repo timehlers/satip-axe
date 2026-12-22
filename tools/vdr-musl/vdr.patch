@@ -19,3 +19,41 @@
    extern int _nl_msg_cat_cntr;
    ++_nl_msg_cat_cntr;
 +#endif
+--- a/remux.h
++++ b/remux.h
+@@ -598 +598 @@
+-  int Analyze(const uchar *Data, int Length, bool ErrorCheck = true);
++  int Analyze(const uchar *Data, int Length, bool ErrorCheck = true, bool Batch = false);
+--- a/remux.c
++++ b/remux.c
+@@ -2293 +2293 @@
+-int cFrameDetector::Analyze(const uchar *Data, int Length, bool ErrorCheck)
++int cFrameDetector::Analyze(const uchar *Data, int Length, bool ErrorCheck, bool Batch)
+@@ -2308,2 +2308,4 @@
+-              if (Processed)
++              // Only coalesce continuations that cannot enter the parser.
++              // Preserve frame offsets and bound the recorder's NFS writes.
++              if (Processed && (!Batch || !synced || scanning || TsPayloadStart(Data) || Processed >= 128 * TS_SIZE))
+                  return Processed;
+--- a/recorder.c
++++ b/recorder.c
+@@ -13 +13 @@
+-#define RECORDERBUFSIZE  (MEGABYTE(20) / TS_SIZE * TS_SIZE) // multiple of TS_SIZE
++#define RECORDERBUFSIZE  (MEGABYTE(8) / TS_SIZE * TS_SIZE) // multiple of TS_SIZE
+@@ -257 +257 @@
+-           int Count = frameDetector->Analyze(b, r);
++           int Count = frameDetector->Analyze(b, r, true, true);
+--- a/dvbdevice.c
++++ b/dvbdevice.c
+@@ -1501,7 +1501,8 @@
++  // Initial power-up must not lower the voltage during another SCR command.
++  static cMutex Mutex;
++  if (Diseqc->IsScr())
++     Mutex.Lock();
+   if (!lnbPowerTurnedOn) {
+      CHECK(ioctl(fd_frontend, FE_SET_VOLTAGE, SEC_VOLTAGE_13)); // must explicitly turn on LNB power
+      lnbPowerTurnedOn = true;
+      }
+-  static cMutex Mutex;
+-  if (Diseqc->IsScr())
+-     Mutex.Lock();

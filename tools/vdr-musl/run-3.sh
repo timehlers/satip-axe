@@ -1,18 +1,27 @@
 #!/bin/sh
-# Separate NFS profile for the receiver with swapped SCR bands B and D.
+# Keep separate NFS profiles for known four-band EN50494 layouts.
 set -eu
 cd "$(dirname "$0")"
 case "${1-}" in ''|--check) ;; *) echo "Usage: sh run-3.sh [--check]" >&2; exit 2 ;; esac
 awk '$2=="/mnt/mnt" && $3=="nfs" && ("," $4 ",") !~ /,noexec,/ {ok=1}
      END {exit !ok}' /proc/mounts || { echo "Executable NFS mount missing" >&2; exit 1; }
 sha256sum -c SHA256SUMS
-grep -q '^enabled=1 slots=0,3,2,1 .* input=1 ' /proc/axe_sec &&
-grep -q '^MINISATIP_OPTS=".*-u 0:0-1210,1:3-2040,2:2-1680,3:1-1420[ "].*' /etc/axe-active.config ||
-    { echo "Expected SCR input 1 and bands 1210/2040/1680/1420" >&2; exit 1; }
+mapping=$(awk '/^MINISATIP_OPTS="/ {
+    sub(/^MINISATIP_OPTS="/, ""); sub(/".*/, "")
+    for (i=1; i<NF; i++) if ($i=="-u") print $(i+1)
+}' /etc/axe-active.config)
+case "$mapping" in
+    0:0-1210,1:3-2040,2:2-1680,3:1-1420) id=3; slots=0,3,2,1 ;;
+    0:0-1210,1:1-1420,2:2-1680,3:3-2040) id=1210; slots=0,1,2,3 ;;
+    0:0-975,1:1-1025,2:2-1075,3:3-1125) id=975; slots=0,1,2,3 ;;
+    *) echo "Unsupported SCR profile" >&2; exit 1 ;;
+esac
+grep -q "^enabled=1 slots=$slots .* input=1 " /proc/axe_sec ||
+    { echo "Expected SCR input 1 and slots $slots" >&2; exit 1; }
 exec 9>/var/run/axe-vdr.lock
 flock -n 9 || exit 1
-profile=$PWD/config-3
-bands() { printf '%s\n' '1:' '0 1210' '2:' '3 2040' '3:' '2 1680' '4:' '1 1420'; }
+profile=$PWD/config-$id
+bands() { echo "$mapping" | awk -F, '{for(i=1;i<=NF;i++){split($i,b,/[:-]/); print i ":"; print b[2], b[3]}}'; }
 if [ ! -e "$profile" ]; then
     mkdir "$profile"
     for file in channels.conf sources.conf diseqc.conf setup.conf svdrphosts.conf; do
@@ -20,9 +29,9 @@ if [ ! -e "$profile" ]; then
     done
     bands > "$profile/scr.conf"
 fi
-test "$(cat "$profile/scr.conf")" = "$(bands)" || { echo "Unexpected config-3/scr.conf" >&2; exit 1; }
-mkdir -p video cache-3
-for dir in video cache-3 config-3; do
+test "$(cat "$profile/scr.conf")" = "$(bands)" || { echo "Unexpected $profile/scr.conf" >&2; exit 1; }
+mkdir -p video "cache-$id"
+for dir in video "cache-$id" "$profile"; do
     probe=$(mktemp "$dir/.write-test.XXXXXX") || exit 1
     rm "$probe"
 done
@@ -37,5 +46,5 @@ grep -qx board /var/run/axe-satip/mini && ! pidof minisatip >/dev/null ||
 for i in 0 1 2 3; do
     test -c /dev/dvb/adapter$i/frontend0 || exit 1
 done
-exec ./vdr -c "$profile" -v "$PWD/video" --cachedir="$PWD/cache-3" \
-    --resdir="$profile" -E "$PWD/cache-3/epg.data" -p 6419 -l 3
+exec ./vdr -c "$profile" -v "$PWD/video" --cachedir="$PWD/cache-$id" \
+    --resdir="$profile" -E "$PWD/cache-$id/epg.data" -p 6419 -l 3

@@ -48,17 +48,33 @@ fi
 set -- "$out"/pkg/nfs.*/libcap-*/libcap
 cap=$1
 if ! cmp -s "$root/tools/vdr-musl/vdr.patch" vdr-2.8.4/.axe-patch; then
-    tar xf 2.8.4 vdr-2.8.4/vdr.c vdr-2.8.4/i18n.c
+    set -- vdr-2.8.4/vdr.c vdr-2.8.4/i18n.c vdr-2.8.4/remux.h \
+        vdr-2.8.4/remux.c vdr-2.8.4/recorder.c vdr-2.8.4/dvbdevice.c
+    tar xf 2.8.4 "$@"
     patch -d vdr-2.8.4 -p1 < "$root/tools/vdr-musl/vdr.patch"
     cp "$root/tools/vdr-musl/vdr.patch" vdr-2.8.4/.axe-patch
-    touch vdr-2.8.4/vdr.c vdr-2.8.4/i18n.c
+    touch "$@"
 fi
-make -C vdr-2.8.4 -j"$jobs" NO_KBD=1 CXX="$CXX" AR="$AR" \
+# The dependency file contains absolute libcap paths from AXE_OUT.
+make -C vdr-2.8.4 -W Makefile -j"$jobs" NO_KBD=1 CXX="$CXX" AR="$AR" \
     MAKEDEP="$CXX -MM -MG -I$root/tools/vdr-musl -include compat.h" \
     CXXFLAGS="-Os -I$root/tools/vdr-musl -include compat.h" \
     INCLUDES="-I$PWD/fc -I$prefix/include -I$prefix/include/freetype2 -I$cap/include" \
     LDFLAGS="-L$prefix/lib -static -Wl,-z,stack-size=1048576" \
     LIBS="-ljpeg $cap/libcap.a -lfontconfig -lfreetype -lexpat -lpthread -ldl -lm" vdr
+
+if [ "${TEST_BATCH:-0}" = 1 ]; then
+    "$CXX" -Os -static -I"$root/tools/vdr-musl" -include compat.h -Ivdr-2.8.4 \
+        -Wl,--wrap=main "$root/debug/test-vdr-batch.cpp" vdr-2.8.4/*.o \
+        vdr-2.8.4/libsi/libsi.a -L"$prefix/lib" -ljpeg "$cap/libcap.a" \
+        -lfontconfig -lfreetype -lexpat -lpthread -ldl -lm -o test-batch
+    for type in 27 2; do
+        if [ "$type" = 27 ]; then set -- libx264 -preset ultrafast; else set -- mpeg2video; fi
+        ffmpeg -loglevel error -f lavfi -i testsrc2=size=720x576:rate=25 \
+            -f lavfi -i sine -t 5 -c:v "$@" -g 25 -b:v 5M -c:a mp2 -f mpegts - |
+            qemu-sh4 ./test-batch "$type"
+    done
+fi
 
 pkg=$(mktemp -d "$PWD/package.XXXXXX")
 dir=$pkg/axe-vdr-2.8.4
