@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <sys/mount.h>
 #include <sys/file.h>
 #include <sys/sysmacros.h>
 #include <sys/syscall.h>
@@ -194,28 +195,40 @@ static void require_idle(void)
     fclose(live);
 }
 
-static void maintenance(void)
+static int maintenance(void)
 {
     if (!has_value("/sys/module/axe_flex_ro/parameters/all_rw", "Y\n"))
         errx(1, "need all_rw=Y");
     require_idle();
     FILE *f;
     char line[512];
-    int ro = 0;
     f = fopen("/proc/mounts", "r");
     if (!f)
         err(1, "mounts");
     while (fgets(line, sizeof(line), f)) {
-        if (strstr(line, "mtd:nand-data /mnt/data jffs2 ro,") == line)
-            ro++;
         if (strstr(line, "mtdblock") || strstr(line, "nand-fw"))
             errx(1, "unexpected MTD mount");
     }
     if (ferror(f))
         errx(1, "cannot inspect mounts");
     fclose(f);
-    if (ro != 1)
-        errx(1, "need read-only JFFS2 on /mnt/data; stop data users and run axe-data ro");
+    int mounted = data_mount();
+    if (mounted < 0)
+        errx(1, "need a single NAND data JFFS2 mount on /mnt/data");
+    return mounted;
+}
+
+static void prepare_data(void)
+{
+    if (data_mount() != 0) errx(1, "data mount changed; no erase");
+    if (request_recheck(0)) exit(1);
+    sync();
+    if (mount(NULL, "/mnt/data", NULL,
+              MS_REMOUNT | MS_RDONLY | MS_NODEV | MS_NOSUID | MS_NOEXEC, NULL))
+        err(1, "cannot remount /mnt/data read-only; no erase");
+    if (data_mount() != 1)
+        errx(1, "cannot confirm read-only NAND data; no erase");
+    puts("NAND recheck requested. /mnt/data remains read-only until reboot.");
 }
 
 static void program(int fd, const uint8_t *image, size_t size)
@@ -294,7 +307,10 @@ static void check_slot(unsigned slot, size_t size, const uint8_t *image, enum ac
             fprintf(stderr, "WARNING: fw%u is the saved boot default and may be running.\n"
                     "A failed update can prevent normal boot. No automatic fallback.\n"
                     "Proceed only with a tested USB recovery stick and external backups.\n", slot);
-        maintenance();
+        if (maintenance())
+            errx(1, "DATA is read-only. Need writable DATA to queue a recheck. "
+                 "If manually remounted for backup, run axe-data rw and retry. No erase.");
+        puts("After confirmation: queue a NAND recheck and remount /mnt/data read-only until reboot.");
         printf("Plan %s: erase %u blocks, program %zu pages, verify %zu bytes\n",
                name, SLOT/BLOCK, padded/PAGE, padded);
         if (action == WRITE) {
@@ -309,18 +325,20 @@ static void check_slot(unsigned slot, size_t size, const uint8_t *image, enum ac
             fflush(stdout);
             if (!isatty(0) || !isatty(1) || !fgets(answer, sizeof answer, stdin) ||
                 strcmp(answer, expected)) errx(1, "cancelled before erase");
-            maintenance();
-            puts("Starting erase; keep power on until verification completes");
-            fflush(stdout);
+            if (maintenance() != 0) errx(1, "data mount changed; no erase");
             sigset_t set;
             sigfillset(&set);
             if (sigprocmask(SIG_BLOCK, &set, NULL) || mark_scan_stale())
                 err(1, "maintenance guard");
+            prepare_data();
+            if (maintenance() != 1) errx(1, "DATA not read-only; no erase");
+            puts("Starting erase; keep power on until verification completes");
+            fflush(stdout);
             program(out, image, size);
             verify_slot(fd, offset, image, size, skipped);
             if (close(out))
                 err(1, "close target");
-            maintenance();
+            if (maintenance() != 1) errx(1, "unexpected DATA mount after verification");
         }
     } else if (action == VERIFY) {
         verify_slot(fd, offset, image, size, skipped);

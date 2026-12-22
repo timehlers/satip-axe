@@ -215,6 +215,10 @@ On the receiver replace the placeholders with `fw1` or `fw2` and the
 trusted 64-character lowercase SHA256 of that exact NAND build. Do not derive the
 expected digest from the transferred file.
 
+**Build 101 and later (running updater):** after the read-only backup above,
+run `axe-data rw` and confirm writable JFFS2 with `axe-data status`. Keep data
+users stopped. Build 100 instead requires the read-only mount throughout.
+
 ```sh
 cd /var/run
 slot=REPLACE_WITH_INACTIVE_SLOT
@@ -233,7 +237,10 @@ upgrade-fw write "$slot" "$image" "$digest"
 ```
 
 Confirm only the intended target (`ERASE-fw1` or `ERASE-fw2`; newer builds
-require `ERASE-DEFAULT-fw1` or `ERASE-DEFAULT-fw2` for the saved default). Keep power
+require `ERASE-DEFAULT-fw1` or `ERASE-DEFAULT-fw2` for the saved default).
+Starting with build 101, confirmation queues a persistent NAND check and
+remounts data read-only before erasing. Data stays read-only until reboot.
+Even an interrupted update can leave a check pending. Keep power
 connected. Expect `PASS programmed and verified; no reboot`. On failure
 follow the next section. On success go to [final verification](#final-verification).
 
@@ -317,8 +324,11 @@ After a successful NAND boot check:
 axe-status
 cat /sys/module/idl4k_nim/version
 test ! -e /etc/axe-usb-test && echo "No USB RAM marker"
-axe-nand check
+axe-nand-health --show
 ```
+
+Wait for any pending scan. If no current report is available (for example
+after a build 100 update or with automatic checks disabled), run `axe-nand check`.
 
 Check the expected build as well as marker absence; neither identifies
 the slot by itself. With synchronized time and writable NAND data,

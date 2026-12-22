@@ -82,6 +82,9 @@ With synchronized time, warnings alone never shorten the configured interval.
 On writable data, a confirmed repair records a pending recheck before
 the first erase or read-only remount. A completed, persisted scan clears it.
 Firmware repair requests an immediate refresh; data repair requires reboot.
+Starting with build 101, a confirmed Linux firmware update also queues a
+recheck before erasing. The next eligible boot checks NAND regardless of
+the normal interval. Explicitly disabled automatic checks remain disabled.
 If data was already read-only, no persistent request can be recorded.
 After such maintenance or a firmware update, run `axe-nand-health --refresh`
 once data is writable and time is synchronized.
@@ -201,7 +204,10 @@ watchdog off and streaming stopped, `show-boot-env` reads SPI twice and
 checks the environment CRC. Both `plan` and `write` repeat this check and
 reject an unknown saved default. They require healthy writable
 FLEX, no bad blocks in the target, runtime watchdog off, DVB loaded but
-stopped (`axe-satip stop`) and read-only data (`axe-data ro`).
+stopped (`axe-satip stop`). Build 100 requires read-only data (`axe-data ro`).
+Starting with build 101, stop users of `/mnt/data` but leave it writable.
+After confirmation, the updater saves a recheck request, syncs and remounts
+data read-only until reboot. If any prerequisite fails, it refuses to erase.
 
 Only `upgrade-fw write SLOT FILE SHA256` programs NAND. It requires a TTY
 and a slot-specific confirmation. SLOT is fw1 or fw2. Prefer the other slot.

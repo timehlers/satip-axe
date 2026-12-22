@@ -3,6 +3,42 @@
 #include <assert.h>
 #include <sys/ioctl.h>
 #include <unistd.h>
+#include <sys/mount.h>
+#include <sys/stat.h>
+#include <stdio.h>
+#include <string.h>
+#include <errno.h>
+enum data_fault { READY, RO, NO_MARKER, NO_REMOUNT, STILL_RW };
+static enum data_fault scenario;
+static int step;
+static FILE *mount_info(const char *path, const char *mode)
+{
+    if (strcmp(path, "/proc/self/mountinfo")) return fopen(path, mode);
+    const char *flags = scenario == RO || (step == 3 && scenario != STILL_RW) ? "ro" : "rw";
+    FILE *f = tmpfile();
+    assert(f);
+    fprintf(f, "30 1 31:4 / /mnt/data %s,nosuid - jffs2 mtd:nand-data %s\n", flags, flags);
+    rewind(f);
+    return f;
+}
+static int marker(const char *path, mode_t mode)
+{
+    assert(!strcmp(path, "/mnt/data/.axe-nand-recheck") && mode == 0700 && step == 0);
+    if (scenario == NO_MARKER) { errno = ENOSPC; return -1; }
+    step = 1;
+    return 0;
+}
+static int remount_data(unsigned long flags)
+{
+    assert(step == 2 && flags == (MS_REMOUNT | MS_RDONLY | MS_NODEV | MS_NOSUID | MS_NOEXEC));
+    if (scenario == NO_REMOUNT) { errno = EBUSY; return -1; }
+    step = 3;
+    return 0;
+}
+#define fopen mount_info
+#define mkdir marker
+#define sync() do { assert(step == 1); step = 2; } while (0)
+#define mount(src, path, fs, flags, opts) remount_data(flags)
 static int fake_ioctl(int, unsigned long, void *);
 static ssize_t fake_program(int, const void *, size_t, off_t);
 #define ioctl fake_ioctl
@@ -60,6 +96,18 @@ static void check_env(const char *entry, size_t length, int expected)
 
 int main(void)
 {
+    for (scenario = READY; scenario <= STILL_RW; scenario++) {
+        pid_t child = fork();
+        assert(child >= 0);
+        if (!child) {
+            prepare_data();
+            assert(step == 3);
+            _exit(0);
+        }
+        int status;
+        assert(waitpid(child, &status, 0) == child && WIFEXITED(status));
+        assert(WEXITSTATUS(status) == (scenario == READY ? 0 : 1));
+    }
 #define CHECK_ENV(text, slot) check_env(text, sizeof(text), slot)
 #define FW2 "bootcmd=run updatefw;nboot.jffs2 $load_addr fw2-nand0"
     CHECK_ENV("silent=1\0" FW2 "\0load_addr=0x84000000", 2);
