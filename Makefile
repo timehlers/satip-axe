@@ -43,6 +43,7 @@ kernel: kernel-config $(payload)
 	$(MAKE) -C $(src) O=$(build) vmlinux modules
 	mkdir -p out/modules
 	cp kernel/modules/Kbuild kernel/modules/*.c out/modules/
+	cp debug/spi-id/axe_spi_id.c out/modules/
 	$(MAKE) -C $(src) O=$(build) M=$(CURDIR)/out/modules modules
 
 packages := base tools admin editor minisatip sat nfs openssl

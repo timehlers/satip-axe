@@ -47,8 +47,44 @@ static ssize_t fake_program(int fd, const void *buf, size_t n, off_t pos)
     return fault == SHORT ? PAGE-1 : PAGE;
 }
 
+static void check_env(const char *entry, size_t length, int expected)
+{
+    uint8_t env[ENV_BYTES] = {0};
+    memcpy(env + 4, entry, length);
+    uint32_t crc = crc32(0, env + 4, ENV_BYTES - 4);
+    memcpy(env, &crc, 4);
+    assert(boot_slot(env) == expected);
+    env[0] ^= 1;
+    assert(!boot_slot(env));
+}
+
 int main(void)
 {
+#define CHECK_ENV(text, slot) check_env(text, sizeof(text), slot)
+#define FW2 "bootcmd=run updatefw;nboot.jffs2 $load_addr fw2-nand0"
+    CHECK_ENV("silent=1\0" FW2 "\0load_addr=0x84000000", 2);
+    CHECK_ENV("bootcmd=run updatefw; nboot.jffs2 $load_addr fw1-nand0;", 1);
+    CHECK_ENV(FW2 "\0" FW2, 0);
+    CHECK_ENV(FW2 " fw1-nand0", 0);
+    CHECK_ENV("bootcmd=run custom", 0);
+    CHECK_ENV("silent=1", 0);
+    for (int saved = 0; saved <= 2; saved++) {
+        for (unsigned target = 1; target <= 2; target++) {
+            pid_t child = fork();
+            assert(child >= 0);
+            if (!child) {
+                const char *answer = confirmation(target, saved);
+                if (saved == (int)target)
+                    assert(!strcmp(answer, target == 1 ? "ERASE-DEFAULT-fw1" : "ERASE-DEFAULT-fw2"));
+                else
+                    assert(!strcmp(answer, target == 1 ? "ERASE-fw1" : "ERASE-fw2"));
+                _exit(0);
+            }
+            int status;
+            assert(waitpid(child, &status, 0) == child && WIFEXITED(status));
+            assert(WEXITSTATUS(status) == (saved ? 0 : 1));
+        }
+    }
     uint8_t bad[SLOT/BLOCK] = {0};
     int fd = open("/dev/null", O_RDONLY);
     assert(fd >= 0);

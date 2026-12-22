@@ -12,6 +12,7 @@
 #include <sys/ioctl.h>
 #include <sys/file.h>
 #include <sys/sysmacros.h>
+#include <sys/syscall.h>
 #include <signal.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
@@ -172,19 +173,32 @@ static int has_value(const char *path, const char *expected)
     return ok;
 }
 
+static int read_boot_default(void);
+
+static const char *confirmation(unsigned target, int saved)
+{
+    if ((saved != 1 && saved != 2) || (target != 1 && target != 2))
+        errx(1, "unknown firmware slot; check U-Boot via serial");
+    if (target == (unsigned)saved)
+        return target == 1 ? "ERASE-DEFAULT-fw1" : "ERASE-DEFAULT-fw2";
+    return target == 1 ? "ERASE-fw1" : "ERASE-fw2";
+}
+
+static void require_idle(void)
+{
+    if (!maintenance_ready()) errx(1, "maintenance checks failed");
+    FILE *live = fopen("/proc/axe_live", "r");
+    unsigned enabled, filters;
+    if (!live || fscanf(live, "%u %*d %u", &enabled, &filters) != 2 || enabled || filters)
+        errx(1, "stop streaming first: axe-satip stop");
+    fclose(live);
+}
+
 static void maintenance(void)
 {
     if (!has_value("/sys/module/axe_flex_ro/parameters/all_rw", "Y\n"))
         errx(1, "need all_rw=Y");
-    if (!maintenance_ready()) errx(1, "update refused; no flash write started");
-    if (access("/etc/axe-usb-test", R_OK)) errx(1, "boot a recovery USB image first");
-    {
-        FILE *live = fopen("/proc/axe_live", "r");
-        unsigned enabled, filters;
-        if (!live || fscanf(live, "%u %*d %u", &enabled, &filters) != 2 || enabled || filters)
-            errx(1, "stop minisatip and DVB LIVE before maintenance");
-        fclose(live);
-    }
+    require_idle();
     FILE *f;
     char line[512];
     int ro = 0;
@@ -201,7 +215,7 @@ static void maintenance(void)
         errx(1, "cannot inspect mounts");
     fclose(f);
     if (ro != 1)
-        errx(1, "BLOCKED: maintenance conditions not met");
+        errx(1, "need read-only JFFS2 on /mnt/data; stop data users and run axe-data ro");
 }
 
 static void program(int fd, const uint8_t *image, size_t size)
@@ -274,18 +288,24 @@ static void check_slot(unsigned slot, size_t size, const uint8_t *image, enum ac
     if (action >= PLAN) {
         if (bad || !(m.flags & MTD_WRITEABLE))
             errx(1, "unexpected MTD device, read-only or bad blocks");
+        int saved = read_boot_default();
+        const char *confirm = confirmation(slot, saved);
+        if (slot == (unsigned)saved)
+            fprintf(stderr, "WARNING: fw%u is the saved boot default and may be running.\n"
+                    "A failed update can prevent normal boot. No automatic fallback.\n"
+                    "Proceed only with a tested USB recovery stick and external backups.\n", slot);
+        maintenance();
         printf("Plan %s: erase %u blocks, program %zu pages, verify %zu bytes\n",
                name, SLOT/BLOCK, padded/PAGE, padded);
-        maintenance();
         if (action == WRITE) {
             snprintf(path, sizeof(path), "/dev/mtd%u", slot+1);
             int out = open(path, O_RDWR | O_NOFOLLOW);
             if (out < 0 || !expected_device(out, slot, 0) || flock(out, LOCK_EX | LOCK_NB))
                 errx(1, "cannot lock expected target %s", path);
             char answer[32], expected[32];
-            snprintf(expected, sizeof expected, "ERASE-fw%u\n", slot);
-            printf("Boot slot unknown. Confirm independent recovery and stable power.\n"
-                   "Type ERASE-fw%u to destroy nand-fw%u: ", slot, slot);
+            snprintf(expected, sizeof expected, "%s\n", confirm);
+            printf("Confirm independent recovery and stable power. Boot selection will not change.\n"
+                   "Type %s to destroy nand-fw%u: ", confirm, slot);
             fflush(stdout);
             if (!isatty(0) || !isatty(1) || !fgets(answer, sizeof answer, stdin) ||
                 strcmp(answer, expected)) errx(1, "cancelled before erase");
@@ -308,8 +328,93 @@ static void check_slot(unsigned slot, size_t size, const uint8_t *image, enum ac
     close(fd);
 }
 
+enum { SPI_BYTES = 0x200000, ENV_OFFSET = 0x80000, ENV_BYTES = 0x4000 };
+
+/* Accept only the two known USB-first commands. A saved default does
+ * not identify the image currently running from RAM. */
+static int boot_slot(const uint8_t *env)
+{
+    uint32_t stored;
+    memcpy(&stored, env, sizeof stored); /* little-endian SH4 */
+    if (stored != crc32(0, env + 4, ENV_BYTES - 4))
+        return 0;
+    const char *p = (const char *)env + 4, *end = (const char *)env + ENV_BYTES;
+    const char *cmd = NULL;
+    while (p < end && *p) {
+        const char *nul = memchr(p, 0, end - p);
+        if (!nul) return 0;
+        if (!strncmp(p, "bootcmd=", 8)) {
+            if (cmd) return 0;
+            cmd = p + 8;
+        }
+        p = nul + 1;
+    }
+    if (!cmd || p == end) return 0;
+    for (int slot = 1; slot <= 2; slot++) {
+        char normal[80], factory[80];
+        snprintf(normal, sizeof normal, "run updatefw;nboot.jffs2 $load_addr fw%d-nand0", slot);
+        snprintf(factory, sizeof factory, "run updatefw; nboot.jffs2 $load_addr fw%d-nand0;", slot);
+        if (!strcmp(cmd, normal) || !strcmp(cmd, factory)) return slot;
+    }
+    return 0;
+}
+
+static void spi_read(uint8_t *data, const char *pass)
+{
+    int fd = open("/axe_spi_id.ko", O_RDONLY | O_NOFOLLOW);
+    if (fd < 0 || syscall(SYS_finit_module, fd, pass, 0))
+        err(1, "cannot load SPI reader");
+    close(fd);
+    FILE *f = fopen("/proc/axe_spi_snapshot", "rb");
+    int ok = f && fread(data, 1, SPI_BYTES, f) == SPI_BYTES &&
+             fgetc(f) == EOF && !ferror(f);
+    if (f) fclose(f);
+    if (syscall(SYS_delete_module, "axe_spi_id", O_NONBLOCK))
+        err(1, "cannot unload SPI reader");
+    if (!ok) errx(1, "SPI snapshot failed; no slot selected");
+}
+
+static int read_boot_default(void)
+{
+    char version[64], nim[80];
+    FILE *f = fopen("/etc/axe-version", "r");
+    if (!f || fscanf(f, "%63s", version) != 1) errx(1, "missing build version");
+    fclose(f);
+    snprintf(nim, sizeof nim, "%s-21504\n", version);
+    if (!has_value("/sys/module/idl4k_nim/version", nim))
+        errx(1, "need the DVB module matching this firmware build");
+    require_idle();
+    uint8_t *a = malloc(SPI_BYTES), *b = malloc(SPI_BYTES);
+    if (!a || !b) err(1, "SPI buffers");
+    sigset_t mask, previous;
+    sigfillset(&mask);
+    if (sigprocmask(SIG_BLOCK, &mask, &previous)) err(1, "block signals");
+    spi_read(a, "pass=1");
+    spi_read(b, "pass=2");
+    if (sigprocmask(SIG_SETMASK, &previous, NULL)) err(1, "restore signals");
+    if (memcmp(a, b, SPI_BYTES)) errx(1, "SPI reads differ; boot slot unknown");
+    int slot = boot_slot(a + ENV_OFFSET);
+    free(a);
+    free(b);
+    if (!slot) errx(1, "invalid SPI environment or unknown bootcmd; check U-Boot via serial");
+    printf("Build %s: SPI reads match, environment CRC OK\n"
+           "Saved NAND default: fw%d; other: fw%d. Running slot not detected.\n",
+           version, slot, 3 - slot);
+    return slot;
+}
+
 int main(int argc, char **argv)
 {
+    if (argc == 2 && !strcmp(argv[1], "show-boot-env")) {
+        if (nand_lock() < 0) return 1;
+        int ctl = open("/var/run/axe-satip/control.lock",
+                       O_CREAT | O_RDWR | O_NOFOLLOW | O_CLOEXEC, 0600);
+        if (ctl < 0 || flock(ctl, LOCK_EX | LOCK_NB))
+            err(1, "cannot lock SAT>IP service");
+        read_boot_default();
+        puts("No flash writes.");
+        return 0;
+    }
     enum action action = CHECK;
     if (argc > 1 && !strcmp(argv[1], "verify")) action = VERIFY;
     if (argc > 1 && !strcmp(argv[1], "plan")) action = PLAN;
@@ -321,7 +426,7 @@ int main(int argc, char **argv)
     if (argc != 4 || (action == CHECK ? strcmp(argv[1], "image") :
         (strcmp(argv[1], "fw1") && strcmp(argv[1], "fw2"))) || strlen(argv[3]) != 64 ||
         strspn(argv[3], "0123456789abcdef") != 64)
-        errx(2, "usage: upgrade-fw verify|plan|write fw1|fw2 FILE SHA256 or image FILE SHA256");
+        errx(2, "usage: upgrade-fw show-boot-env | verify|plan|write fw1|fw2 FILE SHA256 | image FILE SHA256");
     uint8_t *image;
     size_t size = check_image(argv[2], argv[3], &image);
     if (strcmp(argv[1], "image") && nand_lock() < 0) return 1;

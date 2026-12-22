@@ -26,22 +26,24 @@ box() {
 capture() {
 dir=$(box 'mktemp -d /tmp/spi-id.XXXXXX')
 echo "$dir" | grep -Eq '^/tmp/spi-id\.[a-zA-Z0-9]{6}$'
-tar cf - axe_spi_id.ko SHA256SUMS | box "cd $dir && tar xf -"
+tar cf - axe_spi_id.ko VERSION kernel.release SHA256SUMS | box "cd $dir && tar xf -"
 box "cd $dir && sh -s $1" <<'REMOTE'
 set -eu
 cleanup() {
-    rm -f axe_spi_id.ko SHA256SUMS
+    rm -f axe_spi_id.ko VERSION kernel.release SHA256SUMS
     rmdir "$PWD"
 }
 trap cleanup EXIT
 sha256sum -c SHA256SUMS >&2
-test "$(uname -r)" = 6.12.122-axe-idl4k_7108
+test "$(uname -r)" = "$(cat kernel.release)"
+version=$(cat VERSION)
 stage=$(cat /etc/axe-usb-test)
-case "$stage" in
-    119) ;;
-    100) grep -qx '100-rc3-21504' /sys/module/idl4k_nim/version ;;
-    *) echo "Unexpected USB stage: $stage" >&2; exit 1 ;;
-esac
+test "$stage" = "${version%%-*}"
+test "$(cat /sys/module/idl4k_nim/version)" = "$version-21504" ||
+    { echo "Expected USB build $version; SPI probe skipped." >&2; exit 1; }
+test ! -e /etc/axe-usb-wdt
+grep -qx off /tmp/axe-runtime-wdt
+test ! -d /sys/module/axe_wdt_reset
 grep -Eq '^cpu type[[:space:]]*: STi7108' /proc/cpuinfo
 echo "Checking idle tuners on Stage $stage" >&2
 if ! grep -q ' commanded=0 lock=0 ' /proc/axe_sec; then
