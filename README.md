@@ -186,6 +186,7 @@ The digest checks integrity, not the identity of the publisher.
 Read-only checks (substitute a verified slot name for SLOT):
 
 ```sh
+upgrade-fw show-boot-env
 upgrade-fw image FILE SHA256
 upgrade-fw plan SLOT FILE SHA256
 upgrade-fw verify SLOT FILE SHA256
@@ -194,19 +195,23 @@ upgrade-fw verify SLOT FILE SHA256
 `image` checks the RAM copy, header, CRCs, gzip stream and SH32 marker.
 `verify` compares that image and the final page padding with the selected
 slot, skipping bad blocks. It rejects even corrected ECC in the pages read.
-`plan` checks prerequisites, not the existing image or boot selection. It requires
-the maintenance conditions for writing: USB recovery boot, healthy writable
+Build 100 requires USB recovery for updates and lacks `show-boot-env`.
+Newer builds support normal NAND and standard USB boots. With the runtime
+watchdog off and streaming stopped, `show-boot-env` reads SPI twice and
+checks the environment CRC. Both `plan` and `write` repeat this check and
+reject an unknown saved default. They require healthy writable
 FLEX, no bad blocks in the target, runtime watchdog off, DVB loaded but
 stopped (`axe-satip stop`) and read-only data (`axe-data ro`).
 
 Only `upgrade-fw write SLOT FILE SHA256` programs NAND. It requires a TTY
-and a second slot-specific confirmation. SLOT is fw1 or fw2. Determine
-the inactive slot independently from the actual U-Boot environment; the tool
-cannot identify it or change the boot selection. Verify recovery and backups
+and a slot-specific confirmation. SLOT is fw1 or fw2. Prefer the other slot.
+Overwriting the saved default requires typing `ERASE-DEFAULT-fw1` or
+`ERASE-DEFAULT-fw2`. A manual U-Boot override can make the running NAND
+slot differ from the saved default. Verify USB recovery and backups
 first. The updater erases **all 256 blocks of the selected 32 MiB slot**
 before programming the first page. It does not preserve the previous image
 or switch slots. Readback compares with the verified RAM copy.
-On failure keep power connected, stay in USB recovery and do not boot the
+On failure keep power connected, stay in the running system and do not boot the
 target. There is no automatic retry or reboot.
 
 ## Reporting receiver problems
@@ -303,7 +308,9 @@ the selected slot on every USB boot**, even if it is already the default.
 `flash-rotate.scr` writes the other slot and makes it the default.
 **A second boot with the rotation stick overwrites the previous default.**
 Only the script copied as `idl4k.scr` runs.
-The separate Linux updater does not change the default slot.
+The Linux updater does not change the default slot. After build 100,
+the NAND ZIP also includes `only-activate-fw1.scr` and `only-activate-fw2.scr`
+to select an already installed image from that exact build without reflashing.
 Use `make release` for NAND alone. It also leaves the uncompressed archive
 contents in `out/`, including the gzip uImage with embedded initramfs.
 These checks cover the image format, not operation on hardware. The build

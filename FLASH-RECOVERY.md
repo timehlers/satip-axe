@@ -26,7 +26,12 @@ Go to [readback failures](#readback-failures).
    Back up accessible files before the first USB boot. USB Linux mounts
    NAND data read/write by default and needs working settings and SSH keys.
 2. Establish the **normal NAND boot target** from the actual U-Boot
-   environment, for example with `printenv bootcmd updatefw mtdparts` at
+   environment. On builds with the SPI reader, boot normal NAND or standard USB with
+   `WATCHDOG_RUNTIME="no"`, stop streaming with `axe-satip stop`, then run
+   `upgrade-fw show-boot-env`. It checks two SPI reads and the environment CRC
+   and reports the saved default, not the running image. It does not
+   change the environment or choose a write target. On build 100 or if
+   the reader cannot identify the slot, use `printenv bootcmd updatefw mtdparts` at
    the serial U-Boot prompt. Follow referenced variables. On one tested
    box `run updatefw;nboot.jffs2 $load_addr fw2-nand0` means USB first,
    then FW2. Other boxes select FW1. Neither `/proc/cmdline`, a slot's
@@ -61,7 +66,8 @@ wait for maintenance to finish and retry, never remove the lock.
 ## Maintenance and backup
 
 Use stable power and an interactive terminal. Boot with
-`WATCHDOG_RUNTIME="no"` on the normal USB image, never the forced
+`WATCHDOG_RUNTIME="no"` on standard USB or, for updates after build 100,
+the normally booted NAND image. Never use the forced
 `usb-wdt` variant. Confirm `cat /tmp/axe-runtime-wdt` says exactly
 `off` (not `skipped`, `failed` or `stopped`) and `axe-status` says
 `WDT module: unloaded`. Stop recording clients and other users of data first.
@@ -177,11 +183,26 @@ All five require a recognized USB-first boot command.
    U-Boot may continue with the old slot. Inspect the environment and
    readback before retrying. Do not interrupt power during any write.
 
+## Activate without reflashing
+
+After build 100, use `only-activate-fw1.scr` or `only-activate-fw2.scr`
+from the exact NAND ZIP used for installation. Follow the same backup,
+partition, bad-block and USB precautions as above. Copy only the chosen
+script as `idl4k.scr`. It reads the target from NAND, checks the packaged
+image CRC and uImage checksums, then saves the new boot command and resets.
+It never erases or programs NAND. If already selected, it skips the change.
+Remove the stick after boot and confirm the saved default. A failed
+environment save can still affect recovery.
+
 ## Install firmware
 
-Preserve the known-working default slot. Only target an independently
-identified **inactive** slot. If the damaged slot is the default, stop:
-this procedure does not switch the default or guarantee fallback.
+Prefer the non-default slot. Build 100 requires the USB boot above and
+independent slot identification. On builds with `upgrade-fw show-boot-env`,
+normal NAND boot is also supported: keep tested USB recovery available,
+skip the USB boot and marker check, and complete maintenance and backups.
+Both plan and write check the saved default, not a manual boot override.
+Writing the running image is possible because Linux runs from RAM.
+Replacing the default leaves no automatic fallback if programming fails.
 Use the matching **NAND** image, never the USB image. Transfer it from
 your computer to the receiver's RAM. Replace `BUILD` in both filenames
 below with the exact available NAND build. Do not rename a USB image.
@@ -211,7 +232,8 @@ FW2 0x02420000), zero bad blocks and size. The next command **erases all
 upgrade-fw write "$slot" "$image" "$digest"
 ```
 
-Confirm only the intended target (`ERASE-fw1` or `ERASE-fw2`). Keep power
+Confirm only the intended target (`ERASE-fw1` or `ERASE-fw2`; newer builds
+require `ERASE-DEFAULT-fw1` or `ERASE-DEFAULT-fw2` for the saved default). Keep power
 connected. Expect `PASS programmed and verified; no reboot`. On failure
 follow the next section. On success go to [final verification](#final-verification).
 
