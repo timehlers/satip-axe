@@ -1,0 +1,36 @@
+--- a/plugin.c
++++ b/plugin.c
+@@ -219,0 +220,3 @@
++extern "C" void *CreateStreamdev(void);
++extern "C" void *CreateDvbapi(void);
++
+@@ -224 +227 @@
+-  if (handle) {
++  if (plugin) {
+@@ -228,14 +231,9 @@
+-  handle = dlopen(fileName, RTLD_NOW);
+-  const char *error = handle ? NULL : dlerror();
+-  if (!error) {
+-     typedef cPlugin *create_t(void);
+-     create_t *create = (create_t *)dlsym(handle, "VDRPluginCreator");
+-     if (create) {
+-        plugin = create();
+-        destroy = (destroy_t *)dlsym(handle, "VDRPluginDestroyer");
+-        if (!destroy)
+-           isyslog("plugin %s: missing symbol VDRPluginDestroyer(), please rebuild", fileName);
+-        }
+-     else
+-        error = dlerror();
+-     }
++  const char *error = NULL;
++  if (!strcmp(fileName, "streamdev-server"))
++     plugin = static_cast<cPlugin *>(CreateStreamdev());
++  else if (!strcmp(fileName, "dvbapi"))
++     plugin = static_cast<cPlugin *>(CreateDvbapi());
++  else
++     error = "plugin not built into this VDR";
++  // The static plugins use the same allocator and virtual destructor.
++
+@@ -355 +353 @@
+-  dlls.Add(new cDll(cString::sprintf("%s/%s%s%s%s", directory, LIBVDR_PREFIX, s, SO_INDICATOR, APIVERSION), Args));
++  dlls.Add(new cDll(s, Args));

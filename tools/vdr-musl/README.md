@@ -10,6 +10,22 @@ fonts or libc backtraces. The rwlock preference uses musl defaults.
 QEMU can check --version and config loading, not DVB reception.
 For private testing only. Do not include the binary in firmware releases.
 
+## Optional static plugins
+
+Run `PLUGINS=1 sh tools/build-vdr.sh` after the firmware build. This
+requires Git, the firmware libdvbcsa build and network access on first use.
+Extract `out/axe-vdr-2.8.4-plugins-sh4.tar.gz` separately. Use only
+`sh run-3.sh --check` and `sh run-3.sh` in the new directory. The first
+command should list both static plugins. It does not test reception.
+The profile defaults to local OSCam TCP 127.0.0.1:9000 and permits only
+localhost through Streamdev's client ACL. To allow a trusted LAN client,
+add its individual IP to the active profile's
+`config-ID/plugins/streamdev-server/streamdevhosts.conf` before startup.
+HTTP and VTP listen on ports 3000 and 2004; keep them off public networks.
+Use a separate profile directory from the standard recorder.
+
+## Standard package
+
 Extract out/axe-vdr-2.8.4-sh4.tar.gz into a new directory on a trusted
 NFS export so that /mnt/mnt/axe-vdr-2.8.4 is visible on the receiver.
 Do not unpack over existing settings. Allow the mapped NFS user to write

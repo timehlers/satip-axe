@@ -28,6 +28,9 @@ if [ ! -e "$profile" ]; then
         cp "config/$file" "$profile/"
     done
     bands > "$profile/scr.conf"
+    if [ -d config/plugins ]; then
+        cp -R config/plugins "$profile/"
+    fi
 fi
 test "$(cat "$profile/scr.conf")" = "$(bands)" || { echo "Unexpected $profile/scr.conf" >&2; exit 1; }
 mkdir -p video "cache-$id"
@@ -36,8 +39,15 @@ for dir in video "cache-$id" "$profile"; do
     rm "$probe"
 done
 export FONTCONFIG_FILE="$PWD/fonts.conf"
-if [ "${1-}" = --check ]; then
-    ./vdr --version
+mode=${1-}
+set --
+if [ -d config/plugins ]; then
+    test -s "$profile/plugins/streamdev-server/streamdevhosts.conf" ||
+        { echo "Missing Streamdev client allowlist in $profile" >&2; exit 1; }
+    set -- -Pstreamdev-server -Pdvbapi
+fi
+if [ "$mode" = --check ]; then
+    ./vdr "$@" --version
     echo "PASS NFS execution, writable directories and SCR profile. DVB not opened."
     exit 0
 fi
@@ -46,5 +56,5 @@ grep -qx board /var/run/axe-satip/mini && ! pidof minisatip >/dev/null ||
 for i in 0 1 2 3; do
     test -c /dev/dvb/adapter$i/frontend0 || exit 1
 done
-exec ./vdr -c "$profile" -v "$PWD/video" --cachedir="$PWD/cache-$id" \
+exec ./vdr "$@" -c "$profile" -v "$PWD/video" --cachedir="$PWD/cache-$id" \
     --resdir="$profile" -E "$PWD/cache-$id/epg.data" -p 6419 -l 3

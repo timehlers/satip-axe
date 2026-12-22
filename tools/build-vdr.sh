@@ -76,11 +76,18 @@ if [ "${TEST_BATCH:-0}" = 1 ]; then
     done
 fi
 
+name=axe-vdr-2.8.4
+binary=vdr-2.8.4/vdr
+if [ "${PLUGINS:-0}" = 1 ]; then
+    . "$root/tools/vdr-musl/plugins.sh"
+    name=$name-plugins
+    binary=$obj/vdr-static
+fi
 pkg=$(mktemp -d "$PWD/package.XXXXXX")
-dir=$pkg/axe-vdr-2.8.4
+dir=$pkg/$name
 mkdir -p "$dir/config"
-sh4-linux-strip -o "$dir/vdr" vdr-2.8.4/vdr
-cp "$root/tools/vdr-musl/run.sh" "$root/tools/vdr-musl/run-3.sh" vdr-2.8.4/COPYING "$dir/"
+sh4-linux-strip -o "$dir/vdr" "$binary"
+cp "$root/tools/vdr-musl/run-3.sh" vdr-2.8.4/COPYING "$dir/"
 printf '%s\n' '<fontconfig/>' > "$dir/fonts.conf"
 cp vdr-2.8.4/sources.conf "$dir/config/"
 for channel in 'Das Erste HD' 'ZDF HD' '3sat HD' 'RTL Television'; do
@@ -92,6 +99,19 @@ printf '%s\n' 'DiSEqC = 1' 'UpdateChannels = 0' 'EPGScanTimeout = 0' > "$dir/con
 printf '%s\n' '1:' '4 1175' '2:' '1 1025' '3:' '2 1075' '4:' '3 1125' > "$dir/config/scr.conf"
 sed -n '/^# S19.2E .*\[E0 10 5A /s/^# //p' vdr-2.8.4/diseqc.conf > "$dir/config/diseqc.conf"
 test "$(wc -l < "$dir/config/diseqc.conf")" = 4
-(cd "$dir" && sha256sum vdr run.sh run-3.sh > SHA256SUMS)
-tar czf "$root/out/axe-vdr-2.8.4-sh4.tar.gz" -C "$pkg" axe-vdr-2.8.4
+if [ "${PLUGINS:-0}" = 1 ]; then
+    cp "$obj/streamdev/COPYING" "$dir/COPYING.streamdev"
+    cp "$obj/dvbapi/COPYING" "$dir/COPYING.dvbapi"
+    mkdir -p "$dir/config/plugins/streamdev-server"
+    printf '%s\n' 127.0.0.1 > "$dir/config/plugins/streamdev-server/streamdevhosts.conf"
+    printf '%s\n' 'dvbapi.OSCamHost = 127.0.0.1' 'dvbapi.OSCamPort = 9000' \
+        'streamdev-server.StartServer = 1' 'streamdev-server.StartHTTPServer = 1' \
+        'streamdev-server.StartIGMPServer = 0' >> "$dir/config/setup.conf"
+    (cd "$dir" && sha256sum vdr run-3.sh config/setup.conf \
+        config/plugins/streamdev-server/streamdevhosts.conf > SHA256SUMS)
+else
+    cp "$root/tools/vdr-musl/run.sh" "$dir/"
+    (cd "$dir" && sha256sum vdr run.sh run-3.sh > SHA256SUMS)
+fi
+tar czf "$root/out/$name-sh4.tar.gz" -C "$pkg" "$name"
 echo "$dir"
