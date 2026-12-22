@@ -242,10 +242,16 @@ if grep -Eq 'refresh|axe-nand check|repair data|data WARNING' login; then exit 1
     exec 8>run/health.lock
     flock -n 8
     sh script --login > login
+    if grep -q 'scan in progress' login; then exit 1; fi
+    exec 9>run/scan.lock
+    flock -n 9
+    sh script --login > login
     grep -q 'scan in progress' login
     grep -q 'fw1 CRITICAL' login
     if grep -Eq 'refresh|axe-nand check|repair data|data WARNING' login; then exit 1; fi
 )
+sh script --show > result
+if grep -q 'scan in progress' result; then exit 1; fi
 rmdir pending
 mkdir clock/ready
 sed -i '4s/failed=0 blocks=2 status=WARNING/failed=1 blocks=2 status=CRITICAL/' data/nand-health

@@ -129,8 +129,8 @@ show() {
 busy=0
 case "${1:-}" in
     --show|--alerts|--login)
-        # Probe only on external display calls, never against our own scan lock.
-        if [ -f "$run/health.lock" ] && ! (flock -sn 7) 7<"$run/health.lock"; then busy=1; fi
+        # Only check-raw holds this lock. The scheduler may just be checking dates.
+        if [ -f "$run/scan.lock" ] && ! (flock -sn 7) 7<"$run/scan.lock"; then busy=1; fi
         show "$1"; exit 0 ;;
     ''|--refresh|--boot|--check|--ram-only) ;;
     *) exit 2 ;;
@@ -145,7 +145,7 @@ mkdir -p "$run"
 exec 8>"$run/health.lock"
 if ! flock -n 8; then
     [ "$manual" = 1 ] || exit 0
-    echo 'NAND health scan in progress. View the result afterwards: axe-nand-health --show' >&2
+    echo 'NAND health service busy. Retry shortly or run axe-nand-health --show.' >&2
     exit 2
 fi
 valid_layout() {

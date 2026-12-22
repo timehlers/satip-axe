@@ -922,6 +922,15 @@ int main(int argc, char **argv)
             perror("Cannot update health report");
             return 2;
         }
+        if (!pages) {
+            /* Report activity only after obtaining the NAND lock. Released on exit. */
+            int scan = open("/var/run/axe-health/scan.lock",
+                            O_CREAT | O_RDWR | O_NOFOLLOW | O_CLOEXEC, 0600);
+            if (scan < 0 || flock(scan, LOCK_EX | LOCK_NB)) {
+                perror("NAND scan lock");
+                return 2;
+            }
+        }
         int rc = 0;
         for (int i = 0; i < 2; i++) {
             if (selected >= 0 && selected != i) continue;
