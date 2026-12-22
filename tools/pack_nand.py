@@ -37,14 +37,24 @@ def detect_slot(source="bootcmd"):
         "fi"] * len(transitions) + ["done", "else", "exit", "fi"]
 
 
+def select_slot(slot, success):
+    new = f"run updatefw;nboot.jffs2 $load_addr {slot}-nand0"
+    return [f"if setenv bootcmd '{new}'; then",
+            *detect_slot(), f'if test "$axephase" = {slot}; then',
+            "setenv axephase",
+            "if saveenv; then", *success,
+            "else", "echo AXE saveenv failed", "fi",
+            "else", "echo AXE bootcmd mismatch", "fi",
+            "else", "echo AXE setenv failed", "fi"]
+
+
 def flash_commands(slot, name, data, mode):
     if slot not in ("fw1", "fw2"):
         raise ValueError("invalid firmware slot")
     active = f'test "$axephase" = {slot}'
     peer = "fw2" if slot == "fw1" else "fw1"
     inactive = f'test "$axephase" = {peer}'
-    new = f"run updatefw;nboot.jffs2 $load_addr {slot}-nand0"
-    if mode not in ("inactive", "always", "rotate", "preflight"):
+    if mode not in ("inactive", "always", "rotate", "preflight", "activate"):
         raise ValueError("invalid flash mode")
     inactive_only = mode == "inactive"
     size = len(data)
@@ -58,6 +68,22 @@ def flash_commands(slot, name, data, mode):
         "printenv updatefw",
         'test "$mtdids" = nand0=gen_nand.1',
         f"""test "$mtdparts" = '{LAYOUT}'""",
+    ]
+    read = f"nand read.jffs2 82000000 {slot}-nand0 {padded:x}"
+    if mode == "activate":
+        # Bound the read and check the packaged image CRC before iminfo
+        # interprets the NAND header's payload length.
+        checks = [inactive, *guards, f"mw.b 82000000 00 {padded:x}", read,
+                  f"crc32 82000000 {size:x} 84010000",
+                  f"itest.l *84010000 == {zlib.crc32(data):08x}", "iminfo 82000000"]
+        lines = detect_slot()
+        for guard in checks:
+            lines.append(f"if {guard}; then")
+        lines += select_slot(slot, [f"echo AXE selected {slot}", "reset"])
+        for guard in reversed(checks):
+            lines += ["else", f"echo AXE activation skipped at {guard.split()[0]}", "fi"]
+        return lines
+    guards += [
         "setenv filesize",
         f"fatload usb 0:1 85000000 {name} {size+1:x}",
         f'itest.l "$filesize" == {size:x}',
@@ -67,7 +93,6 @@ def flash_commands(slot, name, data, mode):
     ]
     if padded != size:
         guards.append(f"mw.b {0x85000000+size:x} ff {padded-size:x}")
-    read = f"nand read.jffs2 82000000 {slot}-nand0 {padded:x}"
     compare = f"cmp.b 85000000 82000000 {padded:x}"
     lines = detect_slot()
     if mode != "always":
@@ -123,13 +148,7 @@ def flash_commands(slot, name, data, mode):
         success += ["setenv verify yes", "bootm 85000000"]
     if mode == "always":
         lines += [f"if {active}; then", *success, "else"]
-    lines += [f"if setenv bootcmd '{new}'; then",
-              *detect_slot(), f"if {active}; then",
-              "setenv axephase",
-              "if saveenv; then", *success,
-              "else", "echo AXE saveenv failed", "fi",
-              "else", "echo AXE bootcmd mismatch", "fi",
-              "else", "echo AXE setenv failed", "fi"]
+    lines += select_slot(slot, success)
     if mode == "always":
         lines.append("fi")
     for guard in reversed(guards + verify):
@@ -150,9 +169,11 @@ def package(image):
         raise ValueError("expected IDL4K NAND image within slot size")
     files = {image.name: data}
     for slot in ("fw1", "fw2"):
-        for mode, prefix in (("always", "flash"), ("inactive", "flash-inactive")):
+        for mode, prefix in (("always", "flash"), ("inactive", "flash-inactive"),
+                             ("activate", "only-activate")):
             files[f"{prefix}-{slot}.scr"] = flash_script(
-                flash_commands(slot, image.name, data, mode), f"AXE IDL4K flash {mode} {slot}")
+                flash_commands(slot, image.name, data, mode),
+                f"AXE IDL4K activate {slot}" if mode == "activate" else f"AXE IDL4K flash {mode} {slot}")
     # One branch only, even if bootm returns after changing bootcmd.
     rotate = [*detect_slot(), 'if test "$axephase" = fw1; then',
               *flash_commands("fw2", image.name, data, "rotate"),
