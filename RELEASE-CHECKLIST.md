@@ -3,6 +3,13 @@
 Build 100 is pending hardware acceptance. Recheck all hardware
 gates on the final image, including a cold boot and restart without TTL.
 
+## After build 100
+
+- [ ] Check the four tuner LEDs against the original firmware. Identify
+  their controller and add driver support if needed. Verify each LED
+  turns on for its first user, stays on for shared clients and turns off
+  after the last user disconnects, including native DVB and standby.
+
 ## RC20 cold-start comparison
 
 Known issue, not a release blocker for build 100. Power was removed for
