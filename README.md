@@ -1,15 +1,14 @@
 # satip-axe
 
-Linux 6.12 development branch for the STx7108-based IDL4K SAT>IP receivers.
+Linux 6.12 firmware for STx7108-based IDL4K SAT>IP receivers.
 The previous firmware and its build instructions are preserved on
-`legacy-2.6`. See [published releases](https://github.com/timehlers/satip-axe/releases)
+[`master`](https://github.com/timehlers/satip-axe/tree/master). See [published releases](https://github.com/timehlers/satip-axe/releases)
 for existing firmware.
 
 ## What changed since Linux 2.6
 
 This port was developed with AI assistance for driver analysis, implementation,
-test tooling and documentation. **Build 100 is pending hardware acceptance, not yet a production
-release.** The [release checklist](RELEASE-CHECKLIST.md) distinguishes host
+test tooling and documentation. The [release checklist](RELEASE-CHECKLIST.md) distinguishes host
 simulations from tests on receivers and lists the remaining hardware checks.
 
 **Updated platform.** The firmware moves the IDL4K from Linux 2.6.32 to
@@ -267,8 +266,7 @@ Zero gaps with no increase in `cc_packets` is not a successful test.
 
 ## Native build
 
-Build 100 is [pending hardware acceptance](RELEASE-CHECKLIST.md). Do not use
-the legacy flash scripts or assume module compatibility with Stage 116.
+Do not use the legacy flash scripts or assume module compatibility with Stage 116.
 
 Use a Linux host with GNU make, GCC, binutils, flex, bison, bc, Perl,
 Python 3, patch, tar, xz, sha256sum, curl and the OpenSSL/libelf development
@@ -319,7 +317,7 @@ directory after changing patches or after an interrupted extraction.
 
 The kernel build automatically extracts the XP70 transport processor firmware
 from the original `firmware/idl4k-1.25.0.157.bin` carried over from
-`legacy-2.6`. No separate STAPI installation is needed. The extractor checks
+`master`. No separate STAPI installation is needed. The extractor checks
 the image and embedded module SHA-256 hashes and all five section descriptors.
 Run `python3 tools/verify-tp2.py` to print the section hashes independently.
 The vendor image is a firmware source only; its Linux drivers are not installed.

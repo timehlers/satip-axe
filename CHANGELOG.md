@@ -2,6 +2,22 @@
 
 This change log will be updated whenever a new official release is made
 
+## Build 100 (Dec 22 2026)
+
+* Move IDL4K receivers from Linux 2.6.32 to Linux 6.12.122 on SH4.
+* Run minisatip 2.0.227 on four native Linux DVB-S/S2 adapters.
+  The XP70 still requires vendor firmware, but the proprietary Linux
+  tuner and demux modules are no longer needed.
+* Support independent feeds, Quattro and Unicable, with power management
+  for unused reception paths and standby after the last frontend closes.
+* Keep existing CFGVER 15 and 20 settings. New installations use DHCP,
+  public-key SSH, Chrony and both boot and runtime watchdogs.
+* Add scheduled NAND health checks and experimental manual ECC refresh.
+  Complete manual checks save the report when time is synchronized and
+  NAND data is writable. Use `axe-nand check --ram-only` to skip saving.
+* Provide separate USB RAM boot and NAND installation archives. See the
+  [flashing and recovery guide](FLASH-RECOVERY.md) before choosing a slot.
+
 ## Build 28 (Jun 24 2026)
 
 * Build `minisatip` from the v2 codebase with an AXE compatibility patch
