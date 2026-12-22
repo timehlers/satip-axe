@@ -145,7 +145,10 @@ All five require a recognized USB-first boot command.
 
 1. Complete the backup and slot identification steps above. Confirm the
    working default slot and standard rev47 partition map, USB-first
-   `updatefw`, `autostart=yes` and `load_addr=0x84000000`. Confirm no bad
+   `updatefw`, `autostart=yes` and `load_addr=0x84000000`. Check that
+   `printenv updatefw` loads and executes `idl4k.scr` from USB. The scripts
+   check only that this variable exists: rev47 cannot reliably compare
+   its embedded quotes. Confirm no bad
    blocks in the target (both slots for rotation) with `nand bad` at the U-Boot console. The script
    cannot enforce this check or diagnose corrected ECC like Linux. A failed
    initial target read does **not** prevent erase. Prefer the Linux updater
@@ -164,7 +167,8 @@ All five require a recognized USB-first boot command.
    it saves `bootcmd=run updatefw;nboot.jffs2 $load_addr fwN-nand0`.
    It leaves `bootargs` and the USB recovery command unchanged.
 4. Monitor serial output. Inactive-only scripts reset after selection.
-   The unconditional and rotation scripts boot the verified readback
+   The unconditional and rotation scripts boot the USB image in RAM
+   after a byte-for-byte match with the verified NAND readback
    directly to avoid an immediate reflash loop. **Any subsequent reset
    with one of these scripts still present can flash again**, including a watchdog reset.
    Remove the flash stick after shutdown and

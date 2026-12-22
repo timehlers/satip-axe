@@ -11,7 +11,7 @@ import zipfile
 import zlib
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-from pack_nand import package, LAYOUT, UPDATE
+from pack_nand import package, flash_commands, detect_slot, LAYOUT
 
 
 def fixture(name):
@@ -24,7 +24,8 @@ def fixture(name):
 
 
 stub = """
-setenv() { echo "set $*"; export "$1=$2"; }
+printenv() { test "$1" = updatefw && test -n "$updatefw"; }
+setenv() { if test "$1" != axephase; then echo "set $*"; fi; export "$1=$2"; }
 fatload() { echo "load $*"; filesize=$SIZE; test "$FAIL" != load; }
 crc32() { echo "crc $*"; test "$FAIL" != crc; }
 itest() { echo "compare $*"; if test "$1" = '*84010000'; then test "$FAIL" != checksum; else test "$1" = "$3"; fi; }
@@ -47,6 +48,15 @@ reset() { echo reboot; }
 bootm() { echo "boot $*"; }
 """
 
+for command in ("", "fw1-nand0", "run updatefw;nboot.jffs2 $load_addr fw1-nand0 fw2-nand0",
+                "run updatefw;nboot.jffs2 $load_addr fw2-nand0 extra",
+                "run custom;nboot.jffs2 $load_addr fw2-nand0",
+                "run updatefw;nboot.jffs2 0x84000000 fw1-nand0"):
+    script = stub + "\n".join(detect_slot()) + '\necho "$axephase"'
+    phase = subprocess.check_output(["/bin/sh", "-fc", script], text=True,
+                                    env={"bootcmd": command}).splitlines()[-1]
+    assert phase not in ("fw1", "fw2"), (command, phase)
+
 with tempfile.TemporaryDirectory() as tmp:
     image = Path(tmp) / "satip-axe-100-nand.fw"
     image.write_bytes(fixture(b"AXE USB IDL4K test"))
@@ -59,6 +69,9 @@ with tempfile.TemporaryDirectory() as tmp:
     data = fixture(b"AXE NAND IDL4K test")
     image.write_bytes(data)
     package(image)
+    probe = "\n".join(flash_commands("fw1", image.name, data, "preflight"))
+    assert "preflight PASS" in probe
+    assert not any(token in probe for token in ("nand ", "saveenv", "setenv bootcmd", "bootm ", "reset"))
     with zipfile.ZipFile(image.with_suffix(".zip")) as archive:
         assert "idl4k.scr" not in archive.namelist()
         assert archive.read(image.name) == data
@@ -74,17 +87,21 @@ with tempfile.TemporaryDirectory() as tmp:
             assert struct.unpack(">II", blob[64:72]) == (len(blob)-72, 0)
             assert struct.unpack_from(">I", blob, 24)[0] == zlib.crc32(blob[64:])
             commands = blob[72:].decode()
+            assert "if printenv updatefw; then" in commands and "$updatefw" not in commands
+            assert "87000000" not in commands and 'test "$bootcmd"' not in commands
             peer = "fw2" if slot == "fw1" else "fw1"
             target = f"run updatefw;nboot.jffs2 $load_addr {slot}-nand0"
             cmd = f"run updatefw;nboot.jffs2 $load_addr {peer}-nand0"
             commands = commands.replace("itest.l", "itest").replace("mw.b", "fill").replace("cmp.b", "cmp")
             for fail in ("none", "factory", "active", "active_factory", "unknown", "layout", "usb", "load", "size",
                          "crc", "checksum", "85000000", "pad", "unreadable", "identical",
-                         "erase", "write.jffs2", "read.jffs2", "mismatch", "87000000", "save"):
+                         "erase", "write.jffs2", "read.jffs2", "mismatch", "82000000", "save"):
                 env = dict(PATH="/nonexistent", FAIL=fail, autostart="yes", load_addr="0x84000000",
-                           PRE=str(int(protected)), updatefw=UPDATE + " " if fail != "usb" else "unknown",
+                           PRE=str(int(protected)), updatefw='if test "${filesize}" != ""; then autoscr $load_addr; fi ',
                            mtdids="nand0=gen_nand.1", mtdparts=LAYOUT, bootcmd=cmd, SIZE=f"{len(data):x}")
                 active = fail in ("active", "active_factory")
+                if fail == "usb":
+                    del env["updatefw"]
                 if mode == "rotate" and active:
                     # The other slot iteration exercises this initial default.
                     continue
@@ -103,7 +120,7 @@ with tempfile.TemporaryDirectory() as tmp:
                 ok = fail in ("none", "factory", "identical", "unreadable")
                 ok = ok or (active and not protected)
                 assert ("reboot" in result) == (ok and protected), (fail, result)
-                assert ("boot 87000000" in result) == (ok and not protected), (fail, result)
+                assert ("boot 85000000" in result) == (ok and not protected), (fail, result)
                 assert ("save " in result) == ((ok and not active) or fail == "save"), (fail, result)
                 if active:
                     assert "set bootcmd" not in result
@@ -114,11 +131,11 @@ with tempfile.TemporaryDirectory() as tmp:
                     assert "nand erase" not in result and "nand write" not in result
                 if ok:
                     assert result.count("save ") == int(not active)
-                    assert result.count("boot 87000000") == int(not protected)
+                    assert result.count("boot 85000000") == int(not protected)
                     if not active:
-                        assert result.index("check 87000000") < result.index(f"save {target}")
+                        assert result.index("check 82000000") < result.index(f"save {target}")
                     assert f"compare *84010000 == {zlib.crc32(data):08x}" in result
-                    assert f"nand read.jffs2 87000000 {slot}-nand0 800" in result
+                    assert f"nand read.jffs2 82000000 {slot}-nand0 800" in result
                     if not skip:
                         assert result.count(f"nand erase {slot}-nand0") == 1
                         assert f"nand write.jffs2 85000000 {slot}-nand0 800" in result
