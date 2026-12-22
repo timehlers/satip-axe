@@ -796,7 +796,7 @@ int main(int argc, char **argv)
 {
     if (argc == 1 || (argc == 2 && (!strcmp(argv[1], "--help") || !strcmp(argv[1], "-h")))) {
         puts("Usage: axe-nand COMMAND\n"
-             "  check                   Read NAND health; update login report in RAM only\n"
+             "  check [--ram-only]      Save health report if synchronized and writable unless --ram-only\n"
              "  pages [fw1|fw2|data]    Read page details for all partitions or just one\n"
              "  verify fw1|fw2|data     Read only; data requires a read-only mount\n"
              "  preflight               Check maintenance prerequisites without scanning or writing\n"
@@ -859,8 +859,9 @@ int main(int argc, char **argv)
                  !strcmp(argv[1], "repair") &&
                  (!strcmp(argv[2], "fw1") || !strcmp(argv[2], "fw2") ||
                   !strcmp(argv[2], "data"));
-    if (argc == 2 && !strcmp(argv[1], "check")) {
-        execl("/bin/axe-nand-health", "axe-nand-health", "--check", (char *)NULL);
+    if (!strcmp(argv[1], "check") &&
+        (argc == 2 || (argc == 3 && !strcmp(argv[2], "--ram-only")))) {
+        execl("/bin/axe-nand-health", "axe-nand-health", argc == 3 ? "--ram-only" : "--check", (char *)NULL);
         perror("Cannot start NAND health check");
         return 2;
     }

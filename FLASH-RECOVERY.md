@@ -13,7 +13,7 @@ Go to [readback failures](#readback-failures).
 | --- | --- |
 | USB archive or image checksum, header, gzip or CRC fails before writing | Stop. Obtain the correct file and trusted digest again. Do not erase anything. |
 | U-Boot reports a bad firmware CRC or Linux does not start | Try the known-good **USB RAM** boot below. Do not assume which slot failed. |
-| Login says `previous scan` | Update the report in RAM with `axe-nand check`. Do not repair based on cached results. |
+| Login says `previous scan` | Run `axe-nand check` after time synchronization. Use `--ram-only` for a read-only check. Do not repair based on cached results. |
 | Firmware `WARNING`, header and payload OK, corrected ECC only | Back up first. See [targeted refresh](#targeted-refresh). |
 | Firmware `CRITICAL`, bad header/payload or uncorrectable image page | Do not refresh or clone that image. Preserve the working slot. Only reinstall from a verified NAND image if the target passes all installation checks. |
 | `TAIL` | Errors outside the image. Investigate with `axe-nand pages`; do not refresh the image to fix the tail. |
@@ -50,7 +50,7 @@ On the receiver as root, confirm the USB marker and inspect the layout:
 cat /etc/axe-usb-test
 axe-status
 cat /proc/mtd
-axe-nand check
+axe-nand check --ram-only
 axe-nand pages
 ```
 
@@ -299,10 +299,10 @@ axe-nand check
 ```
 
 Check the expected build as well as marker absence; neither identifies
-the slot by itself. After NTP synchronization with writable data, run
-`axe-nand-health --refresh` then `axe-nand-health --show` and check for a
-new timestamp. A manual `axe-nand check` updates the displayed report only
-in RAM, leaving the saved scan and automatic schedule unchanged.
+the slot by itself. With synchronized time and writable NAND data,
+`axe-nand check` saves the report and restarts the automatic interval.
+If the report stayed in RAM, run `axe-nand-health --refresh` once those
+conditions are met. Confirm the timestamp with `axe-nand-health --show`.
 Restore the intended watchdog and service settings after maintenance.
 
 ## Data recovery

@@ -107,7 +107,7 @@ sh script --alerts > alerts
 grep -q '^  fw1 CRITICAL corrected=3 failed=0 Verify: axe-nand verify fw1$' alerts
 grep -q '^  fw2 WARNING corrected=1 failed=0 Verify: axe-nand verify fw2$' alerts
 test "$(grep -c 'NAND previous scan' alerts)" = 1
-grep -q 'read-only check: axe-nand check' alerts
+grep -q 'current check: axe-nand check' alerts
 if grep -q 'data OK' alerts; then exit 1; fi
 sed -i '2s/status=CRITICAL/status=WARNING/' data/nand-health
 sh script --alerts > alerts
@@ -175,26 +175,47 @@ manual_check() ( set -- --check; . ./script )
 cp data/nand-health saved
 rm run/health-scanned
 bits=20 status=0
+( set -- --ram-only; . ./script ) > result
+cmp saved data/nand-health
+rmdir clock/ready
 manual_check > result
+cmp saved data/nand-health
+mkdir clock/ready
+echo 'mtd:nand-data /mnt/data jffs2 ro,nosuid' > mounts
+manual_check > result
+cmp saved data/nand-health
+echo 'mtd:nand-data /mnt/data jffs2 rw,nosuid' > mounts
+now=$((now + 3600))
+manual_check > result
+grep -q 'corrected=20' data/nand-health
+test "$(head -1 data/nand-health)" = "$now"
+mv run manual_previous
+sh script --login | grep -q 'fw1 WARNING corrected=20'
+count=$(wc -l < scans)
+check
+test "$(wc -l < scans)" = "$count"
+manual_check > result
+cp data/nand-health saved
 grep -q 'corrected=20' result
 sh script --alerts | grep -q '^NAND manual .*fw1 WARNING corrected=20'
 cmp saved data/nand-health
 status=2
 manual_check > result && exit 1 || test "$?" = 2
 sh script --alerts | grep -q '^NAND manual .*fw1 WARNING corrected=20'
+cmp saved data/nand-health
 status=repaired
 manual_check > result && exit 1 || test "$?" = 1
 sh script --alerts | grep -q '^NAND manual .*fw1 CRITICAL'
-cmp saved data/nand-health
+grep -q "corrected=109 failed=1" data/nand-health
 mkdir pending
 check
 test ! -e run/manual-report
-echo 'PASS manual check updates RAM only; incomplete scans preserve the previous report'
+echo 'PASS manual persistence, reboot, RAM-only, unsynced and RO fallback; incomplete scans preserve the previous report'
 sed -i '2s/corrected=109 failed=1 status=CRITICAL/corrected=0 failed=0 status=OK/' data/nand-health
 test -z "$(sh script --alerts)"
 sh script --login > login
 grep -q '^NAND OK .*this boot, .* UTC$' login
-grep -Fxq 'For a current read-only check: axe-nand check' login
+grep -Fxq 'For a current check: axe-nand check (use --ram-only to avoid saving)' login
 rm run/health-scanned
 sh script --login | grep -q '^NAND OK .*saved scan before boot, .* UTC$'
 touch stale

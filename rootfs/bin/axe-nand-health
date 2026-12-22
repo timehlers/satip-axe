@@ -123,7 +123,7 @@ show() {
                     print "NAND OK (fw1, fw2, data) - " (historical ? "saved scan before boot" : "checked this boot") ", " when
                     hint=1
                 }
-                if (hint) print "For a current read-only check: axe-nand check"
+                if (hint) print "For a current check: axe-nand check (use --ram-only to avoid saving)"
             }' "$report"
 }
 busy=0
@@ -132,11 +132,11 @@ case "${1:-}" in
         # Probe only on external display calls, never against our own scan lock.
         if [ -f "$run/health.lock" ] && ! (flock -sn 7) 7<"$run/health.lock"; then busy=1; fi
         show "$1"; exit 0 ;;
-    ''|--refresh|--boot|--check) ;;
+    ''|--refresh|--boot|--check|--ram-only) ;;
     *) exit 2 ;;
 esac
 manual=0
-if [ "${1:-}" = --check ]; then
+if [ "${1:-}" = --check ] || [ "${1:-}" = --ram-only ]; then
     manual=1
 elif [ ! -f /tmp/axe-profile-ready ]; then
     exit 0
@@ -148,6 +148,29 @@ if ! flock -n 8; then
     echo 'NAND health scan in progress. View the result afterwards: axe-nand-health --show' >&2
     exit 2
 fi
+valid_layout() {
+    grep -q '^mtd2: 02000000 00020000 "nand-fw1"$' /proc/mtd &&
+    grep -q '^mtd3: 02000000 00020000 "nand-fw2"$' /proc/mtd &&
+    grep -q '^mtd4: 03b60000 00020000 "nand-data"$' /proc/mtd
+}
+persist_report() (
+    [ -d "$dir" ] && [ ! -L "$dir" ] && [ ! -L "$state" ] &&
+        { [ ! -e "$state" ] || [ -f "$state" ]; } || exit 1
+    tmp=$(mktemp "$dir/.nand-health.XXXXXX") || fail "Cannot create health record"
+    trap 'rm -f "$tmp"' EXIT
+    { echo "$1" && cat "$result"; } > "$tmp" &&
+        sync "$tmp" && mv -f "$tmp" "$state" && sync -f "$dir" ||
+        fail "Cannot persist scan results"
+    rm -f "$run/boot-report"
+    # Never clear a request from a repair that started after this scan.
+    if [ -d "$pending" ]; then
+        (
+            flock -n 9 || exit 0
+            [ ! -e "$stale" ] || exit 0
+            rmdir "$pending" || warn "Pending recheck retained"
+        ) 9>/var/run/axe-nand.lock
+    fi
+)
 scan_all() {
     result=$run/health-result
     # Never remove a stale marker created after the read lock was released.
@@ -164,12 +187,28 @@ scan_all() {
     fi
 }
 if [ "$manual" = 1 ]; then
-    # Keep manual checks read-only on NAND, even with no configured data mount.
+    # Synchronization can occur while the scan is running.
     scan_all
     stamp=boot
-    if [ -d "$clock/ready" ]; then stamp=$(date -u +%s); fi
+    if [ -d "$clock/ready" ]; then
+        now=$(date -u +%s)
+        if [ "$now" -ge 1577836800 ]; then stamp=$now; fi
+    fi
     { echo "$stamp" && cat "$result"; } > "$run/manual-new" || exit 2
     mv "$run/manual-new" "$run/manual-report"
+    if [ "$1" = --check ]; then
+        if [ "$stamp" = boot ]; then
+            echo "NAND report in RAM only: clock not synchronized. Run axe-nand-health --refresh after sync." >&2
+        elif ! grep -q '^mtd:nand-data /mnt/data jffs2 rw,' /proc/mounts; then
+            echo "NAND report in RAM only: writable NAND data unavailable." >&2
+        elif valid_layout && persist_report "$stamp"; then
+            echo "$((stamp / 86400))" > "$run/health-day"
+            touch "$run/health-scanned"
+        else
+            echo "Could not save NAND report. Check layout and data storage." >&2
+            rc=2
+        fi
+    fi
     rm -f "$run/rechecking"
     show check
     exit "$rc"
@@ -204,9 +243,7 @@ days=$(awk -F '"' '
     }
     END { print (seen ? days : 30) }' "$cfg") || fail "Invalid NAND_CHECK_DAYS"
 [ "$days" != 0 ] || [ "$#" != 0 ] || exit 0
-grep -q '^mtd2: 02000000 00020000 "nand-fw1"$' /proc/mtd &&
-    grep -q '^mtd3: 02000000 00020000 "nand-fw2"$' /proc/mtd &&
-    grep -q '^mtd4: 03b60000 00020000 "nand-data"$' /proc/mtd ||
+valid_layout ||
     fail "Unexpected firmware partition layout"
 prev=/dev/null
 if [ -e "$state" ]; then
@@ -248,20 +285,7 @@ if [ "$today" = boot ]; then
     { echo boot && cat "$result"; } > "$run/boot-new"
     mv "$run/boot-new" "$run/boot-report"
 else
-    tmp=$(mktemp "$dir/.nand-health.XXXXXX") || fail "Cannot create health record"
-    trap 'rm -f "$tmp"; [ ! -e "$run/rechecking" ] || mv "$run/rechecking" "$stale"' EXIT
-    { date -u +%s && cat "$result"; } > "$tmp" &&
-        sync "$tmp" && mv -f "$tmp" "$state" && sync -f "$dir" ||
-        fail "Cannot persist scan results"
-    rm -f "$run/boot-report"
-    # Never clear a request from a repair that started after this scan.
-    if [ -d "$pending" ]; then
-        (
-            flock -n 9 || exit 0
-            [ ! -e "$stale" ] || exit 0
-            rmdir "$pending"
-        ) 9>/var/run/axe-nand.lock
-    fi
+    persist_report "$(date -u +%s)" || fail "Cannot save NAND health report"
     echo "$today" > "$run/health-day"
 fi
 rm -f "$run/rechecking" "$run/manual-report"

@@ -87,9 +87,11 @@ If data was already read-only, no persistent request can be recorded.
 After such maintenance or a firmware update, run `axe-nand-health --refresh`
 once data is writable and time is synchronized.
 
-Manual `axe-nand check` updates the login and status report in RAM until
-the next full scan or reboot. It does not write NAND or reset the automatic
-schedule. `axe-nand pages [fw1|fw2|data]` prints diagnostics without
+Manual `axe-nand check` saves a complete report to writable NAND data
+when the clock is synchronized. The next automatic interval starts from
+that scan. Otherwise the report stays in RAM. Use `axe-nand check --ram-only`
+to avoid storing the report or changing the schedule.
+`axe-nand pages [fw1|fw2|data]` prints diagnostics without
 remounting anything. Use `axe-nand pages data` to inspect a live data
 partition. Unlike `verify data`, `repair data` handles the read-only
 remount after confirmation and leaves it in place until reboot.
