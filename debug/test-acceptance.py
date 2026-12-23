@@ -3,9 +3,20 @@
 from pathlib import Path
 import runpy
 import subprocess
+import tempfile
 
 suite = runpy.run_path(str(Path(__file__).with_name("axe-acceptance.py")))
 subprocess.run(["sh", "-n"], input=suite["SAMPLE"], text=True, check=True)
+with tempfile.TemporaryDirectory() as tmp:
+    preflight = suite["SAMPLE"].split("cd /sys/module/", 1)[0].replace("/etc/", tmp + "/")
+    stage = suite["build"]["stage"]
+    for usb in (False, True):
+        if usb:
+            Path(tmp, "axe-usb-test").write_text(stage + "\n")
+        for value in (stage, "0"):
+            Path(tmp, "axe-stage").write_text(value + "\n")
+            result = subprocess.run(["sh"], input=preflight, text=True)
+            assert (result.returncode == 0) == (value == stage)
 for mode in ("switch=-u volts=0", "switch=-j volts=0", "mode=direct volts=0,0,0,0",
              "mode=quattro volts=18,13,18,13 high=3"):
     raw = ("version=100-rc12-21504 standby=Y standby_fault=N open_mask=0 idle_pm=Y "

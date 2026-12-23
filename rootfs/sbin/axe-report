@@ -24,7 +24,7 @@ if [ -r /etc/axe-stage ]; then
     awk '/^[0-9]+$/ {print "stage=" $1}' /etc/axe-stage
 fi
 if [ -r /tmp/axe-config-source ]; then
-    awk '/^(USB|NAND) [0-9]+$/ {print "config=" $1 " version=" $2}' /tmp/axe-config-source
+    awk '/^(USB|NAND) ([0-9]+|legacy)$/ {print "config=" $1 " version=" $2}' /tmp/axe-config-source
 fi
 for m in idl4k_nim stv0900; do
     echo "$m=$(value /sys/module/$m/version) src=$(value /sys/module/$m/srcversion)"

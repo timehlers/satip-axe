@@ -22,10 +22,42 @@ setting() {
     awk -v key="$1" '
         {sub(/\r$/, ""); sub(/^[ \t]+/, "")}
         $0 ~ ("^" key "[ \t]*=") {
-            if (++n>1 || $0 !~ /^[A-Z_]+="[^"]*"[ \t]*(#.*)?$/) exit 1
+            if (++n>1 || $0 !~ /^[A-Z0-9_]+="[^"]*"[ \t]*(#.*)?$/) {
+                exit 1
+            }
             split($0,a,"\""); print a[2]
         }
-    ' "$cfg"
+    ' "$cfg" || { echo "Invalid or duplicate $1" >&2; return 1; }
+}
+mini_settings() {
+    # perexg init.d/satip selected the first enabled program, not the
+    # highest version or the last options assignment in the file.
+    version=$(setting CFGVER)
+    mini_variant=current
+    enabled=$(setting MINISATIP)
+    key=MINISATIP
+    case "$version" in
+        15|20) ;;
+        *)
+            case "$version" in
+                14) mini_variant=auto14 ;;
+                *) mini_variant=classic ;;
+            esac
+            for suffix in 5 7 8; do
+                case "$enabled" in
+                    yes) break ;;
+                    no|'') ;;
+                    *) echo "Invalid $key switch" >&2; return 1 ;;
+                esac
+                flag=$(setting "MINISATIP$suffix")
+                case "$flag" in
+                    yes) key=MINISATIP$suffix; enabled=yes; mini_variant=$suffix ;;
+                    no|'') ;;
+                    *) echo "Invalid MINISATIP$suffix switch" >&2; return 1 ;;
+                esac
+            done ;;
+    esac
+    MINISATIP_OPTS=$(setting "$key"_OPTS)
 }
 running() {
     pid=$(sed -n 's/^launch pid=\([0-9]*\) .*/\1/p' "$state/mini" 2>/dev/null) || return 1
@@ -75,11 +107,11 @@ stop|recover|restart|start|autostart|live|board)
     elif [ "$1" != stop ]; then
         [ -d "$state/started" ] && [ ! -e "$state/shutdown" ] || exit 1
         if [ "$1" = board ]; then
-            [ "$(setting MINISATIP)" = no ] && ! pidof minisatip >/dev/null || {
+            mini_settings
+            [ "$enabled" = no ] && ! pidof minisatip >/dev/null || {
                 echo 'Set MINISATIP="no" and stop minisatip first' >&2
                 exit 1
             }
-            MINISATIP_OPTS=$(setting MINISATIP_OPTS)
             . /etc/axe-lib/axe-unicable
             read_quad_unicable
             case "${2:-}" in
@@ -91,7 +123,12 @@ stop|recover|restart|start|autostart|live|board)
             esac
             drivers_idle || exit 1
         else
-            "$0" check
+            if ! "$0" check; then
+                if [ "$1" = autostart ]; then
+                    echo 'configuration rejected; run axe-satip check' > "$state/mini"
+                fi
+                exit 1
+            fi
         fi
     fi
     if grep -qs '^board$' "$state/mini"; then
@@ -125,8 +162,8 @@ stop|recover|restart|start|autostart|live|board)
     fi
     [ "$1" != stop ] || exit 0
     if [ "$1" != board ]; then
-        [ "$(setting MINISATIP)" = yes ] || { echo disabled > "$state/mini"; exit 0; }
-        MINISATIP_OPTS=$(setting MINISATIP_OPTS)
+        mini_settings
+        [ "$enabled" = yes ] || { echo disabled > "$state/mini"; exit 0; }
         . /etc/axe-lib/axe-unicable
         read_quad_unicable
     fi
@@ -270,7 +307,7 @@ nfs|retry)
     echo unavailable > "$state/nfs"
     touch "$state/checked" ;;
 run|check)
-    enabled=$(setting MINISATIP)
+    mini_settings
     case "$enabled" in
         yes) ;;
         no|'')
@@ -279,10 +316,10 @@ run|check)
             exit 0 ;;
         *) exit 1 ;;
     esac
-    MINISATIP_OPTS=$(setting MINISATIP_OPTS)
     . /etc/axe-lib/axe-unicable
-    read_quad_unicable || { echo 'Invalid quad configuration'; exit 1; }
+    read_quad_unicable || { echo "Invalid ${key}_OPTS (variant $mini_variant)"; exit 1; }
     set -- "$1" -f -g -G -1 0 -e "$quad_adapters"
+    [ -z "$quad_device" ] || set -- "$@" -D "$quad_device"
     [ -z "$quad_sources" ] || set -- "$@" -A "$quad_sources"
     [ -z "$quad_unicable" ] || set -- "$@" -S "$quad_slaves"
     [ "$quad_satip_tcp" = no ] || set -- "$@" --satip-tcp

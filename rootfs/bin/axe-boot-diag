@@ -1,0 +1,62 @@
+#!/bin/sh
+# Only installed in the diagnostic USB image. Never execute files from USB.
+set -eu
+read -r image < /etc/axe-diag-image
+exec 8>/var/run/axe-media.lock
+stick=
+for attempt in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
+    for node in /sys/class/block/sd[a-z]1; do
+        [ -e "$node" ] || continue
+        case "$(readlink -f "$node")" in
+            */ehci-platform.0/usb*/*|*/ohci-platform.0/usb*/*) ;;
+            *) continue ;;
+        esac
+        dev=${node##*/}
+        /bin/axe-media add "$dev" || continue
+        flock 8
+        stick=$(awk -v dev="/dev/$dev" '$1==dev && $2 ~ /^\/media\/[A-Za-z0-9_.-]+$/ &&
+            $3=="vfat" && $4 ~ /^rw,/ {print $2; exit}' /proc/mounts)
+        if [ -n "$stick" ] && [ -f "$stick/idl4k.scr" ] && [ -f "$stick/$image" ]; then
+            log=$(mktemp "$stick/AXE-BOOT-XXXXXX")
+            break 2
+        fi
+        flock -u 8
+    done
+    sleep 1
+done
+[ -n "${log:-}" ] || exit 0
+snapshot() {
+    read -r up rest < /proc/uptime
+    echo "uptime=$up"
+    cat /var/run/axe-boot-phases
+    if [ -s /tmp/axe-config-source ]; then
+        grep -E '^(NAND|RAM) [0-9]+$' /tmp/axe-config-source || :
+    fi
+    if [ -f /tmp/axe-profile-ready ]; then
+        awk 'NR==2 {print ($1=="dhcp" ? "mode=dhcp" : "mode=static")}' /tmp/axe-settings
+    else
+        echo 'profile not ready; default=dhcp'
+    fi
+    dmesg | grep -Eo 'AXE GMAC1 (PHY1 id=[0-9a-f]+( attempt=[0-9]+)?|PHY1 not ready|not enabled|registration failed: -?[0-9]+|version=[0-9a-f]+)|eth0: Link is (Up|Down)' || :
+    for key in operstate carrier speed statistics/rx_packets statistics/tx_packets; do
+        value=$(cat "/sys/class/net/eth0/$key" 2>/dev/null) || value=unknown
+        echo "$key=$value"
+    done
+    if ip -4 addr show dev eth0 2>/dev/null | grep -q 'inet '; then echo ipv4=yes; else echo ipv4=no; fi
+    if [ -s /var/run/axe-dhcp/last ]; then echo lease=yes; else echo lease=no; fi
+    for name in udhcpc dropbear minisatip; do
+        if pidof "$name" >/dev/null; then echo "$name=yes"; else echo "$name=no"; fi
+    done
+}
+echo "$image" > "$log"
+for delay in 0 2 3 5 10 20 20; do
+    if [ "$delay" != 0 ]; then
+        sleep "$delay"
+        flock 8
+    fi
+    [ ! -e /var/run/axe-media-stopping ] && [ -f "$log" ] || exit 0
+    snapshot >> "$log"
+    fsync "$log"
+    if [ "$delay" = 0 ]; then fsync "$stick" || sync; fi
+    flock -u 8
+done

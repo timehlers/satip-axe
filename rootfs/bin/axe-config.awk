@@ -25,6 +25,8 @@ mode=="dns" {
     key=$0
     sub(/=.*/, "", key)
     override=(FILENAME==ARGV[2])
+    if (!override && /^(TELNETD|MINISATIP|DROPBEAR)="(yes|no)"$/) early=1
+    if (key ~ /^CFGVER[ \t]/) bad=1
     if (!override && (key=="EARLY_CUSTOMD" || key=="CUSTOMD")) {
         path=(key=="CUSTOMD" ? "/etc/sysconfig/customd" : "/etc/sysconfig/early-customd")
         cfg[key]=(!seen[FILENAME,key]++ && $0==key "=\"" path "\"" ? path : "-")
@@ -63,7 +65,14 @@ END {
     if (bad) exit 1
     if (mode=="dns") { if (!dns) exit 1; exit 0 }
     ip=cfg["IPV4"]; mask=cfg["IPV4_NETMASK"]; gw=cfg["IPV4_GATEWAY"]
-    if (cfg["CFGVER"] !~ /^(15|20)$/ || !domain(cfg["HOSTNAME"]) || length(cfg["HOSTNAME"])>63) exit 1
+    # Early perexg templates predate both CFGVER and HOSTNAME.
+    if (!("CFGVER" in cfg)) {
+        if (!early || !seen[ARGV[1],"IPV4"]) exit 1
+        cfg["CFGVER"]="legacy"
+    } else if (cfg["CFGVER"] !~ /^([1-9]|1[0-5]|20)$/) exit 1
+    if (!("HOSTNAME" in cfg) && cfg["CFGVER"]+0<8)
+        cfg["HOSTNAME"]="satip-axe"
+    if (!domain(cfg["HOSTNAME"]) || length(cfg["HOSTNAME"])>63) exit 1
     br="-"
     if (ip=="dhcp") { gw="-"; mask="-" }
     else {

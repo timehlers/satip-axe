@@ -82,6 +82,7 @@ if [ -f localtime ] && [ ! -L localtime ]; then
     cp localtime /etc/localtime || echo 'AXE localtime unavailable'
 fi
 version=$(sed -n 's/^[[:space:]]*CFGVER="\([0-9]*\)".*/\1/p' "$active")
+version=${version:-legacy}
 echo "AXE CFGVER $version source=$source: $name gateway=$gateway early=$early late=$late"
 echo "$source $version" > /tmp/axe-config-source
 touch /tmp/axe-profile-ready

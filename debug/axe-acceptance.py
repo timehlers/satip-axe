@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-only
-"""Run against an otherwise idle four-input Astra receiver booted from USB."""
+"""Run against an otherwise idle four-input Astra receiver booted from USB or NAND."""
 import argparse
 import concurrent.futures
 import ipaddress
@@ -25,7 +25,7 @@ SERIES = runpy.run_path(str(HERE / "axe-stream-series.py"))
 # Do not log command lines: JESS entries may contain PINs.
 SAMPLE = r"""
 set -eu
-test "$(cat /etc/axe-usb-test)" = @STAGE@
+test "$(cat /etc/axe-stage)" = @STAGE@
 cd /sys/module/idl4k_nim
 echo version=$(cat version)
 cd parameters

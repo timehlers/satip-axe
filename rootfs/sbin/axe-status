@@ -10,7 +10,9 @@ value() {
 }
 
 echo "AXE stage=$(value /etc/axe-stage) kernel=$(uname -r) config=$(value /tmp/axe-config-source)"
-if [ -f /etc/axe-usb-wdt ]; then
+if [ -x /etc/axe-lib/boot-diag ]; then
+    echo 'Image: USB diagnostic (boot log on marked FAT media)'
+elif [ -f /etc/axe-usb-wdt ]; then
     echo 'Image: USB-WDT (forced runtime watchdog; see axe-nand preflight for repair options)'
 elif [ -f /etc/axe-usb-test ]; then
     echo 'Image: standard USB (configured watchdog policy)'

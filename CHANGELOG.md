@@ -2,6 +2,21 @@
 
 This change log will be updated whenever a new official release is made
 
+## Build 101
+
+* Read CFGVER 1 through 14 and recognizable unversioned configurations
+  without rewriting them. Translate supported options for the selected
+  historical minisatip variant. Unsupported wiring does not disable SSH
+  or networking. SSH still requires authorized keys.
+* Retry Ethernet PHY detection and start networking before DVB. The
+  early custom hook now runs before DVB and optional modules.
+* Add an optional USB diagnostic build for offline boot and link checks.
+* Show the saved U-Boot default with `upgrade-fw show-boot-env`. Allow
+  updates from NAND, including the default slot with confirmation.
+  Queue a NAND recheck and remount data read-only before erasing.
+* Include two activation-only U-Boot scripts to switch slots without
+  rewriting firmware. See [flashing and recovery](FLASH-RECOVERY.md).
+
 ## Build 100 (Dec 22 2026)
 
 * Move IDL4K receivers from Linux 2.6.32 to Linux 6.12.122 on SH4.

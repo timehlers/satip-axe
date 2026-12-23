@@ -1,5 +1,19 @@
-# Parse the whitespace-separated MINISATIP_OPTS used by the firmware.
+# Translate a zero-based legacy input only when all four tuners share it.
+legacy_input() {
+    [ -z "$quad_input" ] || { echo 'Duplicate SCR input' >&2; return 1; }
+    case "$1" in
+        0|0,0|0,0,0|0,0,0,0|0-3:0|0:0,1:0,2:0,3:0) quad_input=1 ;;
+        1|1,1|1,1,1|1,1,1,1|0-3:1|0:1,1:1,2:1,3:1) quad_input=2 ;;
+        2|2,2|2,2,2|2,2,2,2|0-3:2|0:2,1:2,2:2,3:2) quad_input=3 ;;
+        3|3,3|3,3,3|3,3,3,3|0-3:3|0:3,1:3,2:3,3:3) quad_input=4 ;;
+        *) echo 'Expected one shared SCR input, not split or partial routing' >&2; return 1 ;;
+    esac
+}
+
+# Parse only the selected variant's whitespace-separated options.
 read_quad_unicable() {
+    quad_device=
+    variant=${mini_variant:-current}
     quad_dvbapi=
     quad_playlist=
     quad_threshold=
@@ -23,6 +37,18 @@ read_quad_unicable() {
         *) set -f; set -- ${MINISATIP_OPTS:-}; set +f ;;
     esac
     while [ "$#" -gt 0 ]; do
+        opt=$1
+        case "$variant:$opt" in
+            classic:-d|auto14:-d) opt=-D ;;
+            classic:-X|auto14:-X|5:-U|5:--axe-uinput|7:-9|8:-9|auto14:-9)
+                opt=legacy-input ;;
+            8:--dmx-source|auto14:--dmx-source) opt=legacy-map ;;
+            classic:-P|5:-P|7:-W|8:-W|auto14:-W) opt=legacy-power ;;
+            classic:-M|5:-M|7:-M) opt=legacy-skip ;;
+            *:-L|*:-7|*:-Z|*:-8)
+                echo "Unsupported $1 option; review the original minisatip version and cabling" >&2
+                return 1 ;;
+        esac
         case "$1" in
             -Q|--quattro)
                 [ "$quad_mode" = direct ] || return 1
@@ -32,7 +58,26 @@ read_quad_unicable() {
         esac
         [ "$#" -ge 2 ] || { echo "Missing value for $1" >&2; return 1; }
         case "$2" in ''|-*) echo "Missing value for $1" >&2; return 1 ;; esac
-        case "$1" in
+        case "$opt" in
+            -D|--device-id)
+                [ -z "$quad_device" ] || return 1
+                case "$2" in ''|0*|*[!0-9]*) echo 'Expected numeric SAT>IP device ID, not DiSEqC settings' >&2; return 1 ;; esac
+                [ "$2" -le 255 ] || return 1
+                quad_device=$2 ;;
+            legacy-input)
+                case "$2" in *:*) return 1 ;; esac
+                legacy_input "$2" || return 1 ;;
+            legacy-map)
+                case "$2" in *:*) ;; *) return 1 ;; esac
+                legacy_input "$2" || return 1 ;;
+            legacy-power)
+                case "$2" in
+                    0) echo "Legacy $1 0: using driver power management" >&2 ;;
+                    *) echo "Unsupported $1 power policy; review LNB power requirements" >&2; return 1 ;;
+                esac ;;
+            legacy-skip)
+                case "$2" in *[!0-9]*) return 1 ;; esac
+                echo 'Ignoring legacy -M packet skip on Linux DVB' >&2 ;;
             -e|--enable-adapters)
                 [ -z "$quad_adapters" ] || return 1
                 quad_adapters=$2 ;;
@@ -57,7 +102,8 @@ read_quad_unicable() {
             -M)
                 case "$2" in
                     *:*-*) quad_multiplier=$2 ;;
-                    40) echo 'Ignoring legacy -M 40; use Adapter:strength-SNR for DVB' >&2 ;;
+                    40) [ "$variant" != 8 ] || { echo 'MINISATIP8 -M expects Adapter:strength-SNR' >&2; return 1; }
+                        echo 'Ignoring legacy -M 40; use Adapter:strength-SNR for DVB' >&2 ;;
                     *) echo "Unsupported -M value: $2" >&2; return 1 ;;
                 esac ;;
             -u|-j)

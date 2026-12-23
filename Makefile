@@ -82,16 +82,22 @@ test-archive:
 	python3 -B tools/pack_tests.py
 # USB and NAND share the kernel build tree and must be packed sequentially.
 dist:
-	$(MAKE) usb USB_FIRSTBOOT=0 USB_WDT=0 AXE_FIRST_KEY=
+	$(MAKE) usb USB_FIRSTBOOT=0 USB_WDT=0 USB_DIAG=0 AXE_FIRST_KEY=
 	$(MAKE) release
 usb_suffix := usb$(if $(filter 1,$(USB_WDT)),-wdt)$(if $(filter 1,$(USB_FIRSTBOOT)),-firstboot)$(if $(AXE_FIRST_KEY),-personal)
+ifeq ($(USB_DIAG),1)
+ifneq ($(usb_suffix),usb)
+$(error USB_DIAG requires standard USB settings)
+endif
+usb_suffix := usb-diag
+endif
 usb: dest := out/$(usb_suffix)
 usb: image := satip-axe-$(version)-$(usb_suffix).fw
 release: dest := out
 release: image := satip-axe-$(version)-nand.fw
 usb release: kernel userspace
 	mkdir -p $(dest)
-	python3 tools/rootfs.py $@ $(if $(filter usb,$@),$(if $(filter 1,$(USB_WDT)),--wdt) $(if $(filter 1,$(USB_FIRSTBOOT)),--firstboot))
+	python3 tools/rootfs.py $@ $(if $(filter usb,$@),$(if $(filter 1,$(USB_WDT)),--wdt) $(if $(filter 1,$(USB_FIRSTBOOT)),--firstboot) $(if $(filter 1,$(USB_DIAG)),--diag))
 	$(MAKE) -C $(src) O=$(build) CONFIG_INITRAMFS_SOURCE=$(CURDIR)/out/rootfs.list vmlinux
 	$(CROSS_COMPILE)objcopy -O binary -R .note -R .note.gnu.build-id -R .comment -R .stab -R .stabstr -S $(build)/vmlinux out/Image
 	python3 -B tools/pack.py out/Image $(dest)/$(image) --target $@

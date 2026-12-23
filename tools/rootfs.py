@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
-from axe_version import stage
+from axe_version import stage, version
 
 out = Path("out/build").resolve()
 root = out / "root"
@@ -100,7 +100,12 @@ installed = {Path(line.split()[1]).name for line in lines
 for link in sorted((userspace / "busybox.links").read_text().splitlines()):
     if Path(link).name not in installed:
         lines.append(f"slink {link} /bin/busybox 0777 0 0")
-if sys.argv[1:2] == ["usb"] and set(sys.argv[2:]) <= {"--wdt", "--firstboot"}:
+if sys.argv[1:] == ["usb", "--diag"]:
+    Path("out/diag-image").write_text(f"satip-axe-{version}-usb-diag.fw\n")
+    lines.append("file /etc/axe-diag-image out/diag-image 0444 0 0")
+    lines.append("file /etc/axe-lib/boot-diag rootfs/bin/axe-boot-diag 0755 0 0")
+    lines.append("file /etc/axe-usb-test out/axe-stage 0444 0 0")
+elif sys.argv[1:2] == ["usb"] and set(sys.argv[2:]) <= {"--wdt", "--firstboot"}:
     if os.environ.get("AXE_FIRST_KEY"):
         lines_key = Path(os.environ["AXE_FIRST_KEY"]).read_bytes().strip().splitlines()
         fields = lines_key[0].split() if len(lines_key) == 1 else []

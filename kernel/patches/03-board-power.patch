@@ -92,7 +92,7 @@
 +device_initcall(idl4k_power_init);
 --- a/arch/sh/kernel/cpu/sh4/setup-stx7108.c
 +++ b/arch/sh/kernel/cpu/sh4/setup-stx7108.c
-@@ -0,0 +1,1305 @@
+@@ -0,0 +1,1312 @@
 +// SPDX-License-Identifier: GPL-2.0
 +#include <linux/init.h>
 +#include <linux/cpu.h>
@@ -821,6 +821,7 @@
 +}
 +#define AXE_MDIO (AXE_GMAC1 + 0x10)
 +
++#include <linux/delay.h>
 +static int __init axe_phy_read(unsigned int reg, u16 *value)
 +{
 +	u32 status;
@@ -895,6 +896,7 @@
 +	u32 cfg = reg32(0xfe700000 + 67 * 4);
 +	u32 version, id;
 +	u16 hi, lo, ctl;
++	int attempt, ret;
 +
 +	pr_notice("AXE GMAC1 SYS_CFG4.67=%08x CFG4.23=%08x\n",
 +		  cfg, reg32(0xfe700000 + 23 * 4));
@@ -909,25 +911,30 @@
 +	pr_notice("AXE GMAC1 config=%08x dma_ctrl=%08x hwfeat=%08x mdio=%08x\n",
 +		  reg32(AXE_GMAC1), reg32(AXE_GMAC1 + 0x1018),
 +		  reg32(AXE_GMAC1 + 0x1058), reg32(AXE_MDIO));
-+	if (axe_phy_read(MII_PHYSID1, &hi) || axe_phy_read(MII_PHYSID2, &lo)) {
-+		pr_warn("AXE GMAC1 MDIO timeout addr=%08x\n", reg32(AXE_MDIO));
-+		return 0;
-+	}
-+	id = ((u32)hi << 16) | lo;
-+	pr_notice("AXE GMAC1 PHY1 id=%08x\n", id);
-+	if (id && id != ~0U && !axe_phy_read(MII_BMCR, &ctl)) {
-+		int ret;
-+
++	/* A cold PHY may not answer immediately. Never retry registration. */
++	for (attempt = 1; attempt <= 11; attempt++) {
++		if (attempt > 1)
++			msleep(100);
++		if (axe_phy_read(MII_PHYSID1, &hi) ||
++		    axe_phy_read(MII_PHYSID2, &lo))
++			continue;
++		id = ((u32)hi << 16) | lo;
++		if (!id || id == ~0U || axe_phy_read(MII_BMCR, &ctl) ||
++		    ctl == 0xffff || (ctl & BMCR_RESET))
++			continue;
++		pr_notice("AXE GMAC1 PHY1 id=%08x attempt=%d\n", id, attempt);
 +		pr_notice("AXE GMAC1 PHY1 BMCR=%04x\n", ctl);
 +		ret = axe_register_gmac();
 +		if (ret)
 +			pr_err("AXE GMAC1 registration failed: %d\n", ret);
++		return 0;
 +	}
++	pr_warn("AXE GMAC1 PHY1 not ready after 11 attempts mdio=%08x\n",
++		reg32(AXE_MDIO));
 +	return 0;
 +}
 +late_initcall(axe_gmac_probe);
 +
-+#include <linux/delay.h>
 +
 +/* HOST SSC1 diagnostics. */
 +static int __init axe_ssc1_snapshot(void)

@@ -9,13 +9,35 @@ sed -e 's@^state=.*@state=$tmp@' -e 's@^cfg=.*@cfg=$tmp/config@' \
     -e 's@\. /etc/axe-lib/axe-unicable@. ./rootfs/bin/axe-unicable@' \
     rootfs/sbin/axe-satip > "$tmp/launcher"
 check() {
-    printf 'MINISATIP="yes"\nMINISATIP_OPTS="%s"\n' "$1" > "$tmp/config"
+    printf 'CFGVER="20"\nMINISATIP="yes"\nMINISATIP_OPTS="%s"\n' "$1" > "$tmp/config"
     sh "$tmp/launcher" check
 }
 unset AXE_TEST_JESS
 base='Quad: -f -g -G -1 0 -e 0-3'
 timing='-q *:30-108-30-30-30-500'
 bands='0:0-975,1:1-1025,2:2-1075,3:3-1125'
+legacy() {
+    printf '%s\n' 'CFGVER="14"' "$@" > "$tmp/config"
+    sh "$tmp/launcher" check
+}
+scr="$base -S 0:1,2-3:1 -u $bands $timing"
+test "$(legacy 'MINISATIP5="yes"' "MINISATIP5_OPTS=\"-U 1 -u $bands\"")" = "$scr"
+test "$(legacy 'MINISATIP="yes"' "MINISATIP_OPTS=\"-X 1 -u $bands\"")" = "$scr"
+test "$(legacy 'MINISATIP7="yes"' "MINISATIP7_OPTS=\"-9 1,1,1,1 -u $bands -M 35\"")" = "$scr"
+test "$(legacy 'MINISATIP8="yes"' "MINISATIP8_OPTS=\"--dmx-source 0-3:1 -u $bands\"")" = "$scr"
+test "$(legacy 'MINISATIP="no"' 'MINISATIP_OPTS="-bad"' 'MINISATIP8="yes"' \
+    'MINISATIP8_OPTS="-M *:1-2"')" = "$base -M *:1-2 $timing"
+test "$(legacy 'MINISATIP8="yes"' 'MINISATIP8_OPTS="-bad"' 'MINISATIP5="yes"' \
+    'MINISATIP5_OPTS="-D 4"')" = "$base -D 4 $timing"
+test "$(legacy 'MINISATIP="yes"' 'MINISATIP_OPTS="-d 4"' 'MINISATIP5="yes"' \
+    'MINISATIP5_OPTS="-bad"')" = "$base -D 4 $timing"
+test "$(legacy 'MINISATIP8="no"' 'MINISATIP8_OPTS="-bad"')" = disabled
+for bad in "-X 1 -u $bands" "-U 1 -u $bands" "-9 0,0,2,2 -u $bands" \
+    "-9 1 -S 1-3:0 -u $bands" '-M 35' '-7 0:2,1:3' '-d 0:1-0'; do
+    if legacy 'MINISATIP8="yes"' "MINISATIP8_OPTS=\"$bad\"" >/dev/null 2>&1; then exit 1; fi
+done
+if legacy 'MINISATIP7="yes"' 'MINISATIP7_OPTS=""' 'MINISATIP7_OPTS="-Q"' >/dev/null 2>&1; then exit 1; fi
+if check "-X 1 -u $bands" >/dev/null 2>&1; then exit 1; fi
 test "$(check '')" = "$base $timing"
 override='2:30-108-30-30-30-15'
 test "$(check "$timing -q $override")" = "$base $timing,$override"

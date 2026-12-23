@@ -47,20 +47,44 @@ mkdir -p /dev/mqueue
 mount -t mqueue -o nosuid,nodev,noexec mqueue /dev/mqueue || echo 'AXE mqueue mount failed'
 axe_nand_only=yes
 axe_bootarg_enabled=yes
+phase() {
+    if [ -x /etc/axe-lib/boot-diag ]; then
+        read -r up rest < /proc/uptime
+        echo "$up $1" >> /var/run/axe-boot-phases
+    fi
+}
+phase config-start
+if [ -x /etc/axe-lib/boot-diag ] && [ "$AXE_DEV" = /dev ]; then
+    /etc/axe-lib/boot-diag </dev/null &
+fi
 . /etc/axe-lib/axe-early-wdt
+phase config-done
 if [ "$wd_recovery" = no ]; then
+    /bin/axe-hook early || echo 'AXE early hook failed, continuing'
+    wd_progress early
+fi
+phase network-start
+if /bin/axe-network; then
+    phase network-done
+else
+    phase network-failed
+    echo 'AXE network setup failed'
+    boot_result=failed
+fi
+wd_progress network
+if [ "$wd_recovery" = no ]; then
+    phase dvb-start
     if /sbin/axe-dvb load; then
+        phase dvb-done
         wd_progress DVB
     else
+        phase dvb-failed
         echo 'AXE DVB start failed'
         boot_result=failed
     fi
     /bin/axe-modules || echo 'AXE optional module setup incomplete'
     wd_progress modules
-    /bin/axe-hook early || echo 'AXE early hook failed, continuing'
-    wd_progress early
 fi
-/bin/axe-network || { echo 'AXE network setup failed'; boot_result=failed; }
 wd_stop "$boot_result" || echo 'AXE boot WDT cleanup failed'
 for feature in sg gro; do
     /sbin/ethtool -K eth0 "$feature" on || echo "AXE eth0: cannot enable $feature"
@@ -77,7 +101,8 @@ if [ "$wd_recovery" = no ]; then
     ( /bin/axe-time cron || echo 'AXE cron setup failed' ) &
 fi
 [ "$wd_recovery" = yes ] || /bin/axe-hook late || echo 'AXE late hook failed, continuing'
-( /bin/axe-ssh || echo "AXE SSH failed rc=$?" ) &
+phase ssh-start
+( /bin/axe-ssh || { echo "AXE SSH failed rc=$?"; phase ssh-failed; } ) &
 if [ "$wd_recovery" = no ] && [ "$boot_result" = ok ] && [ "$wd_active" = no ]; then
     /bin/axe-runtime-wdt boot &
 else
@@ -89,6 +114,7 @@ if [ "$wd_recovery" = no ] && [ "$boot_result" = ok ] && [ "$wd_active" = no ]; 
     fi
     /sbin/axe-satip boot </dev/null &
 fi
+phase init-done
 while :; do
     if [ -e /var/run/axe-shutdown ]; then
         /bin/busybox sleep 10

@@ -13,8 +13,8 @@ simulations from tests on receivers and lists the remaining hardware checks.
 
 **Updated platform.** The firmware moves the IDL4K from Linux 2.6.32 to
 6.12.122 on SH4. It builds the kernel, initramfs and userspace together
-and runs minisatip 2.0.227 against the Linux DVB API. Existing CFGVER 15
-and 20 configurations can be used without converting the data partition.
+and runs minisatip 2.0.227 against the Linux DVB API. See
+[upgrading from Linux 2.6](#upgrading-from-linux-26) for legacy configuration support.
 
 **New on these receivers.** Each of the four DVB-S/S2 tuners appears as
 `/dev/dvb/adapter0` through `adapter3`. Applications tune via `frontend0`,
@@ -126,10 +126,12 @@ The receiver tries to stop DVB, sync storage and unmount filesystems,
 including NFS. Errors and timeouts are reported but do not cancel shutdown.
 Unsaved data may be lost. An SSH disconnect alone does not confirm a halt.
 
-### Manual NAND refresh (experimental)
+### Manual NAND refresh
 
-Firmware and data refresh tested on one IDL4K receiver. This is not
-production validation. Do not use on a production receiver.
+If a current check reports correctable ECC errors, `axe-nand repair`
+can refresh the affected blocks in `fw1`, `fw2` or `data`. It cannot
+recover uncorrectable data or replace a corrupt firmware image.
+
 Verify an external backup and recovery access first. Stop services using
 the data partition. Do not run other flash tools or remount during repair.
 The normal halt, reboot, nandwrite2 and flash_erase commands share the
@@ -139,7 +141,7 @@ With a healthy AXE runtime watchdog, a normal repair request stops and
 explains how to opt in. Never kill the feeder: the hardware can reset
 the receiver in the middle of an erase.
 
-* **Experimental live pause (repair only)**: first run `axe-nand test-watchdog`
+* **Temporary watchdog pause (repair only)**: first run `axe-nand test-watchdog`
   on supervised hardware. Type `PAUSE` for a 17-second pause and a 20-second
   feeder check without writing NAND. Only after a pass, use e.g.
   `axe-nand repair fw1 --pause-watchdog`. The REPAIR prompt also authorizes
@@ -179,11 +181,14 @@ typing REPAIR. Never schedule these commands.
   and run `reboot` after success. No automatic reboot. On failure check the
   backup and recovery access before rebooting.
 
-## Firmware updater (experimental)
+## Firmware updater
 
-Do not flash production receivers. The new `upgrade-fw` does not accept
-the legacy single-file invocation or choose a default slot. Only use a
-trusted SHA256 for the NAND image from `make release`, not a USB test file.
+Use `upgrade-fw` to install and verify a NAND image from Linux. You select
+the target slot explicitly (`fw1` or `fw2`). The updater leaves the U-Boot
+default unchanged. The legacy single-file invocation is no longer supported.
+
+Use the NAND image from the release archive or `make release` and its
+trusted SHA256 digest, not a USB test image.
 The digest checks integrity, not the identity of the publisher.
 
 Read-only checks (substitute a verified slot name for SLOT):
@@ -289,8 +294,8 @@ No Docker, STLinux installation, root privileges or previous build is required.
 
 ```sh
 make -j4 dist
-(cd out && sha256sum -c satip-axe-100-nand.fw.sha256)
-python3 tools/check_image.py out/satip-axe-100-nand.fw
+(cd out && sha256sum -c satip-axe-101-nand.fw.sha256)
+python3 tools/check_image.py out/satip-axe-101-nand.fw
 ```
 
 The build uses an existing `sh4-linux-gcc` and `sh4-linux-g++` on PATH
@@ -302,10 +307,10 @@ to prepare it separately. The archive is cached in `out/downloads/`.
 Set the firmware build number in [VERSION](VERSION) only (e.g. `101` or
 `101-rc1`). The numeric part is the stage; the complete version identifies
 the archives, uImage headers and DVB module. Run `make test-archive` for
-the matching host tests in `out/axe-100-tests.zip` (example for build 100).
+the matching host tests in `out/axe-101-tests.zip` (example for build 101).
 
-`make dist` builds two public archives sequentially: `out/satip-axe-100-usb.zip`
-for RAM boot and `out/satip-axe-100-nand.zip` for the manual updater.
+`make dist` builds two public archives sequentially: `out/satip-axe-101-usb.zip`
+for RAM boot and `out/satip-axe-101-nand.zip` for the manual updater.
 It excludes personalized keys and RAM rehearsal flags. The NAND ZIP contains
 the image, SHA256 checksums and five [U-Boot flash scripts](FLASH-RECOVERY.md#direct-u-boot-install).
 Prefer `flash-inactive-fw1.scr` or `flash-inactive-fw2.scr` to protect the
@@ -382,12 +387,12 @@ After reboot check for `armed=Y runtime=Y` and increasing pings in two
 startup is not the same as a deliberately disabled watchdog.
 
 For supervised USB tests only, `make usb USB_WDT=1` creates a separate
-`satip-axe-100-usb-wdt.zip`. Use the USB instructions below with this
+`satip-axe-101-usb-wdt.zip`. Use the USB instructions below with this
 archive and its matching filenames. On a successful configured boot it
 overrides WATCHDOG_RUNTIME even if set to no. Check `axe-status` for
 increasing pings. A stalled feeder may reset the box after about 86 s;
 loss of network alone need not trigger it. Do not use for firmware updates.
-The experimental repair-only pause is described under manual NAND refresh.
+See [Manual NAND refresh](#manual-nand-refresh) for the repair-only pause.
 Boot the normal USB image to return to the configured policy.
 
 ### Netconsole (optional)
@@ -422,13 +427,23 @@ Stop the receiver with Ctrl+C. This does not change remote syslog.
 
 ## USB RAM test (no serial console required)
 
-Run `make usb`. Extract `out/satip-axe-100-usb.zip` at the root of
+Run `make usb`. Extract `out/satip-axe-101-usb.zip` at the root of
 the first partition of a separate empty FAT32 stick. Keep the filenames
-`satip-axe-100-usb.fw`, `idl4k.scr` and `SHA256SUMS` unchanged.
+`satip-axe-101-usb.fw`, `idl4k.scr` and `SHA256SUMS` unchanged.
 Verify with `sha256sum -c SHA256SUMS` from the stick. Do not add the NAND image.
 On IDL4K units configured to run updatefw before booting NAND, cold boot
 with the stick in USB0. The script loads the test kernel into RAM, without
 saving the U-Boot environment or programming either NAND firmware slot.
+
+For an offline network diagnosis use `make usb USB_DIAG=1` instead and
+extract only the matching `*-usb-diag.zip` as above. This variant writes
+a new `AXE-BOOT-XXXXXX` file (random suffix) on USB0 when it finds both
+the matching firmware filename and `idl4k.scr` on writable FAT32.
+Allow at least 90 seconds before shutdown. The log contains boot phases,
+PHY, link and packet counters, DHCP, IPv4 presence and service status,
+not the full kernel log or configuration. A missing file is inconclusive:
+the kernel must reach init and mount the stick. Standard images do not
+include the logger.
 
 Verify the running image, not just the presence of a mounted stick:
 
@@ -438,7 +453,7 @@ cat /sys/module/idl4k_nim/version
 axe-status
 ```
 
-For build 100 expect `100` and `100-21504`. A warm reboot can
+For build 101 expect `101` and `101-21504`. A warm reboot can
 miss USB and start NAND instead. If the marker is missing, stop; do
 not start maintenance. After a clean shutdown, retry a cold USB boot.
 
@@ -524,14 +539,39 @@ only in RAM is not enough. In `/etc/sysconfig`, verify:
 - Use `DROPBEAR="yes"`. No password, Telnet or FTP fallback is provided.
   Without readable NAND keys, ordinary USB media cannot restore SSH access.
 
-Both CFGVER 15 and 20 can boot directly. No conversion is required.
+Build 100 accepts CFGVER 15 and 20. Build 101 also reads
+CFGVER 1 through 14 and early unversioned perexg templates with an explicit
+IPV4 setting and a recognizable service switch. These boot without rewriting
+the original configuration. A missing pre-CFGVER 8 hostname defaults to
+`satip-axe`. Older templates may enable wildcard USB exports by default;
+these are suppressed for pre-15 profiles. Use a specific host or subnet.
+The optional migration tools still target CFGVER 15, not older profiles.
 The loader reads literal settings, not shell commands. On invalid network
 configuration it tries DHCP; check the lease if the static address is absent.
 The version 20 template is installed only if the file is absent.
 
+For pre-15 profiles, the first switch set to `"yes"` wins in historical
+order: `MINISATIP`, `MINISATIP5`, `MINISATIP7`, `MINISATIP8`. Only its
+matching `_OPTS` is read. No legacy executable is loaded. Builds 15 and 16
+both shipped CFGVER 14, but with different default programs.
+
+- Classic minisatip used `-d` for a numeric device ID and `-X` for the
+  SCR input. The patched minisatip5 used `-D` and `-U`, respectively.
+  Do not treat DiSEqC commands or XML paths as device or input numbers.
+- For minisatip7/8, the documented `-9` input is zero-based. The launcher
+  accepts a single shared input or repeated identical inputs. For minisatip8
+  a complete shared map such as `--dmx-source 0-3:1` selects input B.
+  Use `--scr-input 2` in new configurations. Keep all four user bands.
+- Numeric packet skipping (`-M` on classic/5/7) is obsolete. Variant 8
+  uses `-M` for signal scaling. Split SCR groups, linked tuners, forced
+  band selection and unsupported power policies require manual review.
+
+Run `axe-satip check` to validate the selected options. An unsupported
+option prevents minisatip startup without disabling networking or SSH.
+
 **Review custom startup tasks before enabling them.** Both USB and NAND
 boots use the same persistent settings. Missing switches remain off on
-CFGVER 15 and 20. They take effect after reboot, not during
+all profiles. Hooks and cron import require CFGVER 15 or 20. They take effect after reboot, not during
 watchdog recovery. Never enable old scripts that load 2.6 drivers.
 
 - Set `CROND="yes"` and `CRON_IMPORT="yes"` to copy
@@ -542,8 +582,9 @@ watchdog recovery. Never enable old scripts that load 2.6 drivers.
   a trusted root crontab will run even if it predates the new config.
   A missing crontab starts an empty schedule.
 - Set `BOOT_HOOKS="yes"` to allow the following root shell scripts:
-  `EARLY_CUSTOMD="/etc/sysconfig/early-customd"` after module setup and
-  before networking, and `CUSTOMD="/etc/sysconfig/customd"` after network
+  `EARLY_CUSTOMD="/etc/sysconfig/early-customd"` before networking (and,
+  since 101, before DVB and optional modules). Use the late hook for
+  module dependencies: `CUSTOMD="/etc/sysconfig/customd"` after network
   setup and USB discovery, before SSH. DHCP may still be pending. If
   CUSTOMD is absent, an owner-executable `/etc/sysconfig/localboot` runs
   instead. Use `CUSTOMD=""` to suppress this fallback. Hooks run in a

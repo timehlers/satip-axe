@@ -90,6 +90,25 @@ cp rootfs/etc/config.default.15 "$cfg/config"
 boot
 cmp rootfs/etc/config.default.15 "$cfg/config"
 grep -qx 'NAND 15' "$t/tmp/axe-config-source"
+for ver in legacy 1 7 8 9 10 11 12 13 14; do
+    {
+        if [ "$ver" != legacy ]; then echo "CFGVER=\"$ver\""; fi
+        case "$ver" in legacy|1|7) ;; *) echo 'HOSTNAME="satip-axe"' ;; esac
+        printf '%s\n' 'IPV4="192.168.3.8"' 'IPV4_NETMASK="255.255.255.0"' \
+            'DROPBEAR="yes"' 'MINISATIP8="yes"' 'MINISATIP8_OPTS="-Q"' \
+            'NFSD="yes"' 'NFSD_HOTPLUG_EXPORT="*"'
+    } > "$cfg/config"
+    boot
+    cmp "$cfg/config" "$t/etc/axe-active.config"
+    grep -qx "NAND $ver" "$t/tmp/axe-config-source"
+    grep -q '^192.168.3.8 255.255.255.0 ' "$t/tmp/axe-settings"
+    if awk -f rootfs/bin/axe-nfsd.awk "$cfg/config"; then exit 1; fi
+done
+for ver in 0 16 21 99; do
+    sed "s/^CFGVER=.*/CFGVER=\"$ver\"/" rootfs/etc/config.default > "$cfg/config"
+    boot
+    test ! -e "$t/tmp/axe-profile-ready"
+done
 : > "$cfg/config"
 boot
 test ! -s "$cfg/config"
