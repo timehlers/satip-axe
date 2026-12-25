@@ -1,0 +1,4284 @@
+libdvbcsa 1.2.0 (8400cb7) -> upstream merge request 18 tip (59b7801)
+
+Source: https://code.videolan.org/videolan/libdvbcsa.git refs/merge-requests/18/head
+Generated with: git diff --no-renames 8400cb7 59b7801
+MR 18 contains MR 13-17 (stacked series towards 1.3.0: glenvt18 bitslice
+rewrite, SSSE3/AVX2/NEON, ICAM kept). Not merged upstream as of 2026-12-26
+(master is still "Release 1.2.0"). Drop this patch once 1.3.0 is released.
+
+diff --git a/.gitlab-ci.yml b/.gitlab-ci.yml
+index 13f1dbe..c6e6a65 100644
+--- a/.gitlab-ci.yml
++++ b/.gitlab-ci.yml
+@@ -45,7 +45,7 @@ dist:
+     - gcc --version | head -1
+     - tar -xzf libdvbcsa-*.tar.gz
+     - cd libdvbcsa-*/
+-    - ./configure --enable-$BACKEND
++    - ./configure --enable-$BACKEND $OPTIONS
+     - make -j$(nproc)
+     - make -j$(nproc) check VERBOSE=1
+   artifacts:
+@@ -59,7 +59,21 @@ amd64:
+   extends: [.amd64, .test]
+   parallel:
+     matrix:
++      - BACKEND: [sse2, ssse3]
+       - BACKEND: [sse2]
++        OPTIONS: [--enable-alt-sbox]
++
++# AVX2 needs a runner whose CPU has it.
++amd64-avx2:
++  extends: [.amd64, .test]
++  tags:
++    - docker
++    - amd64
++    - avx2
++  parallel:
++    matrix:
++      - BACKEND: [avx2]
++        OPTIONS: [--disable-alt-sbox, --enable-alt-sbox]
+ 
+ aarch64:
+   extends: [.aarch64, .test]
+diff --git a/COPYING b/COPYING
+index d60c31a..9643529 100644
+--- a/COPYING
++++ b/COPYING
+@@ -2,7 +2,7 @@
+ 		       Version 2, June 1991
+ 
+  Copyright (C) 1989, 1991 Free Software Foundation, Inc.
+-     59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
++ <https://fsf.org/>
+  Everyone is permitted to copy and distribute verbatim copies
+  of this license document, but changing it is not allowed.
+ 
+@@ -304,8 +304,7 @@ the "copyright" line and a pointer to where the full notice is found.
+     GNU General Public License for more details.
+ 
+     You should have received a copy of the GNU General Public License
+-    along with this program; if not, write to the Free Software
+-    Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
++    along with this program; if not, see <https://www.gnu.org/licenses/>.
+ 
+ 
+ Also add information on how to contact you by electronic and paper mail.
+diff --git a/Makefile.am b/Makefile.am
+index 6425d3c..9da72c7 100644
+--- a/Makefile.am
++++ b/Makefile.am
+@@ -1,3 +1,4 @@
++ACLOCAL_AMFLAGS = -I m4
+ 
+ SUBDIRS = src test
+ DIST_SUBDIRS = $(SUBDIRS)
+diff --git a/NEWS b/NEWS
+index dd8e200..e3090b0 100644
+--- a/NEWS
++++ b/NEWS
+@@ -1,3 +1,34 @@
++libdvbcsa 1.3.0 (not released yet)
++
++New:
++
++ * Bitslice backends for x86 SSSE3 and x86 AVX2 (--enable-ssse3,
++   --enable-avx2), and an alternative sbox lookup (--enable-alt-sbox).
++
++Faster:
++
++ * The bitslice engine of glenvt18's fork: rewritten block cipher,
++   stream cipher and matrix transposes, and manually unrolled loops.
++   Decryption with SSE2 is 1.8 times as fast as in 1.2.0, and AVX2
++   3.5 times. See README for the numbers.
++
++Fixed:
++
++ * Unaligned accesses go through memcpy(), which ends the misaligned
++   loads UBSan reported, also on AArch64.
++ * Unused lanes of a partial batch no longer run uninitialized data
++   through the ciphers.
++ * Compiler warnings with -Wextra, -Wconversion, -Wshadow and
++   -Wpedantic, and clang-tidy findings.
++
++Tests and build:
++
++ * GitLab CI also tests SSSE3, AVX2 and the alternative sbox lookup.
++ * configure checks the optimization flags and adds -funroll-loops.
++ * configure no longer appends -fomit-frame-pointer, which overrode a
++   -fno-omit-frame-pointer in CFLAGS, and uses no obsolete autoconf
++   macros.
++
+ libdvbcsa 1.2.0
+ 
+ New:
+diff --git a/README b/README
+index f21accd..18f95f3 100644
+--- a/README
++++ b/README
+@@ -13,8 +13,42 @@ a faster parallel bitslice implementation.
+ Installation
+ ============
+ 
+-Some configuration options are available to tune performance of the
+-parallel implementation. See INSTALL.
++The parallel implementation uses one bitslice backend, selected at
++build time. The library then needs that CPU feature: an AVX2 build
++crashes with SIGILL on a CPU without AVX2.
++
++    --enable-uint32     32 bit integers (default if long has 32 bits)
++    --enable-uint64     64 bit integers (default if long has 64 bits)
++    --enable-mmx        x86 MMX
++    --enable-sse2       x86 SSE2, available on every x86-64 CPU
++    --enable-ssse3      x86 SSSE3
++    --enable-avx2       x86 AVX2
++    --enable-altivec    PowerPC AltiVec
++    --enable-neon       ARM NEON, available on every AArch64 CPU
++    --enable-alt-sbox   alternative sbox lookup for the block cipher
++
++See INSTALL for general configure usage.
++
++
++Performance
++===========
++
++test/benchbitslice decrypts and encrypts full batches of TS payloads.
++On one core of an Intel Core i5-10210U (up to 4.2 GHz), with gcc 16 and
++the default flags (-O3 -funroll-loops), it gives these speeds in Mbit/s:
++
++    backend   batch   decrypt   encrypt   decrypt with --enable-alt-sbox
++    uint32       32       855       882       869
++    uint64       64      1419      1397      1459
++    mmx          64      1151      1162      1179
++    sse2        128      1713      1769      1720
++    ssse3       128      1946      2008      1849
++    avx2        256      3270      3296      3267
++
++The classical implementation (test/benchdec, test/benchenc) decrypts
++106 and encrypts 120 Mbit/s on the same CPU. The alternative sbox
++lookup gains about 3 % with uint64 and MMX here and loses 5 % with
++SSSE3.
+ 
+ 
+ Algorithm overview
+@@ -32,8 +66,8 @@ The classical implementation can process a single packet on each
+ function call. It is the slowest implementation and must be used when
+ data packets are not available as a large batch at the same time.
+ 
+-This implementation average processing bitrate is between 20 Mbits/s
+-and 50 Mbits/s on modern PCs.
++This implementation processes about 100 Mbit/s on a current PC, see
++Performance.
+ 
+     #include <dvbcsa/dvbcsa.h>
+ 
+@@ -62,9 +96,8 @@ Parallel implementation API
+ The parallel implementation is faster but data packets need to be
+ batched together.
+ 
+-This implementation average processing bitrate is between 80 Mbits/s
+-and 200 Mbits/s on modern PCs. Performance heavily depends on bitslice
+-word width used, see install section.
++This implementation processes 0.8 to 3.3 Gbit/s per core on a current
++PC, depending on the bitslice backend, see Performance.
+ 
+     #include <dvbcsa/dvbcsa.h>
+ 
+@@ -79,13 +112,19 @@ The control word can be changed as needed using this function:
+     void dvbcsa_bs_key_set(const dvbcsa_cw_t cw,
+                            struct dvbcsa_bs_key_s *key);
+ 
++NDS VideoGuard streams in ECM mode 4 (iCAM) need the key set with the
++mode taken from the ECM; any other mode gives the regular key:
++
++    void dvbcsa_bs_key_set_ecm(unsigned char ecm, const dvbcsa_cw_t cw,
++                               struct dvbcsa_bs_key_s *key);
++
+ Packet batch must be available as an array of struct dvbcsa_bs_batch_s
+ to invoke encryption or decryption functions.
+ 
+     struct dvbcsa_bs_batch_s
+     {
+       unsigned char		*data;	/* pointer to payload */
+-      unsigned int		len;	/* payload bytes lenght */
++      unsigned int		len;	/* payload bytes length */
+     };
+ 
+ The array must not be greater than the maximum batch size returned by:
+@@ -96,7 +135,7 @@ An extra entry  with NULL data pointer must be  added to terminate the
+ array. Arrays with less entries  than the maximum batch size will take
+ the _same_ time to process as a full batch array.
+ 
+-An additional maximum packet lenght  parameter must be provided to the
++An additional maximum packet length  parameter must be provided to the
+ processing  functions. Packet  greater than  this limit  will  only be
+ partially  processed. It  must  be  a multiple  of  8. This  parameter
+ directly  control algorithm  cycles  count (and  processing time)  and
+diff --git a/configure.ac b/configure.ac
+index f0a1bb4..c40ffd0 100644
+--- a/configure.ac
++++ b/configure.ac
+@@ -3,55 +3,76 @@ AC_PREREQ(2.50)
+ 
+ AC_CANONICAL_HOST
+ 
+-AC_ARG_ENABLE(debug, AC_HELP_STRING(--enable-debug, [Enable debug]), enable_debug=$enableval, enable_debug=no)
++AC_CONFIG_MACRO_DIR([m4])
++
++AC_ARG_ENABLE(debug, AS_HELP_STRING([--enable-debug], [Enable debug]), enable_debug=$enableval, enable_debug=no)
+ 
+ if test "$enable_debug" = "yes" ; then
+-    GCC_CFLAGS="$CFLAGS -g -DDVBCSA_DEBUG -D_XOPEN_SOURCE=600"
++    GCC_CFLAGS="$CFLAGS -DDVBCSA_DEBUG -D_XOPEN_SOURCE=600"
++    GCC_OPTIMIZE="-g"
+ else
+-    GCC_CFLAGS="$CFLAGS -O3 -fomit-frame-pointer -D_XOPEN_SOURCE=600"
++    GCC_CFLAGS="$CFLAGS -D_XOPEN_SOURCE=600"
++    GCC_OPTIMIZE="-O3 -funroll-loops"
+ fi
+ 
+-AC_ARG_ENABLE(uint32, AC_HELP_STRING(--enable-uint32, [Use native 32 bits integers for bitslice]), enable_uint32=$enableval, enable_uint32=no)
+-AC_ARG_ENABLE(uint64, AC_HELP_STRING(--enable-uint64, [Use native 64 bits integers for bitslice]), enable_uint64=$enableval, enable_uint64=no)
+-AC_ARG_ENABLE(mmx, AC_HELP_STRING(--enable-mmx, [Use MMX for bitslice]), mmx_debug=$enableval, enable_mmx=no)
+-AC_ARG_ENABLE(sse2, AC_HELP_STRING(--enable-sse2, [Use SSE2 for bitslice]), sse2_debug=$enableval, enable_sse2=no)
+-AC_ARG_ENABLE(altivec, AC_HELP_STRING(--enable-altivec, [Use AltiVec for bitslice]), altivec_debug=$enableval, enable_altivec=no)
+-AC_ARG_ENABLE(neon, AC_HELP_STRING(--enable-neon, [Use ARM NEON for bitslice]),
++AC_ARG_ENABLE(uint32, AS_HELP_STRING([--enable-uint32], [Use native 32 bits integers for bitslice]), enable_uint32=$enableval, enable_uint32=no)
++AC_ARG_ENABLE(uint64, AS_HELP_STRING([--enable-uint64], [Use native 64 bits integers for bitslice]), enable_uint64=$enableval, enable_uint64=no)
++AC_ARG_ENABLE(mmx, AS_HELP_STRING([--enable-mmx], [Use MMX for bitslice]), mmx_debug=$enableval, enable_mmx=no)
++AC_ARG_ENABLE(sse2, AS_HELP_STRING([--enable-sse2], [Use SSE2 for bitslice]), sse2_debug=$enableval, enable_sse2=no)
++AC_ARG_ENABLE(ssse3, AS_HELP_STRING([--enable-ssse3], [Use SSSE3 for bitslice]), ssse3_debug=$enableval, enable_ssse3=no)
++AC_ARG_ENABLE(avx2, AS_HELP_STRING([--enable-avx2], [Use AVX2 for bitslice]), avx2_debug=$enableval, enable_avx2=no)
++AC_ARG_ENABLE(altivec, AS_HELP_STRING([--enable-altivec], [Use AltiVec for bitslice]), altivec_debug=$enableval, enable_altivec=no)
++AC_ARG_ENABLE(neon, AS_HELP_STRING([--enable-neon], [Use ARM NEON for bitslice]),
+               enable_neon=$enableval, enable_neon=no)
++AC_ARG_ENABLE(alt-sbox, AS_HELP_STRING([--enable-alt-sbox], [Use alternative sbox lookup, may be faster on some targets]), alt_sbox_debug=$enableval, enable_alt_sbox=no)
+ 
+-AM_INIT_AUTOMAKE(libdvbcsa, 1.2.0)
++AM_INIT_AUTOMAKE
+ AC_CONFIG_HEADERS(config.h)
+ 
+ AC_PROG_CC
+ 
+-AM_PROG_LIBTOOL
++LT_INIT
+ 
+ AC_LANG(C)
+ 
+-AC_STDC_HEADERS
+ AC_CHECK_HEADERS(assert.h)
+ 
+ AC_C_CONST
+ AC_C_INLINE
+ AC_CHECK_SIZEOF(long)
+ 
++AC_C_BIGENDIAN(
++ AC_DEFINE(DVBCSA_ENDIAN_BIG, 1, [Target is big-endian]),
++ AC_DEFINE(DVBCSA_ENDIAN_LITTLE, 1, [Target is little-endian]),
++ AC_MSG_ERROR(unknown endianess),
++ AC_MSG_ERROR(universial endianess not supported)
++)
++
++for flag in $GCC_OPTIMIZE; do
++     AX_CHECK_COMPILE_FLAG([$flag], [GCC_CFLAGS="$GCC_CFLAGS $flag"])
++done
++
+ if test "$enable_mmx" = "yes" ; then
+-     transpose_64=yes
+      AC_DEFINE(DVBCSA_USE_MMX, 1, Using MMX bitslice.)
+      GCC_CFLAGS="$GCC_CFLAGS -mmmx"
+ 
+ elif test "$enable_sse2" = "yes" ; then
+-     transpose_128=yes
+      AC_DEFINE(DVBCSA_USE_SSE, 1, Using SSE2 bitslice.)
+      GCC_CFLAGS="$GCC_CFLAGS -msse -msse2"
+ 
++elif test "$enable_ssse3" = "yes" ; then
++     AC_DEFINE(DVBCSA_USE_SSSE3, 1, Using SSSE3 bitslice.)
++     GCC_CFLAGS="$GCC_CFLAGS -mssse3"
++
++elif test "$enable_avx2" = "yes" ; then
++     AC_DEFINE(DVBCSA_USE_AVX2, 1, Using AVX2 bitslice.)
++     GCC_CFLAGS="$GCC_CFLAGS -mavx2"
++
+ elif test "$enable_altivec" = "yes" ; then
+-     transpose_128=yes
+      AC_DEFINE(DVBCSA_USE_ALTIVEC, 1, Using AltiVec bitslice.)
+      GCC_CFLAGS="$GCC_CFLAGS -maltivec -mabi=altivec"
+ 
+ elif test "$enable_neon" = "yes" ; then
+-     transpose_128=yes
+      AC_DEFINE(DVBCSA_USE_NEON, 1, Using NEON 128 bits ops bitslice.)
+      case $host_cpu in
+          arm64*|aarch64*) ;;
+@@ -75,13 +96,11 @@ elif test "$enable_uint32" = "yes" ; then
+      AC_DEFINE(DVBCSA_USE_UINT32, 1, Using 32 bits integer bitslice.)
+ 
+ elif test "$enable_uint64" = "yes" ; then
+-     transpose_64=yes
+      AC_DEFINE(DVBCSA_USE_UINT64, 1, Using 64 bits integer bitslice.)
+ 
+ else
+      case $ac_cv_sizeof_long in
+      	  8)
+-	       transpose_64=yes
+ 	       AC_DEFINE(DVBCSA_USE_UINT64, 1, Using 64 bits integer bitslice.)
+ 	  ;;
+ 	  *)
+@@ -91,8 +110,10 @@ else
+      esac
+ fi
+ 
+-AM_CONDITIONAL(TRANSPOSE_128, test "$transpose_128" = "yes")
+-AM_CONDITIONAL(TRANSPOSE_64, test "$transpose_64" = "yes")
++if test "$enable_alt_sbox" = "yes"; then
++     AC_DEFINE(DVBCSA_USE_ALT_SBOX, 1, Using alternative sbox lookup.)
++fi
++
+ AM_CONDITIONAL(TRANSPOSE_32, test "$transpose_32" = "yes")
+ 
+ # Use __attribute__((may_alias)) if a gcc-compatible C compiler is really GCC.
+@@ -133,7 +154,7 @@ fi
+ AC_CHECK_FUNC(posix_memalign, AC_DEFINE(HAVE_POSIX_MEMALIGN, 1, posix_memalign is available))
+ 
+ AC_MSG_CHECKING([_mm_malloc availability])
+-AC_TRY_LINK([#include <mm_malloc.h>], [_mm_malloc(8,8);],
++AC_LINK_IFELSE([AC_LANG_PROGRAM([[#include <mm_malloc.h>]], [[_mm_malloc(8,8);]])],
+     [
+ 	AC_DEFINE(HAVE_MM_MALLOC, 1, _mm_malloc is available)
+ 	AC_MSG_RESULT([found])
+@@ -141,9 +162,10 @@ AC_TRY_LINK([#include <mm_malloc.h>], [_mm_malloc(8,8);],
+ 	AC_MSG_RESULT([no])
+     ])
+ 
+-AC_OUTPUT([
++AC_CONFIG_FILES([
+   Makefile
+   src/Makefile
+   src/dvbcsa/Makefile
+   test/Makefile
+ ])
++AC_OUTPUT
+diff --git a/m4/ax_check_compile_flag.m4 b/m4/ax_check_compile_flag.m4
+new file mode 100644
+index 0000000..ca36397
+--- /dev/null
++++ b/m4/ax_check_compile_flag.m4
+@@ -0,0 +1,74 @@
++# ===========================================================================
++#   http://www.gnu.org/software/autoconf-archive/ax_check_compile_flag.html
++# ===========================================================================
++#
++# SYNOPSIS
++#
++#   AX_CHECK_COMPILE_FLAG(FLAG, [ACTION-SUCCESS], [ACTION-FAILURE], [EXTRA-FLAGS], [INPUT])
++#
++# DESCRIPTION
++#
++#   Check whether the given FLAG works with the current language's compiler
++#   or gives an error.  (Warnings, however, are ignored)
++#
++#   ACTION-SUCCESS/ACTION-FAILURE are shell commands to execute on
++#   success/failure.
++#
++#   If EXTRA-FLAGS is defined, it is added to the current language's default
++#   flags (e.g. CFLAGS) when the check is done.  The check is thus made with
++#   the flags: "CFLAGS EXTRA-FLAGS FLAG".  This can for example be used to
++#   force the compiler to issue an error when a bad flag is given.
++#
++#   INPUT gives an alternative input source to AC_COMPILE_IFELSE.
++#
++#   NOTE: Implementation based on AX_CFLAGS_GCC_OPTION. Please keep this
++#   macro in sync with AX_CHECK_{PREPROC,LINK}_FLAG.
++#
++# LICENSE
++#
++#   Copyright (c) 2008 Guido U. Draheim <guidod@gmx.de>
++#   Copyright (c) 2011 Maarten Bosmans <mkbosmans@gmail.com>
++#
++#   This program is free software: you can redistribute it and/or modify it
++#   under the terms of the GNU General Public License as published by the
++#   Free Software Foundation, either version 3 of the License, or (at your
++#   option) any later version.
++#
++#   This program is distributed in the hope that it will be useful, but
++#   WITHOUT ANY WARRANTY; without even the implied warranty of
++#   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General
++#   Public License for more details.
++#
++#   You should have received a copy of the GNU General Public License along
++#   with this program. If not, see <http://www.gnu.org/licenses/>.
++#
++#   As a special exception, the respective Autoconf Macro's copyright owner
++#   gives unlimited permission to copy, distribute and modify the configure
++#   scripts that are the output of Autoconf when processing the Macro. You
++#   need not follow the terms of the GNU General Public License when using
++#   or distributing such scripts, even though portions of the text of the
++#   Macro appear in them. The GNU General Public License (GPL) does govern
++#   all other use of the material that constitutes the Autoconf Macro.
++#
++#   This special exception to the GPL applies to versions of the Autoconf
++#   Macro released by the Autoconf Archive. When you make and distribute a
++#   modified version of the Autoconf Macro, you may extend this special
++#   exception to the GPL to apply to your modified version as well.
++
++#serial 4
++
++AC_DEFUN([AX_CHECK_COMPILE_FLAG],
++[AC_PREREQ(2.64)dnl for _AC_LANG_PREFIX and AS_VAR_IF
++AS_VAR_PUSHDEF([CACHEVAR],[ax_cv_check_[]_AC_LANG_ABBREV[]flags_$4_$1])dnl
++AC_CACHE_CHECK([whether _AC_LANG compiler accepts $1], CACHEVAR, [
++  ax_check_save_flags=$[]_AC_LANG_PREFIX[]FLAGS
++  _AC_LANG_PREFIX[]FLAGS="$[]_AC_LANG_PREFIX[]FLAGS $4 $1"
++  AC_COMPILE_IFELSE([m4_default([$5],[AC_LANG_PROGRAM()])],
++    [AS_VAR_SET(CACHEVAR,[yes])],
++    [AS_VAR_SET(CACHEVAR,[no])])
++  _AC_LANG_PREFIX[]FLAGS=$ax_check_save_flags])
++AS_VAR_IF(CACHEVAR,yes,
++  [m4_default([$2], :)],
++  [m4_default([$3], :)])
++AS_VAR_POPDEF([CACHEVAR])dnl
++])dnl AX_CHECK_COMPILE_FLAGS
+diff --git a/src/Makefile.am b/src/Makefile.am
+index 0b845d8..1d7b621 100644
+--- a/src/Makefile.am
++++ b/src/Makefile.am
+@@ -3,22 +3,21 @@ SUBDIRS = dvbcsa
+ 
+ lib_LTLIBRARIES = libdvbcsa.la
+ 
+-libdvbcsa_la_SOURCES = dvbcsa_algo.c dvbcsa_block.c dvbcsa_bs_algo.c	\
+-	dvbcsa_bs_block.c dvbcsa_bs_key.c dvbcsa_bs_stream.c		\
+-	dvbcsa_stream.c dvbcsa_bs.h dvbcsa_pv.h dvbcsa_bs_uint64.h	\
+-	dvbcsa_bs_uint32.h dvbcsa_bs_mmx.h dvbcsa_bs_sse.h		\
+-        dvbcsa_bs_neon.h dvbcsa_bs_altivec.h dvbcsa_bs_transpose.c dvbcsa_key.c
+-
+-if TRANSPOSE_128
+-libdvbcsa_la_SOURCES += dvbcsa_bs_transpose128.c
+-endif
+-
+-if TRANSPOSE_64
+-libdvbcsa_la_SOURCES += dvbcsa_bs_transpose64.c
+-endif
++libdvbcsa_la_SOURCES = \
++	dvbcsa_algo.c dvbcsa_block.c dvbcsa_stream.c dvbcsa_key.c \
++	dvbcsa_bs_algo.c dvbcsa_bs_block.c dvbcsa_bs_stream.c dvbcsa_bs_key.c \
++	dvbcsa_bs_transpose_block.c \
++	dvbcsa_bs_stream_kernel.inc dvbcsa_bs_stream_kernel.h \
++	dvbcsa_bs.h dvbcsa_pv.h dvbcsa_bs_transpose.h \
++	dvbcsa_bs_uint32.h dvbcsa_bs_uint64.h \
++	dvbcsa_bs_mmx.h dvbcsa_bs_sse.h \
++	dvbcsa_bs_avx2.h \
++	dvbcsa_bs_altivec.h dvbcsa_bs_neon.h
+ 
+ if TRANSPOSE_32
+-libdvbcsa_la_SOURCES += dvbcsa_bs_transpose32.c
++libdvbcsa_la_SOURCES += dvbcsa_bs_transpose_stream32.c
++else
++libdvbcsa_la_SOURCES += dvbcsa_bs_transpose_stream.c
+ endif
+ 
+ libdvbcsa_la_LDFLAGS = -version-info 2:0:1 $(libtool_flags)
+diff --git a/src/dvbcsa/dvbcsa.h b/src/dvbcsa/dvbcsa.h
+index cfd0ea4..2d4a6d5 100644
+--- a/src/dvbcsa/dvbcsa.h
++++ b/src/dvbcsa/dvbcsa.h
+@@ -13,9 +13,7 @@
+     General Public License for more details.
+ 
+     You should have received a copy of the GNU General Public License
+-    along with libdvbcsa; if not, write to the Free Software
+-    Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA
+-    02111-1307 USA
++    along with libdvbcsa; if not, see <https://www.gnu.org/licenses/>.
+ 
+     Parallel bitslice implementation based on FFdecsa,
+      Copyright (C) 2003-2004 fatih89r
+@@ -93,7 +91,7 @@ void dvbcsa_bs_key_free(struct dvbcsa_bs_key_s *key);
+ 
+ void dvbcsa_bs_key_set(const dvbcsa_cw_t cw, struct dvbcsa_bs_key_s *key);
+ 
+-void dvbcsa_bs_key_set_ecm(const unsigned char ecm, const dvbcsa_cw_t cw, struct dvbcsa_bs_key_s *key);
++void dvbcsa_bs_key_set_ecm(unsigned char ecm, const dvbcsa_cw_t cw, struct dvbcsa_bs_key_s *key);
+ 
+ /** get maximum number of packet per batch */
+ 
+diff --git a/src/dvbcsa_algo.c b/src/dvbcsa_algo.c
+index 6b4effe..172204d 100644
+--- a/src/dvbcsa_algo.c
++++ b/src/dvbcsa_algo.c
+@@ -13,9 +13,7 @@
+     General Public License for more details.
+ 
+     You should have received a copy of the GNU General Public License
+-    along with libdvbcsa; if not, write to the Free Software
+-    Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA
+-    02111-1307 USA
++    along with libdvbcsa; if not, see <https://www.gnu.org/licenses/>.
+ 
+     (c) 2006-2008 Alexandre Becoulet <alexandre.becoulet@free.fr>
+ 
+@@ -58,7 +56,7 @@ void dvbcsa_encrypt (const struct dvbcsa_key_s *key, uint8_t *data, unsigned int
+ #ifndef DVBCSA_DISABLE_BLOCK
+   dvbcsa_block_encrypt(key->sch, data + alen - 8, data + alen - 8);
+ 
+-  for (i = alen - 16; i >= 0; i -= 8)
++  for (i = (int)alen - 16; i >= 0; i -= 8)
+     {
+       dvbcsa_xor_64(data + i, data + i + 8);
+       dvbcsa_block_encrypt(key->sch, data + i, data + i);
+diff --git a/src/dvbcsa_block.c b/src/dvbcsa_block.c
+index a036242..4153e61 100644
+--- a/src/dvbcsa_block.c
++++ b/src/dvbcsa_block.c
+@@ -13,9 +13,7 @@
+     General Public License for more details.
+ 
+     You should have received a copy of the GNU General Public License
+-    along with libdvbcsa; if not, write to the Free Software
+-    Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA
+-    02111-1307 USA
++    along with libdvbcsa; if not, see <https://www.gnu.org/licenses/>.
+ 
+     (c) 2006-2008 Alexandre Becoulet <alexandre.becoulet@free.fr>
+ 
+diff --git a/src/dvbcsa_bs.h b/src/dvbcsa_bs.h
+index 7e0f2cc..6db2807 100644
+--- a/src/dvbcsa_bs.h
++++ b/src/dvbcsa_bs.h
+@@ -13,9 +13,7 @@
+     General Public License for more details.
+ 
+     You should have received a copy of the GNU General Public License
+-    along with libdvbcsa; if not, write to the Free Software
+-    Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA
+-    02111-1307 USA
++    along with libdvbcsa; if not, see <https://www.gnu.org/licenses/>.
+ 
+     Based on FFdecsa, Copyright (C) 2003-2004  fatih89r
+ 
+@@ -42,6 +40,12 @@
+ #elif defined(DVBCSA_USE_SSE)
+ # include "dvbcsa_bs_sse.h"
+ 
++#elif defined(DVBCSA_USE_SSSE3)
++# include "dvbcsa_bs_sse.h"
++
++#elif defined(DVBCSA_USE_AVX2)
++# include "dvbcsa_bs_avx2.h"
++
+ #elif defined(DVBCSA_USE_ALTIVEC)
+ # include "dvbcsa_bs_altivec.h"
+ 
+@@ -52,6 +56,11 @@
+ # error No dvbcsa word size defined
+ #endif
+ 
++#define DVBCSA_UNROLL2(...) __VA_ARGS__ __VA_ARGS__
++#define DVBCSA_UNROLL4(...) DVBCSA_UNROLL2(__VA_ARGS__) DVBCSA_UNROLL2(__VA_ARGS__)
++#define DVBCSA_UNROLL8(...) DVBCSA_UNROLL4(__VA_ARGS__) DVBCSA_UNROLL4(__VA_ARGS__)
++#define DVBCSA_UNROLL16(...) DVBCSA_UNROLL8(__VA_ARGS__) DVBCSA_UNROLL8(__VA_ARGS__)
++
+ #if DVBCSA_BS_MAX_PACKET_LEN % 8 != 0
+ # error DVBCSA_BS_MAX_PACKET_LEN must be a multiple of 8
+ #endif
+@@ -66,8 +75,7 @@ typedef union {
+ struct dvbcsa_bs_pkt_buf {
+   int                n_packets;
+   unsigned int       maxlen;
+-  unsigned int       len8[BS_BATCH_SIZE];   /* ceil(len_b/8): blocks touched by cipher */
+-  unsigned int       len_b[BS_BATCH_SIZE];  /* bytes processed, min(len, maxlen): for floor(len_b/8) CBC bounds */
++  unsigned int       len8[BS_BATCH_SIZE];   /* bytes processed, rounded down to whole blocks */
+   dvbcsa_bs_block8_t data[BS_BATCH_SIZE * BS_PKT_BLOCKS8];
+ };
+ 
+@@ -94,14 +102,17 @@ void dvbcsa_bs_block_transpose_in(dvbcsa_bs_word_t *out,
+ 				  const struct dvbcsa_bs_pkt_buf *pkt_buf,
+ 				  unsigned int offset);
+ 
+-void dvbcsa_bs_block_transpose_out(dvbcsa_bs_word_t *in,
+-				   struct dvbcsa_bs_pkt_buf *pkt_buf,
+-				   unsigned int offset);
++void dvbcsa_bs_block_clear_unused(dvbcsa_bs_word_t *out,
++				  const struct dvbcsa_bs_pkt_buf *pkt_buf);
++
++void dvbcsa_bs_block_transpose_out_and_xor(dvbcsa_bs_word_t *in,
++					   struct dvbcsa_bs_pkt_buf *pkt_buf,
++					   unsigned int offset, int encrypt);
+ 
+ void dvbcsa_bs_stream_transpose_out(struct dvbcsa_bs_pkt_buf *pkt_buf,
+ 				    unsigned int index, dvbcsa_bs_word_t *row);
+ 
+-void dvbcsa_bs_stream_transpose_in(struct dvbcsa_bs_pkt_buf *pkt_buf,
++void dvbcsa_bs_stream_transpose_in(const struct dvbcsa_bs_pkt_buf *pkt_buf,
+ 				   dvbcsa_bs_word_t *row);
+ 
+ 
+diff --git a/src/dvbcsa_bs_algo.c b/src/dvbcsa_bs_algo.c
+index 2b75861..9b4c344 100644
+--- a/src/dvbcsa_bs_algo.c
++++ b/src/dvbcsa_bs_algo.c
+@@ -13,9 +13,7 @@
+     General Public License for more details.
+ 
+     You should have received a copy of the GNU General Public License
+-    along with libdvbcsa; if not, write to the Free Software
+-    Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA
+-    02111-1307 USA
++    along with libdvbcsa; if not, see <https://www.gnu.org/licenses/>.
+ 
+     Based on FFdecsa, Copyright (C) 2003-2004  fatih89r
+ 
+@@ -57,9 +55,10 @@ dvbcsa_pkt_buf_load(struct dvbcsa_bs_pkt_buf *pkt_buf,
+ #ifdef HAVE_ASSERT_H
+       assert(i < BS_BATCH_SIZE);
+ #endif
+-      pkt_buf->len8[i] = (len + 7) / 8;
+-      pkt_buf->len_b[i] = len;
++      pkt_buf->len8[i] = len & ~7u;
+       memcpy(&pkt_buf->data[i * BS_PKT_BLOCKS8], pcks[i].data, len);
++      /* the transposes read whole blocks up to maxlen */
++      memset((uint8_t *)&pkt_buf->data[i * BS_PKT_BLOCKS8] + len, 0, maxlen - len);
+       pkt_buf->n_packets++;
+     }
+ }
+@@ -71,7 +70,8 @@ dvbcsa_pkt_buf_store(const struct dvbcsa_bs_pkt_buf *pkt_buf,
+   int	i;
+ 
+   for (i = 0; i < pkt_buf->n_packets; i++)
+-    memcpy(pcks[i].data, &pkt_buf->data[i * BS_PKT_BLOCKS8], pkt_buf->len_b[i]);
++    memcpy(pcks[i].data, &pkt_buf->data[i * BS_PKT_BLOCKS8],
++	   pcks[i].len < pkt_buf->maxlen ? pcks[i].len : pkt_buf->maxlen);
+ }
+ 
+ void dvbcsa_bs_decrypt(const struct dvbcsa_bs_key_s *key,
+diff --git a/src/dvbcsa_bs_altivec.h b/src/dvbcsa_bs_altivec.h
+index 9b92dec..315cb94 100644
+--- a/src/dvbcsa_bs_altivec.h
++++ b/src/dvbcsa_bs_altivec.h
+@@ -13,9 +13,7 @@
+     General Public License for more details.
+ 
+     You should have received a copy of the GNU General Public License
+-    along with libdvbcsa; if not, write to the Free Software
+-    Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA
+-    02111-1307 USA
++    along with libdvbcsa; if not, see <https://www.gnu.org/licenses/>.
+ 
+     Based on FFdecsa, Copyright (C) 2003-2004  fatih89r
+ 
+@@ -100,8 +98,6 @@ static DVBCSA_INLINE dvbcsa_bs_word_t get_bs_val8( uint8_t val, dvbcsa_bs_word_t
+ 
+ #define BS_SHL(a, n)	({ dvbcsa_bs_word_t x = SHVAL_##n; vec_sll(vec_slo((a), x), x); })
+ #define BS_SHR(a, n)	({ dvbcsa_bs_word_t x = SHVAL_##n; vec_srl(vec_sro((a), x), x); })
+-#define BS_SHL8(a, n)	({ dvbcsa_bs_word_t x = vec_splat_u8(n*2); x = vec_add(x,x); x = vec_add(x,x); vec_slo((a), x); })
+-#define BS_SHR8(a, n)	({ dvbcsa_bs_word_t x = vec_splat_u8(n*2); x = vec_add(x,x); x = vec_add(x,x); vec_sro((a), x); })
+ 
+ #define BS_EXTRACT8(a, n) ((dvbcsa_u8_aliasing_t *)&(a))[15 - (n)]
+ 
+diff --git a/src/dvbcsa_bs_avx2.h b/src/dvbcsa_bs_avx2.h
+new file mode 100644
+index 0000000..afef843
+--- /dev/null
++++ b/src/dvbcsa_bs_avx2.h
+@@ -0,0 +1,112 @@
++/*
++
++    This file is part of libdvbcsa.
++
++    libdvbcsa is free software; you can redistribute it and/or modify
++    it under the terms of the GNU General Public License as published
++    by the Free Software Foundation; either version 2 of the License,
++    or (at your option) any later version.
++
++    libdvbcsa is distributed in the hope that it will be useful, but
++    WITHOUT ANY WARRANTY; without even the implied warranty of
++    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++    General Public License for more details.
++
++    You should have received a copy of the GNU General Public License
++    along with libdvbcsa; if not, see <https://www.gnu.org/licenses/>.
++
++    Based on FFdecsa, Copyright (C) 2003-2004  fatih89r
++
++    (c) 2006-2008 Alexandre Becoulet <alexandre.becoulet@free.fr>
++
++*/
++
++#ifndef DVBCSA_AVX2_H_
++#define DVBCSA_AVX2_H_
++
++#include <immintrin.h>
++
++typedef __m256i dvbcsa_bs_word_t;
++
++#define BS_BATCH_SIZE 256
++#define BS_BATCH_BYTES 32
++
++#define BS_VAL(n, m)    _mm256_set_epi64x((long long)(n), (long long)(m), (long long)(n), (long long)(m))
++#define BS_VAL64(n)     BS_VAL(0x##n##ULL, 0x##n##ULL)
++#define BS_VAL32(n)     BS_VAL64(n##n)
++#define BS_VAL16(n)     BS_VAL32(n##n)
++#define BS_VAL8(n)      BS_VAL16(n##n)
++
++#define BS_AND(a, b)    _mm256_and_si256((a), (b))
++#define BS_OR(a, b)     _mm256_or_si256((a), (b))
++#define BS_XOR(a, b)    _mm256_xor_si256((a), (b))
++#define BS_NOT(a)       _mm256_andnot_si256((a), BS_VAL8(ff))
++
++#define BS_SHL(a, n)    _mm256_slli_epi64(a, n)
++#define BS_SHR(a, n)    _mm256_srli_epi64(a, n)
++
++#define BS_EXTRACT8(a, n) ((dvbcsa_u8_aliasing_t *)&(a))[n]
++
++#define BS_EMPTY()
++
++/* BS_LOAD_DEINTERLEAVE_8 stub: deinterleaving is done by BLOCK_SBOX_PERMUTE */
++#define BS_LOAD_DEINTERLEAVE_8(ptr, var_lo, var_hi) \
++      {\
++      (var_lo) = _mm256_load_si256((ptr)); \
++      (var_hi) = _mm256_load_si256((ptr) + 1); \
++      }
++
++static const uint16_t dvbcsa_block_sbox_perm[257];
++
++static inline void avx2_block_sbox_permute(dvbcsa_bs_word_t *src,
++                                           dvbcsa_bs_word_t *dst)
++{
++  int j;
++  dvbcsa_bs_word_t a, i, b, res1, res2;
++  dvbcsa_bs_word_t lsb_mask = _mm256_set_epi32(0xff, 0xff, 0xff, 0xff, \
++                                               0xff, 0xff, 0xff, 0xff);
++  dvbcsa_bs_word_t lsw_mask = _mm256_set_epi32(0xffff, 0xffff, 0xffff, 0xffff, \
++                                               0xffff, 0xffff, 0xffff, 0xffff);
++  dvbcsa_bs_word_t shuffle_mask = _mm256_set_epi8(15,13,11,9,7,5,3,1, \
++                                                  14,12,10,8,6,4,2,0, \
++                                                  15,13,11,9,7,5,3,1, \
++                                                  14,12,10,8,6,4,2,0);
++  for (j = 0; j < 8; j++)
++    {
++      i = _mm256_load_si256(src + j);
++
++      a = BS_AND(i, lsb_mask);
++      b = _mm256_i32gather_epi32((const int *)dvbcsa_block_sbox_perm, a, 2);
++      res1 = BS_AND(b, lsw_mask);
++
++      i = _mm256_srli_epi32(i, 8);
++      a = BS_AND(i, lsb_mask);
++      b = _mm256_i32gather_epi32((const int *)dvbcsa_block_sbox_perm, a, 2);
++      b = _mm256_slli_epi32(b, 16);
++      res1 = BS_OR(res1, b);
++
++      i = _mm256_srli_epi32(i, 8);
++      a = BS_AND(i, lsb_mask);
++      b = _mm256_i32gather_epi32((const int *)dvbcsa_block_sbox_perm, a, 2);
++      res2 = BS_AND(b, lsw_mask);
++
++      i = _mm256_srli_epi32(i, 8);
++      a = BS_AND(i, lsb_mask);
++      b = _mm256_i32gather_epi32((const int *)dvbcsa_block_sbox_perm, a, 2);
++      b = _mm256_slli_epi32(b, 16);
++      res2 = BS_OR(res2, b);
++
++      a = _mm256_shuffle_epi8(res1, shuffle_mask);
++      b = _mm256_shuffle_epi8(res2, shuffle_mask);
++      res1 = _mm256_unpacklo_epi16(a, b);
++      res2 = _mm256_unpackhi_epi16(a, b);
++
++      _mm256_store_si256(dst + 2 * j, res1);
++      _mm256_store_si256(dst + 2 * j + 1, res2);
++    }
++}
++
++#define BLOCK_SBOX_PERMUTE(in_buf, out_buf) avx2_block_sbox_permute(in_buf, out_buf);
++
++#endif
++
+diff --git a/src/dvbcsa_bs_block.c b/src/dvbcsa_bs_block.c
+index c49afb2..a5bc441 100644
+--- a/src/dvbcsa_bs_block.c
++++ b/src/dvbcsa_bs_block.c
+@@ -13,9 +13,7 @@
+     General Public License for more details.
+ 
+     You should have received a copy of the GNU General Public License
+-    along with libdvbcsa; if not, write to the Free Software
+-    Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA
+-    02111-1307 USA
++    along with libdvbcsa; if not, see <https://www.gnu.org/licenses/>.
+ 
+     Based on FFdecsa, Copyright (C) 2003-2004  fatih89r
+ 
+@@ -26,54 +24,269 @@
+ #include "dvbcsa/dvbcsa.h"
+ #include "dvbcsa_bs.h"
+ 
+-#define BS_XOREQ(a, b)	do { dvbcsa_bs_word_t *_t = &(a); *_t = BS_XOR(*_t, (b)); } while (0)
++#ifdef DVBCSA_USE_ALT_SBOX
++
++#ifdef DVBCSA_ENDIAN_LITTLE
++#define BLOCK_ALT_SBOX_LOAD(src, a, b, c, d) \
++    (a) = (src) & 0xff; \
++    (b) = ((src) >>  8) & 0xff; \
++    (c) = ((src) >> 16) & 0xff; \
++    (d) = ((src) >> 24) & 0xff;
++#else
++#define BLOCK_ALT_SBOX_LOAD(src, a, b, c, d) \
++    (a) = ((src) >> 24) & 0xff; \
++    (b) = ((src) >> 16) & 0xff; \
++    (c) = ((src) >>  8) & 0xff; \
++    (d) = (src) & 0xff;
++#endif
++
++#endif
++
++/* SIMD targets which support loading streams of two interleaved bytes */
++#ifdef BS_LOAD_DEINTERLEAVE_8
++
++/*
++  sbox + permute table - both values at one look-up
++
++  LSB: sbox output
++  MSB: permuted sbox output
++*/
++/* 257 entries, not 256: the AVX2 backend gathers 32 bits at a time with
++   scale 2, so a lookup of index 255 loads the dword at byte offset 510 and
++   reads two bytes past the last real entry.  The padding entry keeps that
++   access in bounds; its value is never used.  */
++static const uint16_t dvbcsa_block_sbox_perm[257] =
++  {
++    0xd43a, 0xd9ea, 0x5168, 0xfdfe, 0xc633, 0x5be9, 0x1888, 0x941a,
++    0x8a83, 0xbbcf, 0x4be1, 0xf77f, 0xdcba, 0xc9e2, 0x5438, 0x8412,
++    0x59e8, 0xe227, 0x4361, 0x2e95, 0x300c, 0xe436, 0x6be5, 0x4570,
++    0xc8a2, 0xa006, 0x8882, 0x757c, 0xa617, 0xcaa3, 0xe026, 0x1349,
++    0xfcbe, 0xd57a, 0x736d, 0xa347, 0x0bc1, 0x0751, 0xba8f, 0xcff3,
++    0x39cc, 0x975b, 0xe367, 0x7ebd, 0x3bcd, 0x1418, 0x1008, 0x1bc9,
++    0xffff, 0x5369, 0xfbef, 0x8203, 0xb14e, 0x1148, 0x914a, 0x2884,
++    0xf63f, 0x6cb4, 0x0410, 0x2004, 0x3ddc, 0x6ff5, 0x355c, 0xa9c6,
++    0xa416, 0xdaab, 0x78ac, 0x314c, 0x4ff1, 0xd16a, 0xf22f, 0x743c,
++    0xd63b, 0x2dd4, 0x2fd5, 0x2c94, 0x0dd0, 0x29c4, 0xc363, 0xc162,
++    0x4771, 0x4aa1, 0x5ff9, 0xb34f, 0xf02e, 0xd8aa, 0x2bc5, 0xa556,
++    0xcbe3, 0x5639, 0x8e93, 0xb9ce, 0x6365, 0x6164, 0x69e4, 0x1558,
++    0x716c, 0x1619, 0x8142, 0x5779, 0x3fdd, 0xf9ee, 0xac96, 0xedf6,
++    0x988a, 0x79ec, 0xb41e, 0x2a85, 0x8753, 0x2345, 0xbdde, 0xdebb,
++    0xf57e, 0x900a, 0x9c9a, 0x8613, 0xd02a, 0x3e9d, 0x89c2, 0xb55e,
++    0x955a, 0xb61f, 0xc432, 0x6635, 0x3c9c, 0x58a8, 0xc773, 0x4430,
++    0x5229, 0x763d, 0xebe7, 0x8c92, 0xaa87, 0x961b, 0xd22b, 0x934b,
++    0x6aa5, 0xa757, 0xae97, 0x0140, 0x2615, 0xe9e6, 0x7cbc, 0xb00e,
++    0xdbeb, 0x8bc3, 0x6434, 0x722d, 0x5cb8, 0x2144, 0x6225, 0x68a4,
++    0x341c, 0xabc7, 0xc223, 0x7bed, 0x0c90, 0xf16e, 0x0550, 0x0000,
++    0x1e99, 0xbc9e, 0x334d, 0x1fd9, 0x9dda, 0x3a8d, 0xf36f, 0xb75f,
++    0xf43e, 0xafd7, 0x4221, 0x6574, 0xa886, 0xbfdf, 0xd36b, 0x2205,
++    0xb88e, 0x375d, 0xe637, 0x0611, 0x8dd2, 0x5028, 0x6775, 0xadd6,
++    0xeaa7, 0xe777, 0x6024, 0xfebf, 0x4df0, 0x4cb0, 0x8002, 0xeeb7,
++    0x5df8, 0x7dfc, 0x0a81, 0x1209, 0x4eb1, 0x0201, 0xe576, 0x0e91,
++    0x777d, 0xb20f, 0x19c8, 0x48a0, 0xcdf2, 0x9bcb, 0x5578, 0x4160,
++    0x0fd1, 0xeff7, 0x49e0, 0x6eb5, 0x1c98, 0xc022, 0xceb3, 0x4020,
++    0x361d, 0xe8a6, 0x9fdb, 0xd77b, 0x1759, 0xbe9f, 0xf8ae, 0x4631,
++    0xdffb, 0x8fd3, 0xecb6, 0x99ca, 0x8343, 0xc572, 0xa207, 0x6df4,
++    0x1dd8, 0x0341, 0x2414, 0x2755, 0x320d, 0x2554, 0x9a8b, 0x5eb9,
++    0x7aad, 0xa146, 0x920b, 0xfaaf, 0x0880, 0x8552, 0x702c, 0xddfa,
++    0x388c, 0x1a89, 0xe166, 0x7ffd, 0xccb2, 0x5aa9, 0x9e9b, 0x09c0,
++    0x0000  /* padding, see comment above */
++  };
++
++#ifdef DVBCSA_USE_ALT_SBOX
++
++/* A target header may already provide a SIMD BLOCK_SBOX_PERMUTE (AVX2 does);
++   that one wins, exactly as in the non-alt branch below.  Without this guard
++   the macro is silently redefined and the scalar body is handed SIMD-width
++   scratch buffers, producing wrong plaintext.  */
++#ifndef BLOCK_SBOX_PERMUTE
++
++#define BLOCK_SBOX_PERMUTE(in_buf, out_buf) \
++    { \
++    dvbcsa_u32_aliasing_t *src = (dvbcsa_u32_aliasing_t *)(in_buf); \
++    dvbcsa_u16_aliasing_t *dst = (dvbcsa_u16_aliasing_t *)(out_buf); \
++    uint32_t a, b, c, d; \
++    uint32_t s; \
++    int j; \
++    s = *src; \
++    for (j = 0; j < BS_BATCH_BYTES/4 * 8 - 1;) \
++      { \
++        j++; \
++        BLOCK_ALT_SBOX_LOAD(s, a, b, c, d) \
++        s = src[j]; \
++        dst[0] = dvbcsa_block_sbox_perm[a]; \
++        dst[1] = dvbcsa_block_sbox_perm[b]; \
++        dst[2] = dvbcsa_block_sbox_perm[c]; \
++        dst[3] = dvbcsa_block_sbox_perm[d]; \
++        dst += 4; \
++      } \
++      BLOCK_ALT_SBOX_LOAD(s, a, b, c, d) \
++      dst[0] = dvbcsa_block_sbox_perm[a]; \
++      dst[1] = dvbcsa_block_sbox_perm[b]; \
++      dst[2] = dvbcsa_block_sbox_perm[c]; \
++      dst[3] = dvbcsa_block_sbox_perm[d]; \
++    }
++
++#endif /* ifndef BLOCK_SBOX_PERMUTE */
++
++#else
++
++#ifndef BLOCK_SBOX_PERMUTE
++
++#define BLOCK_SBOX_PERMUTE(in_buf, out_buf) \
++    { \
++    dvbcsa_u8_aliasing_t *src = (dvbcsa_u8_aliasing_t *)(in_buf); \
++    dvbcsa_u16_aliasing_t *dst = (dvbcsa_u16_aliasing_t *)(out_buf); \
++    uint8_t a, b, c, d; \
++    int j; \
++    for (j = 0; j < BS_BATCH_BYTES * 8; j += 4) \
++      { \
++        a = src[j + 0]; \
++        b = src[j + 1]; \
++        c = src[j + 2]; \
++        d = src[j + 3]; \
++        dst[j + 0] = dvbcsa_block_sbox_perm[a]; \
++        dst[j + 1] = dvbcsa_block_sbox_perm[b]; \
++        dst[j + 2] = dvbcsa_block_sbox_perm[c]; \
++        dst[j + 3] = dvbcsa_block_sbox_perm[d]; \
++      } \
++    }
++
++#endif /* ifndef BLOCK_SBOX_PERMUTE */
++
++#endif /* USE_ALT_SBOX */
++
++#else /* no BS_LOAD_DEINTERLEAVE_8 */
++
++#ifdef DVBCSA_USE_ALT_SBOX
++
++#define BLOCK_SBOX(in_buf, out_buf) \
++    { \
++    dvbcsa_u32_aliasing_t *src = (dvbcsa_u32_aliasing_t *)(in_buf); \
++    dvbcsa_u8_aliasing_t *dst = (dvbcsa_u8_aliasing_t *)(out_buf); \
++    uint32_t a, b, c, d; \
++    uint32_t s; \
++    int j; \
++    s = *src; \
++    for (j = 0; j < BS_BATCH_BYTES/4 * 8 - 1;) \
++      { \
++        j++; \
++        BLOCK_ALT_SBOX_LOAD(s, a, b, c, d) \
++        s = src[j]; \
++        dst[0] = dvbcsa_block_sbox[a]; \
++        dst[1] = dvbcsa_block_sbox[b]; \
++        dst[2] = dvbcsa_block_sbox[c]; \
++        dst[3] = dvbcsa_block_sbox[d]; \
++        dst += 4; \
++      } \
++      BLOCK_ALT_SBOX_LOAD(s, a, b, c, d) \
++      dst[0] = dvbcsa_block_sbox[a]; \
++      dst[1] = dvbcsa_block_sbox[b]; \
++      dst[2] = dvbcsa_block_sbox[c]; \
++      dst[3] = dvbcsa_block_sbox[d]; \
++    }
++
++#else
++
++#define BLOCK_SBOX(in_buf, out_buf) \
++    { \
++    dvbcsa_u8_aliasing_t *src = (dvbcsa_u8_aliasing_t *)(in_buf); \
++    dvbcsa_u8_aliasing_t *dst = (dvbcsa_u8_aliasing_t *)(out_buf); \
++    uint8_t a, b, c, d; \
++    int j; \
++    for (j = 0; j < BS_BATCH_BYTES * 8; j += 4) \
++      { \
++        a = src[j + 0]; \
++        b = src[j + 1]; \
++        c = src[j + 2]; \
++        d = src[j + 3]; \
++        dst[j + 0] = dvbcsa_block_sbox[a]; \
++        dst[j + 1] = dvbcsa_block_sbox[b]; \
++        dst[j + 2] = dvbcsa_block_sbox[c]; \
++        dst[j + 3] = dvbcsa_block_sbox[d]; \
++      } \
++    }
++
++#endif /* DVBCSA_USE_ALT_SBOX */
++
++#define BLOCK_PERMUTE_LOGIC(in, out) \
++    { \
++    (out) = BS_OR( \
++        BS_OR( \
++              BS_OR (BS_SHL (BS_AND (in, BS_VAL8(29)), 1), \
++                     BS_SHL (BS_AND (in, BS_VAL8(02)), 6)), \
++              BS_OR (BS_SHL (BS_AND (in, BS_VAL8(04)), 3), \
++                     BS_SHR (BS_AND (in, BS_VAL8(10)), 2))), \
++        BS_OR(       BS_SHR (BS_AND (in, BS_VAL8(40)), 6), \
++                     BS_SHR (BS_AND (in, BS_VAL8(80)), 4))); \
++    }
++
++#endif /* BS_LOAD_DEINTERLEAVE_8 */
+ 
+ DVBCSA_INLINE static inline void
+ dvbcsa_bs_block_decrypt_register (const dvbcsa_bs_word_t *block, dvbcsa_bs_word_t *r)
+ {
+-  int	i, j, g;
++  dvbcsa_bs_word_t scratch1[8];
++#ifdef BS_LOAD_DEINTERLEAVE_8
++  dvbcsa_bs_word_t scratch2[8 * 2];
++#else
++  dvbcsa_bs_word_t scratch2[8];
++#endif
++  int i, g;
+ 
+   r += 8 * 56;
+ 
+-  // loop over kk[55]..kk[0]
++  /* loop over kk[55]..kk[0] */
+   for (i = 55; i >= 0; i--)
+     {
+       dvbcsa_bs_word_t *r6_N = r + 8 * 6;
+ 
+-      r -= 8;	/* virtual shift of registers */
++      r -= 8;   /* virtual shift of registers */
+ 
+       for (g = 0; g < 8; g++)
+-	{
+-	  union {
+-	    dvbcsa_bs_word_t so;
+-	    uint8_t si[BS_BATCH_BYTES];
+-	  } u;
+-
+-	  u.so = BS_XOR(block[i], r6_N[g]);
++        scratch1[g] = BS_XOR(block[i], r6_N[g]);
+ 
+-	  for (j = 0; j < BS_BATCH_BYTES; j++)
+-	    u.si[j] = dvbcsa_block_sbox[u.si[j]];
++#ifdef BS_LOAD_DEINTERLEAVE_8
++      /* sbox + bit permutation */
++      BLOCK_SBOX_PERMUTE(scratch1, scratch2);
++#else
++      /* only sbox */
++      BLOCK_SBOX(scratch1, scratch2);
++#endif
+ 
+-	  dvbcsa_bs_word_t sbox_out = u.so;
+-
+-	  // bit permutation
+-
+-	  dvbcsa_bs_word_t in = BS_OR(
+-				      BS_OR(
+-					    BS_OR (BS_SHL (BS_AND (sbox_out, BS_VAL8(29)), 1),
+-						   BS_SHL (BS_AND (sbox_out, BS_VAL8(02)), 6)),
+-					    BS_OR (BS_SHL (BS_AND (sbox_out, BS_VAL8(04)), 3),
+-						   BS_SHR (BS_AND (sbox_out, BS_VAL8(10)), 2))),
+-				      BS_OR(       BS_SHR (BS_AND (sbox_out, BS_VAL8(40)), 6),
+-					           BS_SHR (BS_AND (sbox_out, BS_VAL8(80)), 4)));
+-
+-	  dvbcsa_bs_word_t w = BS_XOR(r[8 * 8 + g], sbox_out);
+-
+-	  r[8 * 0 + g] = w;
+-	  BS_XOREQ(r[8 * 2 + g], w);
+-	  BS_XOREQ(r[8 * 3 + g], w);
+-	  BS_XOREQ(r[8 * 4 + g], w);
+-	  BS_XOREQ(r[8 * 6 + g], in);
++      for (g = 0; g < 8; g++)
++        {
++          dvbcsa_bs_word_t sbox_out, perm_out, w, tmp1, tmp2, tmp3, tmp4;
++
++#ifdef BS_LOAD_DEINTERLEAVE_8
++          BS_LOAD_DEINTERLEAVE_8(scratch2 + g * 2, sbox_out, perm_out);
++#else
++          sbox_out = scratch2[g];
++          BLOCK_PERMUTE_LOGIC(sbox_out, perm_out);
++#endif
++          /*
++              w = r[8 * 8 + g] ^ sbox_out;
++              r[8 * 0 + g] = w;
++              r[8 * 2 + g] ^= w;
++              r[8 * 3 + g] ^= w;
++              r[8 * 4 + g] ^ =w;
++              r[8 * 6 + g] ^= perm_out;
++          */
++
++          w = r[8 * 8 + g];
++          tmp1 = r[8 * 2 + g];
++          tmp2 = r[8 * 3 + g];
++          tmp3 = r[8 * 4 + g];
++          w = BS_XOR(w, sbox_out);
++          tmp4 = r[8 * 6 + g];
++          tmp1 = BS_XOR(tmp1, w);
++          tmp2 = BS_XOR(tmp2, w);
++          tmp3 = BS_XOR(tmp3, w);
++          r[8 * 0 + g] = w;
++          r[8 * 2 + g] = tmp1;
++          tmp4 = BS_XOR(tmp4, perm_out);
++          r[8 * 3 + g] = tmp2;
++          r[8 * 4 + g] = tmp3;
++          r[8 * 6 + g] = tmp4;
+ 	}
+     }
+ }
+@@ -81,83 +294,87 @@ dvbcsa_bs_block_decrypt_register (const dvbcsa_bs_word_t *block, dvbcsa_bs_word_
+ DVBCSA_INLINE static inline void
+ dvbcsa_bs_block_decrypt_block(const struct dvbcsa_bs_key_s *key,
+ 			      struct dvbcsa_bs_pkt_buf *pkt_buf,
+-			      unsigned int offset)
++			      unsigned int offset, dvbcsa_bs_word_t *r)
+ {
+-  dvbcsa_bs_word_t	r[8 * (8 + 56)];
+-
+   dvbcsa_bs_block_transpose_in(r + 8 * 56, pkt_buf, offset);
+   dvbcsa_bs_block_decrypt_register(key->block, r);
+-  dvbcsa_bs_block_transpose_out(r, pkt_buf, offset);
++  dvbcsa_bs_block_transpose_out_and_xor(r, pkt_buf, offset, 0);
+ }
+ 
+ void dvbcsa_bs_block_decrypt_batch(const struct dvbcsa_bs_key_s *key,
+ 				   struct dvbcsa_bs_pkt_buf *pkt_buf)
+ {
++  dvbcsa_bs_word_t	r[8 * (8 + 56)];
+   unsigned int	i;
+ 
+-  /* decrypt first block */
+-  dvbcsa_bs_block_decrypt_block(key, pkt_buf, 0);
+-
+-  for (i = 8; i < pkt_buf->maxlen; i += 8)
+-    {
+-      unsigned int	blk = i / 8;
+-      unsigned int	g;
+-
+-      /* chained cipher XOR */
+-      for (g = 0; g < (unsigned int)pkt_buf->n_packets; g++)
+-	if (blk < pkt_buf->len_b[g] / 8)
+-	  pkt_buf->data[g * BS_PKT_BLOCKS8 + blk - 1].u64 ^=
+-	    pkt_buf->data[g * BS_PKT_BLOCKS8 + blk].u64;
+-
+-      /* decrypt other blocks */
+-      dvbcsa_bs_block_decrypt_block(key, pkt_buf, i);
+-    }
++  dvbcsa_bs_block_clear_unused(r + 8 * 56, pkt_buf);
++  for (i = 0; i < pkt_buf->maxlen; i += 8)
++    dvbcsa_bs_block_decrypt_block(key, pkt_buf, i, r);
+ }
+ 
+ DVBCSA_INLINE static inline void
+ dvbcsa_bs_block_encrypt_register (const dvbcsa_bs_word_t *block, dvbcsa_bs_word_t *r)
+ {
+-  int	i, j, g;
+-
+-  // loop over kk[55]..kk[0]
++  dvbcsa_bs_word_t scratch1[8];
++#ifdef BS_LOAD_DEINTERLEAVE_8
++  dvbcsa_bs_word_t scratch2[8 * 2];
++#else
++  dvbcsa_bs_word_t scratch2[8];
++#endif
++  int i, g;
++
++  /* loop over kk[55]..kk[0] */
+   for (i = 0; i < 56; i++)
+     {
+       dvbcsa_bs_word_t *r7_N = r + 8 * 7;
+ 
+-      r += 8;	/* virtual shift of registers */
++      r += 8;   /* virtual shift of registers */
+ 
+       for (g = 0; g < 8; g++)
+-	{
+-	  union {
+-	    dvbcsa_bs_word_t so;
+-	    uint8_t si[BS_BATCH_BYTES];
+-	  } u;
+-
+-	  u.so = BS_XOR(block[i], r7_N[g]);
+-
+-	  for (j = 0; j < BS_BATCH_BYTES; j++)
+-	    u.si[j] = dvbcsa_block_sbox[u.si[j]];
+-
+-	  dvbcsa_bs_word_t sbox_out = u.so;
+-
+-	  // bit permutation
++         scratch1[g] = BS_XOR(block[i], r7_N[g]);
+ 
+-	  dvbcsa_bs_word_t in = BS_OR(
+-				      BS_OR(
+-					    BS_OR (BS_SHL (BS_AND (sbox_out, BS_VAL8(29)), 1),
+-						   BS_SHL (BS_AND (sbox_out, BS_VAL8(02)), 6)),
+-					    BS_OR (BS_SHL (BS_AND (sbox_out, BS_VAL8(04)), 3),
+-						   BS_SHR (BS_AND (sbox_out, BS_VAL8(10)), 2))),
+-				      BS_OR(       BS_SHR (BS_AND (sbox_out, BS_VAL8(40)), 6),
+-					           BS_SHR (BS_AND (sbox_out, BS_VAL8(80)), 4)));
++#ifdef BS_LOAD_DEINTERLEAVE_8
++      /* sbox + bit permutation */
++      BLOCK_SBOX_PERMUTE(scratch1, scratch2);
++#else
++      /* only sbox */
++      BLOCK_SBOX(scratch1, scratch2);
++#endif
+ 
+-	  dvbcsa_bs_word_t w = r[-8 * 1 + g];
+-
+-	  r[8 * 7 + g] = BS_XOR(w, sbox_out);
+-	  BS_XOREQ(r[8 * 1 + g], w);
+-	  BS_XOREQ(r[8 * 2 + g], w);
+-	  BS_XOREQ(r[8 * 3 + g], w);
+-	  BS_XOREQ(r[8 * 5 + g], in);
++      for (g = 0; g < 8; g++)
++        {
++          dvbcsa_bs_word_t sbox_out, perm_out, w, tmp1, tmp2, tmp3, tmp4;
++
++#ifdef BS_LOAD_DEINTERLEAVE_8
++          BS_LOAD_DEINTERLEAVE_8(scratch2 + g * 2, sbox_out, perm_out);
++#else
++          sbox_out = scratch2[g];
++          BLOCK_PERMUTE_LOGIC(sbox_out, perm_out);
++#endif
++          /*
++              w = r[-8 * 1 + g];
++              r[8 * 7 + g] = w ^ sbox_out;
++              r[8 * 1 + g] ^= w;
++              r[8 * 2 + g] ^= w;
++              r[8 * 3 + g] ^ =w;
++              r[8 * 5 + g] ^= perm_out;
++          */
++
++          w = r[-8 * 1 + g];
++          tmp1 = r[8 * 1 + g];
++          tmp2 = r[8 * 2 + g];
++          tmp3 = r[8 * 3 + g];
++          sbox_out = BS_XOR(sbox_out, w);
++          tmp4 = r[8 * 5 + g];
++          tmp1 = BS_XOR(tmp1, w);
++          tmp2 = BS_XOR(tmp2, w);
++          tmp3 = BS_XOR(tmp3, w);
++          r[8 * 7 + g] = sbox_out;
++          r[8 * 1 + g] = tmp1;
++          tmp4 = BS_XOR(tmp4, perm_out);
++          r[8 * 2 + g] = tmp2;
++          r[8 * 3 + g] = tmp3;
++          r[8 * 5 + g] = tmp4;
+ 	}
+     }
+ }
+@@ -165,35 +382,20 @@ dvbcsa_bs_block_encrypt_register (const dvbcsa_bs_word_t *block, dvbcsa_bs_word_
+ DVBCSA_INLINE static inline void
+ dvbcsa_bs_block_encrypt_block(const struct dvbcsa_bs_key_s *key,
+ 			      struct dvbcsa_bs_pkt_buf *pkt_buf,
+-			      unsigned int offset)
++			      unsigned int offset, dvbcsa_bs_word_t *r)
+ {
+-  dvbcsa_bs_word_t	r[8 * (8 + 56)];
+-
+   dvbcsa_bs_block_transpose_in(r, pkt_buf, offset);
+   dvbcsa_bs_block_encrypt_register(key->block, r);
+-  dvbcsa_bs_block_transpose_out(r + 8 * 56, pkt_buf, offset);
++  dvbcsa_bs_block_transpose_out_and_xor(r + 8 * 56, pkt_buf, offset, 1);
+ }
+ 
+ void dvbcsa_bs_block_encrypt_batch(const struct dvbcsa_bs_key_s *key,
+ 				   struct dvbcsa_bs_pkt_buf *pkt_buf)
+ {
++  dvbcsa_bs_word_t	r[8 * (8 + 56)];
+   int	i;
+ 
+-  dvbcsa_bs_block_encrypt_block(key, pkt_buf, pkt_buf->maxlen - 8);
+-
+-  for (i = (int)pkt_buf->maxlen - 16; i >= 0; i -= 8)
+-    {
+-      unsigned int	blk = (unsigned int)i / 8;
+-      unsigned int	g;
+-
+-      /* chained cipher XOR */
+-      for (g = 0; g < (unsigned int)pkt_buf->n_packets; g++)
+-	if (blk + 1 < pkt_buf->len_b[g] / 8)
+-	  pkt_buf->data[g * BS_PKT_BLOCKS8 + blk].u64 ^=
+-	    pkt_buf->data[g * BS_PKT_BLOCKS8 + blk + 1].u64;
+-
+-      /* encrypt other blocks */
+-      dvbcsa_bs_block_encrypt_block(key, pkt_buf, (unsigned int)i);
+-    }
++  dvbcsa_bs_block_clear_unused(r, pkt_buf);
++  for (i = (int)pkt_buf->maxlen - 8; i >= 0; i -= 8)
++    dvbcsa_bs_block_encrypt_block(key, pkt_buf, (unsigned int)i, r);
+ }
+-
+diff --git a/src/dvbcsa_bs_key.c b/src/dvbcsa_bs_key.c
+index 4ebe49d..6392ba0 100644
+--- a/src/dvbcsa_bs_key.c
++++ b/src/dvbcsa_bs_key.c
+@@ -13,9 +13,7 @@
+     General Public License for more details.
+ 
+     You should have received a copy of the GNU General Public License
+-    along with libdvbcsa; if not, write to the Free Software
+-    Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA
+-    02111-1307 USA
++    along with libdvbcsa; if not, see <https://www.gnu.org/licenses/>.
+ 
+     Based on FFdecsa, Copyright (C) 2003-2004  fatih89r
+ 
+diff --git a/src/dvbcsa_bs_mmx.h b/src/dvbcsa_bs_mmx.h
+index 2235ff8..c67d8ae 100644
+--- a/src/dvbcsa_bs_mmx.h
++++ b/src/dvbcsa_bs_mmx.h
+@@ -13,9 +13,7 @@
+     General Public License for more details.
+ 
+     You should have received a copy of the GNU General Public License
+-    along with libdvbcsa; if not, write to the Free Software
+-    Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA
+-    02111-1307 USA
++    along with libdvbcsa; if not, see <https://www.gnu.org/licenses/>.
+ 
+     Based on FFdecsa, Copyright (C) 2003-2004  fatih89r
+ 
+@@ -46,9 +44,7 @@ typedef __m64 dvbcsa_bs_word_t;
+ 
+ #define BS_SHL(a, n)	_m_psllqi((a), n)
+ #define BS_SHR(a, n)	_m_psrlqi((a), n)
+-#define BS_SHL8(a, n)	BS_SHL(a, 8 * (n))
+-#define BS_SHR8(a, n)	BS_SHR(a, 8 * (n))
+-#define BS_EXTRACT8(a, n) _mm_cvtsi64_si32(_m_psrlqi((a), 8 * (n)))
++#define BS_EXTRACT8(a, n) _mm_cvtsi64_si32(_m_psrlqi((a), (int)(8 * (n))))
+ 
+ #define BS_EMPTY()	_m_empty()
+ 
+diff --git a/src/dvbcsa_bs_neon.h b/src/dvbcsa_bs_neon.h
+index 134b4ab..f316638 100644
+--- a/src/dvbcsa_bs_neon.h
++++ b/src/dvbcsa_bs_neon.h
+@@ -13,9 +13,7 @@
+     General Public License for more details.
+ 
+     You should have received a copy of the GNU General Public License
+-    along with libdvbcsa; if not, write to the Free Software
+-    Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA
+-    02111-1307 USA
++    along with libdvbcsa; if not, see <https://www.gnu.org/licenses/>.
+ 
+     (c) 2013 Alexandre Becoulet <alexandre.becoulet@free.fr>
+ 
+@@ -44,12 +42,49 @@ typedef uint32x4_t dvbcsa_bs_word_t __attribute__((aligned(16)));
+ 
+ #define BS_SHL(a, n)	vreinterpretq_u32_u64(vshlq_n_u64 (vreinterpretq_u64_u32(a), n))
+ #define BS_SHR(a, n)	vreinterpretq_u32_u64(vshrq_n_u64 (vreinterpretq_u64_u32(a), n))
+-#define BS_SHL8(a, n)	vreinterpretq_u32_u8(vextq_u8(vdupq_n_u8(0), vreinterpretq_u8_u32(a), 16 - (n)))
+-#define BS_SHR8(a, n)	vreinterpretq_u32_u8(vextq_u8(vreinterpretq_u8_u32(a), vdupq_n_u8(0), (n)))
+ 
+ #define BS_EXTRACT8(a, n) ((dvbcsa_u8_aliasing_t *)&(a))[n]
+ 
+ #define BS_EMPTY()
+ 
++/* 2x2 matrix transpose */
++#ifdef BS_SWAP32_LE
++#undef BS_SWAP32_LE
++#endif
++#define BS_SWAP32_LE(t, b) \
++    { \
++    uint32x4x2_t tmp = vtrnq_u32(t, b); \
++    t = tmp.val[0]; \
++    b = tmp.val[1]; \
++    }
++
++#ifdef BS_SWAP16_LE
++#undef BS_SWAP16_LE
++#endif
++#define BS_SWAP16_LE(t, b) \
++    { \
++    uint16x8x2_t tmp = vtrnq_u16(vreinterpretq_u16_u32(t), vreinterpretq_u16_u32(b)); \
++    t = vreinterpretq_u32_u16(tmp.val[0]); \
++    b = vreinterpretq_u32_u16(tmp.val[1]); \
++    }
++
++#ifdef BS_SWAP8_LE
++#undef BS_SWAP8_LE
++#endif
++#define BS_SWAP8_LE(t, b) \
++    { \
++    uint8x16x2_t tmp = vtrnq_u8(vreinterpretq_u8_u32(t), vreinterpretq_u8_u32(b)); \
++    t = vreinterpretq_u32_u8(tmp.val[0]); \
++    b = vreinterpretq_u32_u8(tmp.val[1]); \
++    }
++
++/* block cipher 2-word load with byte-deinterleaving */
++#define BS_LOAD_DEINTERLEAVE_8(ptr, var_lo, var_hi) \
++      {\
++      uint8x16x2_t tmp = vld2q_u8((unsigned char *)(ptr));\
++      var_lo = vreinterpretq_u32_u8(tmp.val[0]);\
++      var_hi = vreinterpretq_u32_u8(tmp.val[1]);\
++      }
++
+ #endif
+ 
+diff --git a/src/dvbcsa_bs_sse.h b/src/dvbcsa_bs_sse.h
+index 224c05e..0ee4f9c 100644
+--- a/src/dvbcsa_bs_sse.h
++++ b/src/dvbcsa_bs_sse.h
+@@ -13,9 +13,7 @@
+     General Public License for more details.
+ 
+     You should have received a copy of the GNU General Public License
+-    along with libdvbcsa; if not, write to the Free Software
+-    Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA
+-    02111-1307 USA
++    along with libdvbcsa; if not, see <https://www.gnu.org/licenses/>.
+ 
+     Based on FFdecsa, Copyright (C) 2003-2004  fatih89r
+ 
+@@ -29,12 +27,16 @@
+ #include <xmmintrin.h>
+ #include <emmintrin.h>
+ 
++#ifdef DVBCSA_USE_SSSE3
++#include <tmmintrin.h>
++#endif
++
+ typedef __m128i dvbcsa_bs_word_t;
+ 
+ #define BS_BATCH_SIZE 128
+ #define BS_BATCH_BYTES 16
+ 
+-#define BS_VAL(n, m)	_mm_set_epi64x(n, m)
++#define BS_VAL(n, m)	_mm_set_epi64x((long long)(n), (long long)(m))
+ #define BS_VAL64(n)	BS_VAL(0x##n##ULL, 0x##n##ULL)
+ #define BS_VAL32(n)	BS_VAL64(n##n)
+ #define BS_VAL16(n)	BS_VAL32(n##n)
+@@ -47,11 +49,24 @@ typedef __m128i dvbcsa_bs_word_t;
+ 
+ #define BS_SHL(a, n)	_mm_slli_epi64(a, n)
+ #define BS_SHR(a, n)	_mm_srli_epi64(a, n)
+-#define BS_SHL8(a, n)	_mm_slli_si128(a, n)
+-#define BS_SHR8(a, n)	_mm_srli_si128(a, n)
+ 
+ #define BS_EXTRACT8(a, n) ((dvbcsa_u8_aliasing_t *)&(a))[n]
+ 
+ #define BS_EMPTY()
+ 
++#ifdef DVBCSA_USE_SSSE3
++/* block cipher 2-word load with byte-deinterleaving */
++#define BS_LOAD_DEINTERLEAVE_8(ptr, var_lo, var_hi) \
++      {\
++      dvbcsa_bs_word_t dl_a, dl_b; \
++      dl_a = _mm_load_si128((ptr)); \
++      dl_b = _mm_load_si128((ptr) + 1); \
++      dl_a = _mm_shuffle_epi8(dl_a, _mm_set_epi8(15,13,11,9,7,5,3,1,14,12,10,8,6,4,2,0)); \
++      dl_b = _mm_shuffle_epi8(dl_b, _mm_set_epi8(15,13,11,9,7,5,3,1,14,12,10,8,6,4,2,0)); \
++      (var_lo) = _mm_unpacklo_epi64(dl_a, dl_b); \
++      (var_hi) = _mm_unpackhi_epi64(dl_a, dl_b); \
++      }
+ #endif
++
++#endif
++
+diff --git a/src/dvbcsa_bs_stream.c b/src/dvbcsa_bs_stream.c
+index 837c63d..e4c7fbc 100644
+--- a/src/dvbcsa_bs_stream.c
++++ b/src/dvbcsa_bs_stream.c
+@@ -13,9 +13,7 @@
+     General Public License for more details.
+ 
+     You should have received a copy of the GNU General Public License
+-    along with libdvbcsa; if not, write to the Free Software
+-    Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA
+-    02111-1307 USA
++    along with libdvbcsa; if not, see <https://www.gnu.org/licenses/>.
+ 
+     Based on FFdecsa, Copyright (C) 2003-2004  fatih89r
+ 
+@@ -25,411 +23,61 @@
+ 
+ #include "dvbcsa/dvbcsa.h"
+ #include "dvbcsa_bs.h"
++#include "dvbcsa_bs_stream_kernel.h"
+ 
+-static void DVBCSA_INLINE inline
+-dvbcsa_bs_stream_sbox1(dvbcsa_bs_word_t fa, dvbcsa_bs_word_t fb,
+-		       dvbcsa_bs_word_t fc, dvbcsa_bs_word_t fd,
+-		       dvbcsa_bs_word_t fe,
+-		       dvbcsa_bs_word_t *sa, dvbcsa_bs_word_t *sb)
+-{
+-  dvbcsa_bs_word_t tmp0, tmp1, tmp2, tmp3;
+-
+-  tmp0 = BS_XOR (fa, BS_XOR (fb, BS_NOT (BS_OR (BS_XOR (BS_OR (fa, fb), fc), BS_XOR (fc, fd)))));
+-  tmp1 = BS_XOR (BS_OR (fa, fb), BS_NOT (BS_AND (fc, BS_OR (fa, BS_XOR (fb, fd)))));
+-  tmp2 = BS_XOR (fa, BS_XOR (BS_AND (fb, fd), BS_OR (BS_AND (fa, fd), fc)));
+-  tmp3 = BS_XOR (BS_AND (fa, fc), BS_XOR (fa, BS_OR (BS_AND (fa, fb), fd)));
+-
+-  *sa = BS_XOR (tmp0, BS_AND (fe, tmp1));
+-  *sb = BS_XOR (tmp2, BS_AND (fe, tmp3));
+-}
+-
+-static void DVBCSA_INLINE inline
+-dvbcsa_bs_stream_sbox2(dvbcsa_bs_word_t fa, dvbcsa_bs_word_t fb,
+-		       dvbcsa_bs_word_t fc, dvbcsa_bs_word_t fd,
+-		       dvbcsa_bs_word_t fe,
+-		       dvbcsa_bs_word_t *sa, dvbcsa_bs_word_t *sb)
+-{
+-  dvbcsa_bs_word_t tmp0, tmp1, tmp2, tmp3;
+-
+-  tmp0 = BS_XOR (fa, BS_XOR (BS_AND (fb, BS_OR (fc, fd)), BS_XOR (fc, BS_NOT (fd))));
+-  tmp1 = BS_OR (BS_AND (fa, BS_XOR (fb, fd)), BS_AND (BS_OR (fa, fb), fc));
+-  tmp2 = BS_XOR (BS_AND (fb, fd), BS_OR (BS_AND (fa, fd), BS_XOR (fb, BS_NOT (fc))));
+-  tmp3 = BS_OR (BS_AND (fa, fd), BS_XOR (fa, BS_XOR (fb, BS_AND (fc, fd))));
+-
+-  *sa = BS_XOR (tmp0, BS_AND (fe, tmp1));
+-  *sb = BS_XOR (tmp2, BS_AND (fe, tmp3));
+-}
+-
+-static void DVBCSA_INLINE inline
+-dvbcsa_bs_stream_sbox3(dvbcsa_bs_word_t fa, dvbcsa_bs_word_t fb,
+-		       dvbcsa_bs_word_t fc, dvbcsa_bs_word_t fd,
+-		       dvbcsa_bs_word_t fe,
+-		       dvbcsa_bs_word_t *sa, dvbcsa_bs_word_t *sb)
+-{
+-  dvbcsa_bs_word_t tmp0, tmp1, tmp2;
+-
+-  tmp0 = BS_XOR (fa, BS_XOR (fb, BS_XOR (BS_AND (fc, BS_OR (fa, fd)), fd)));
+-  tmp1 = BS_XOR (BS_AND (fa, fc), BS_OR (BS_XOR (fa, fd), BS_XOR (BS_OR (fb, fc), BS_NOT (fd))));
+-  tmp2 = BS_XOR (fa, BS_XOR (BS_AND (BS_XOR (fb, fc), fd), fc));
+-
+-  *sa = BS_XOR (tmp0, BS_AND (BS_NOT (fe), tmp1));
+-  *sb = BS_XOR (tmp2, fe);
+-}
+-
+-static void DVBCSA_INLINE inline
+-dvbcsa_bs_stream_sbox4(dvbcsa_bs_word_t fa, dvbcsa_bs_word_t fb,
+-		       dvbcsa_bs_word_t fc, dvbcsa_bs_word_t fd,
+-		       dvbcsa_bs_word_t fe,
+-		       dvbcsa_bs_word_t *sa, dvbcsa_bs_word_t *sb)
+-{
+-  dvbcsa_bs_word_t tmp0, tmp1, tmp2;
+-
+-  tmp0 = BS_XOR (fa, BS_OR (BS_AND (fc, BS_XOR (fa, fd)), BS_XOR (fb, BS_OR (fc, BS_NOT (fd)))));
+-  tmp1 = BS_XOR (BS_AND (fa, fb), BS_XOR (fb, BS_XOR (BS_AND (BS_OR (fa, fc), fd), fc)));
+-  tmp2 = BS_XOR (fa, BS_OR (BS_AND (fb, fc), BS_XOR (BS_OR (BS_AND (fa, BS_XOR (fb, fd)), fc), fd)));
+-
+-  *sa = BS_XOR (tmp0, BS_AND (fe, BS_XOR (tmp1, tmp0)));
+-  *sb = BS_XOR (BS_XOR (*sa, tmp2), fe);
+-}
+-
+-static void DVBCSA_INLINE inline
+-dvbcsa_bs_stream_sbox5(dvbcsa_bs_word_t fa, dvbcsa_bs_word_t fb,
+-		       dvbcsa_bs_word_t fc, dvbcsa_bs_word_t fd,
+-		       dvbcsa_bs_word_t fe,
+-		       dvbcsa_bs_word_t *sa, dvbcsa_bs_word_t *sb)
+-{
+-  dvbcsa_bs_word_t tmp0, tmp1, tmp2, tmp3;
+-
+-  tmp0 = BS_OR (BS_XOR (BS_AND (fa, BS_OR (fb, fc)), fb), BS_XOR (BS_OR (BS_XOR (fa, fc), fd), BS_VAL8(ff)));
+-  tmp1 = BS_XOR (fb, BS_AND (BS_XOR (fc, fd), BS_XOR (fc, BS_OR (fb, BS_XOR (fa, fd)))));
+-  tmp2 = BS_XOR (BS_AND (fa, fc), BS_XOR (fb, BS_AND (BS_OR (fb, BS_XOR (fa, fc)), fd)));
+-  tmp3 = BS_OR (BS_AND (BS_XOR (fa, fb), BS_XOR (fc, BS_VAL8(ff))), fd);
+-
+-  *sa = BS_XOR (tmp0, BS_AND (fe, tmp1));
+-  *sb = BS_XOR (tmp2, BS_AND (fe, tmp3));
+-}
+-
+-static void DVBCSA_INLINE inline
+-dvbcsa_bs_stream_sbox6(dvbcsa_bs_word_t fa, dvbcsa_bs_word_t fb,
+-		       dvbcsa_bs_word_t fc, dvbcsa_bs_word_t fd,
+-		       dvbcsa_bs_word_t fe,
+-		       dvbcsa_bs_word_t *sa, dvbcsa_bs_word_t *sb)
+-{
+-  dvbcsa_bs_word_t tmp0, tmp1, tmp2, tmp3;
+-
+-  tmp0 = BS_XOR (BS_AND (BS_AND (fa, fc), fd), BS_XOR (BS_AND (fb, BS_OR (fa, fd)), fc));
+-  tmp1 = BS_NOT (BS_AND (BS_XOR (fa, fc), fd));
+-  tmp2 = BS_XOR (BS_AND (fa, BS_OR (fb, fc)), BS_XOR (fb, BS_OR (BS_AND (fb, fc), fd)));
+-  tmp3 = BS_AND (fc, BS_XOR (BS_AND (fa, BS_XOR (fb, fd)), BS_OR (fb, fd)));
+-
+-  *sa = BS_XOR (tmp0, BS_AND (fe, tmp1));
+-  *sb = BS_XOR (tmp2, BS_AND (fe, tmp3));
+-}
+-
+-static void DVBCSA_INLINE inline
+-dvbcsa_bs_stream_sbox7(dvbcsa_bs_word_t fa, dvbcsa_bs_word_t fb,
+-		       dvbcsa_bs_word_t fc, dvbcsa_bs_word_t fd,
+-		       dvbcsa_bs_word_t fe,
+-		       dvbcsa_bs_word_t *sa, dvbcsa_bs_word_t *sb)
+-{
+-  dvbcsa_bs_word_t tmp0, tmp1, tmp2, tmp3;
+-
+-  tmp0 = BS_XOR (fb, BS_OR (BS_AND (fc, fd), BS_XOR (fa, BS_XOR (fc, fd))));
+-  tmp1 = BS_AND (BS_OR (fb, fd), BS_OR (BS_AND (fa, fc), BS_XOR (fb, BS_XOR (fc, fd))));
+-  tmp2 = BS_XOR (BS_OR (fa, fb), BS_XOR (BS_AND (fc, BS_OR (fb, fd)), fd));
+-  tmp3 = BS_OR (fd, BS_XOR (BS_AND (fa, fc), BS_VAL8(ff)));
+-
+-  *sa = BS_XOR (tmp0, BS_AND (fe, tmp1));
+-  *sb = BS_XOR (tmp2, BS_AND (fe, tmp3));
+-}
++#define DVBCSA_BS_STREAM_KERNEL_INIT 
++#include "dvbcsa_bs_stream_kernel.inc"
++#undef DVBCSA_BS_STREAM_KERNEL_INIT 
++#include "dvbcsa_bs_stream_kernel.inc"
+ 
+ void
+ dvbcsa_bs_stream_cipher_batch(const struct dvbcsa_bs_key_s *key,
+ 			      struct dvbcsa_bs_pkt_buf *pkt_buf)
+ {
+-  dvbcsa_bs_word_t A[10][4];
+-  dvbcsa_bs_word_t B[10][4];
+-  dvbcsa_bs_word_t X[4];
+-  dvbcsa_bs_word_t Y[4];
+-  dvbcsa_bs_word_t Z[4];
+-  dvbcsa_bs_word_t D[4];
+-  dvbcsa_bs_word_t E[4];
+-  dvbcsa_bs_word_t F[4];
+-  dvbcsa_bs_word_t p;
+-  dvbcsa_bs_word_t q;
+-  dvbcsa_bs_word_t r;
+-  dvbcsa_bs_word_t in1[4];
+-  dvbcsa_bs_word_t in2[4];
+-  dvbcsa_bs_word_t extra_B[4];
+-  dvbcsa_bs_word_t s1a, s1b, s2a, s2b, s3a, s3b, s4a, s4b, s5a, s5b, s6a, s6b, s7a, s7b;
+-  dvbcsa_bs_word_t next_E[4];
+-  dvbcsa_bs_word_t tmp0, tmp1, tmp3, tmp4;
+-  dvbcsa_bs_word_t sb[64];
+-  int h, i, j, k, b;
++  struct dvbcsa_bs_stream_regs_s regs;
+ 
+-  dvbcsa_bs_stream_transpose_in(pkt_buf, sb);
++  int i, b;
++  unsigned int h;
++
++  dvbcsa_bs_stream_transpose_in(pkt_buf, regs.sb);
+ 
+   for (b = 0; b < 4; b++)
+     {
+       for (i = 0; i < 8; i++)
+ 	{
+-	  A[i][b] = key->stream[b + i * 4];
+-	  B[i][b] = key->stream[b + i * 4 + 32];
++	  regs.A[32 + i][b] = key->stream[b + i * 4];
++	  regs.B[32 + i][b] = key->stream[b + i * 4 + 32];
+ 	}
+ 
+       // all other regs = 0
+-      A[8][b] = BS_VAL8(00);
+-      A[9][b] = BS_VAL8(00);
+-      B[8][b] = BS_VAL8(00);
+-      B[9][b] = BS_VAL8(00);
+-
+-      X[b] = BS_VAL8(00);
+-      Y[b] = BS_VAL8(00);
+-      Z[b] = BS_VAL8(00);
+-      D[b] = BS_VAL8(00);
+-      E[b] = BS_VAL8(00);
+-      F[b] = BS_VAL8(00);
++      regs.A[32 + 8][b] = BS_VAL8(00);
++      regs.A[32 + 9][b] = BS_VAL8(00);
++      regs.B[32 + 8][b] = BS_VAL8(00);
++      regs.B[32 + 9][b] = BS_VAL8(00);
++
++      regs.X[b] = BS_VAL8(00);
++      regs.Y[b] = BS_VAL8(00);
++      regs.Z[b] = BS_VAL8(00);
++      regs.D[b] = BS_VAL8(00);
++      regs.E[b] = BS_VAL8(00);
++      regs.F[b] = BS_VAL8(00);
+     }
+ 
+-  p = BS_VAL8(00);
+-  q = BS_VAL8(00);
+-  r = BS_VAL8(00);
++  regs.p = BS_VAL8(00);
++  regs.q = BS_VAL8(00);
++  regs.r = BS_VAL8(00);
+ 
+   /* Stream INIT */
+ 
+-  for (i = 0; i < 8; i++)
+-    {
+-
+-      for (b = 0; b < 4; b++)
+-	{
+-	  in1[b] = sb[8 * i + 4 + b];
+-	  in2[b] = sb[8 * i + b];
+-	}
+-
+-      for (j = 0; j < 4; j++)
+-	{
+-	  dvbcsa_bs_stream_sbox1(A[0][2], A[5][1], A[6][3], A[8][0], A[3][0], &s1a, &s1b);
+-	  dvbcsa_bs_stream_sbox2(A[2][2], A[5][3], A[6][0], A[8][1], A[1][1], &s2a, &s2b);
+-	  dvbcsa_bs_stream_sbox3(A[1][0], A[4][1], A[4][3], A[5][2], A[0][3], &s3a, &s3b);
+-	  dvbcsa_bs_stream_sbox4(A[0][1], A[1][3], A[3][2], A[7][0], A[2][3], &s4a, &s4b);
+-	  dvbcsa_bs_stream_sbox5(A[3][3], A[5][0], A[7][1], A[8][2], A[4][2], &s5a, &s5b);
+-	  dvbcsa_bs_stream_sbox6(A[3][1], A[4][0], A[6][2], A[8][3], A[2][1], &s6a, &s6b);
+-	  dvbcsa_bs_stream_sbox7(A[2][0], A[6][1], A[7][2], A[7][3], A[1][2], &s7a, &s7b);
+-
+-	  extra_B[3] = BS_XOR (BS_XOR (BS_XOR (B[2][0], B[5][1]), B[6][2]), B[8][3]);
+-	  extra_B[2] = BS_XOR (BS_XOR (BS_XOR (B[5][0], B[7][1]), B[2][3]), B[3][2]);
+-	  extra_B[1] = BS_XOR (BS_XOR (BS_XOR (B[4][3], B[7][2]), B[3][0]), B[4][1]);
+-	  extra_B[0] = BS_XOR (BS_XOR (BS_XOR (B[8][2], B[5][3]), B[2][1]), B[7][0]);
+-
+-	  for (b = 0; b < 4; b++)
+-	    {
+-	      dvbcsa_bs_word_t	A_next;
+-
+-	      A_next = BS_XOR (A[9][b], X[b]);
+-	      A_next = BS_XOR (BS_XOR (A_next, D[b]), ((j % 2) ? in2[b] : in1[b]));
++  dvbcsa_bs_stream_cipher_kernel_init(&regs);
+ 
+-	      for (k = 9; k > 0; k--)
+-		A[k][b] = A[k - 1][b];
+-
+-	      A[0][b] = A_next;
+-	    }
+-
+-	  dvbcsa_bs_word_t	B_next[4];
+-
+-	  for (b = 0; b < 4; b++)
+-	    {
+-	      B_next[b] = BS_XOR (BS_XOR (B[6][b], B[9][b]), Y[b]);
+-	      B_next[b] = BS_XOR (B_next[b], ((j % 2) ? in1[b] : in2[b]));
+-	    }
+-
+-	  tmp3 = B_next[3];
+-	  B_next[3] = BS_XOR (B_next[3], BS_AND (BS_XOR (B_next[3], B_next[2]), p));
+-	  B_next[2] = BS_XOR (B_next[2], BS_AND (BS_XOR (B_next[2], B_next[1]), p));
+-	  B_next[1] = BS_XOR (B_next[1], BS_AND (BS_XOR (B_next[1], B_next[0]), p));
+-	  B_next[0] = BS_XOR (B_next[0], BS_AND (BS_XOR (B_next[0], tmp3), p));
+-
+-	  for (b = 0; b < 4; b++)
+-	    {
+-	      for (k = 9; k > 0; k--)
+-		B[k][b] = B[k - 1][b];
+-
+-	      B[0][b] = B_next[b];
+-	    }
+-
+-	  for (b = 0; b < 4; b++)
+-	    D[b] = BS_XOR (BS_XOR (E[b], Z[b]), extra_B[b]);
+-
+-	  for (b = 0; b < 4; b++)
+-	    next_E[b] = F[b];
+-
+-	  tmp0 = BS_XOR (Z[0], E[0]);
+-	  tmp1 = BS_AND (Z[0], E[0]);
+-	  F[0] = BS_XOR (E[0], BS_AND (q, BS_XOR (Z[0], r)));
+-	  tmp3 = BS_AND (tmp0, r);
+-	  tmp4 = BS_OR (tmp1, tmp3);
+-
+-	  tmp0 = BS_XOR (Z[1], E[1]);
+-	  tmp1 = BS_AND (Z[1], E[1]);
+-	  F[1] = BS_XOR (E[1], BS_AND (q, BS_XOR (Z[1], tmp4)));
+-	  tmp3 = BS_AND (tmp0, tmp4);
+-	  tmp4 = BS_OR (tmp1, tmp3);
+-
+-	  tmp0 = BS_XOR (Z[2], E[2]);
+-	  tmp1 = BS_AND (Z[2], E[2]);
+-	  F[2] = BS_XOR (E[2], BS_AND (q, BS_XOR (Z[2], tmp4)));
+-	  tmp3 = BS_AND (tmp0, tmp4);
+-	  tmp4 = BS_OR (tmp1, tmp3);
+-
+-	  tmp0 = BS_XOR (Z[3], E[3]);
+-	  tmp1 = BS_AND (Z[3], E[3]);
+-	  F[3] = BS_XOR (E[3], BS_AND (q, BS_XOR (Z[3], tmp4)));
+-	  tmp3 = BS_AND (tmp0, tmp4);
+-	  r = BS_XOR (r, BS_AND (q, BS_XOR (BS_OR (tmp1, tmp3), r)));	// ultimate carry
+-
+-	  for (b = 0; b < 4; b++)
+-	    E[b] = next_E[b];
+-
+-	  X[0] = s1a;
+-	  X[1] = s2a;
+-	  X[2] = s3b;
+-	  X[3] = s4b;
+-	  Y[0] = s3a;
+-	  Y[1] = s4a;
+-	  Y[2] = s5b;
+-	  Y[3] = s6b;
+-	  Z[0] = s5a;
+-	  Z[1] = s6a;
+-	  Z[2] = s1b;
+-	  Z[3] = s2b;
+-	  p = s7a;
+-	  q = s7b;
+-
+-	}
+-
+-    }
+ 
+   /* Stream GEN */
+ 
+-  for (h = 8; h < pkt_buf->maxlen; h++)
++  for (h = 8; h < pkt_buf->maxlen; h += 8)
+     {
+-      dvbcsa_bs_word_t cb[8];
+-
+-      for (j = 0; j < 4; j++)
+-	{
+-	  dvbcsa_bs_stream_sbox1(A[0][2], A[5][1], A[6][3], A[8][0], A[3][0], &s1a, &s1b);
+-	  dvbcsa_bs_stream_sbox2(A[2][2], A[5][3], A[6][0], A[8][1], A[1][1], &s2a, &s2b);
+-	  dvbcsa_bs_stream_sbox3(A[1][0], A[4][1], A[4][3], A[5][2], A[0][3], &s3a, &s3b);
+-	  dvbcsa_bs_stream_sbox4(A[0][1], A[1][3], A[3][2], A[7][0], A[2][3], &s4a, &s4b);
+-	  dvbcsa_bs_stream_sbox5(A[3][3], A[5][0], A[7][1], A[8][2], A[4][2], &s5a, &s5b);
+-	  dvbcsa_bs_stream_sbox6(A[3][1], A[4][0], A[6][2], A[8][3], A[2][1], &s6a, &s6b);
+-	  dvbcsa_bs_stream_sbox7(A[2][0], A[6][1], A[7][2], A[7][3], A[1][2], &s7a, &s7b);
+-
+-	  // use 4x4 xor to produce extra nibble for T3
+-
+-	  extra_B[3] = BS_XOR (BS_XOR (BS_XOR (B[2][0], B[5][1]), B[6][2]), B[8][3]);
+-	  extra_B[2] = BS_XOR (BS_XOR (BS_XOR (B[5][0], B[7][1]), B[2][3]), B[3][2]);
+-	  extra_B[1] = BS_XOR (BS_XOR (BS_XOR (B[4][3], B[7][2]), B[3][0]), B[4][1]);
+-	  extra_B[0] = BS_XOR (BS_XOR (BS_XOR (B[8][2], B[5][3]), B[2][1]), B[7][0]);
+-
+-	  // T1 = xor all inputs
+-	  // in1, in2, D are only used in T1 during initialisation, not generation
+-	  for (b = 0; b < 4; b++)
+-	    {
+-	      dvbcsa_bs_word_t	A_next;
+-
+-	      A_next = BS_XOR (A[9][b], X[b]);
+-
+-	      for (k = 9; k > 0; k--)
+-		A[k][b] = A[k - 1][b];
+-
+-	      A[0][b] = A_next;
+-	    }
+-
+-	  dvbcsa_bs_word_t	B_next[4];
+-
+-	  // T2 =  xor all inputs
+-	  // in1, in2 are only used in T1 during initialisation, not generation
+-	  // if p=0, use this, if p=1, rotate the result left
+-	  for (b = 0; b < 4; b++)
+-	    B_next[b] = BS_XOR (BS_XOR (B[6][b], B[9][b]), Y[b]);
+-
+-	  // if p=1, rotate left (yes, this is what we're doing)
+-	  tmp3 = B_next[3];
+-	  B_next[3] = BS_XOR (B_next[3], BS_AND (BS_XOR (B_next[3], B_next[2]), p));
+-	  B_next[2] = BS_XOR (B_next[2], BS_AND (BS_XOR (B_next[2], B_next[1]), p));
+-	  B_next[1] = BS_XOR (B_next[1], BS_AND (BS_XOR (B_next[1], B_next[0]), p));
+-	  B_next[0] = BS_XOR (B_next[0], BS_AND (BS_XOR (B_next[0], tmp3), p));
+-
+-	  for (b = 0; b < 4; b++)
+-	    {
+-	      for (k = 9; k > 0; k--)
+-		B[k][b] = B[k - 1][b];
+-
+-	      B[0][b] = B_next[b];
+-	    }
+-
+-	  // T3 = xor all inputs
+-	  for (b = 0; b < 4; b++)
+-	    D[b] = BS_XOR (BS_XOR (E[b], Z[b]), extra_B[b]);
+-
+-	  // T4 = sum, carry of Z + E + r
+-	  for (b = 0; b < 4; b++)
+-	    next_E[b] = F[b];
+-
+-	  tmp0 = BS_XOR (Z[0], E[0]);
+-	  tmp1 = BS_AND (Z[0], E[0]);
+-	  F[0] = BS_XOR (E[0], BS_AND (q, BS_XOR (Z[0], r)));
+-	  tmp3 = BS_AND (tmp0, r);
+-	  tmp4 = BS_OR (tmp1, tmp3);
+-
+-	  tmp0 = BS_XOR (Z[1], E[1]);
+-	  tmp1 = BS_AND (Z[1], E[1]);
+-	  F[1] = BS_XOR (E[1], BS_AND (q, BS_XOR (Z[1], tmp4)));
+-	  tmp3 = BS_AND (tmp0, tmp4);
+-	  tmp4 = BS_OR (tmp1, tmp3);
+-
+-	  tmp0 = BS_XOR (Z[2], E[2]);
+-	  tmp1 = BS_AND (Z[2], E[2]);
+-	  F[2] = BS_XOR (E[2], BS_AND (q, BS_XOR (Z[2], tmp4)));
+-	  tmp3 = BS_AND (tmp0, tmp4);
+-	  tmp4 = BS_OR (tmp1, tmp3);
+-
+-	  tmp0 = BS_XOR (Z[3], E[3]);
+-	  tmp1 = BS_AND (Z[3], E[3]);
+-	  F[3] = BS_XOR (E[3], BS_AND (q, BS_XOR (Z[3], tmp4)));
+-	  tmp3 = BS_AND (tmp0, tmp4);
+-	  r = BS_XOR (r, BS_AND (q, BS_XOR (BS_OR (tmp1, tmp3), r)));	// ultimate carry
+-
+-	  for (b = 0; b < 4; b++)
+-	    E[b] = next_E[b];
+-
+-	  X[0] = s1a;
+-	  X[1] = s2a;
+-	  X[2] = s3b;
+-	  X[3] = s4b;
+-	  Y[0] = s3a;
+-	  Y[1] = s4a;
+-	  Y[2] = s5b;
+-	  Y[3] = s6b;
+-	  Z[0] = s5a;
+-	  Z[1] = s6a;
+-	  Z[2] = s1b;
+-	  Z[3] = s2b;
+-
+-	  p = s7a;
+-	  q = s7b;
+-
+-	  // require 4 loops per output byte
+-	  // 2 output bits are a function of the 4 bits of D
+-	  // xor 2 by 2
+-	  cb[7 - 2 * j] = BS_XOR (D[2], D[3]);
+-	  cb[6 - 2 * j] = BS_XOR (D[0], D[1]);
+-	}				// EXTERNAL LOOP
+-
+-      ////////////////////////////////////////////////////////////////////////////////
+-
+-      dvbcsa_bs_stream_transpose_out(pkt_buf, h, cb);
+-
++      dvbcsa_bs_stream_cipher_kernel(&regs);
++      dvbcsa_bs_stream_transpose_out(pkt_buf, h, regs.sb);
+     }
+ 
+ }
+diff --git a/src/dvbcsa_bs_stream_kernel.h b/src/dvbcsa_bs_stream_kernel.h
+new file mode 100644
+index 0000000..88437f4
+--- /dev/null
++++ b/src/dvbcsa_bs_stream_kernel.h
+@@ -0,0 +1,22 @@
++#ifndef DVBCSA_BS_STREAM_KERNEL_H_
++#define DVBCSA_BS_STREAM_KERNEL_H_
++
++#include "dvbcsa_bs.h"
++
++struct dvbcsa_bs_stream_regs_s {
++  dvbcsa_bs_word_t A[32 + 10][4];
++  dvbcsa_bs_word_t B[32 + 10][4];
++  dvbcsa_bs_word_t X[4];
++  dvbcsa_bs_word_t Y[4];
++  dvbcsa_bs_word_t Z[4];
++  dvbcsa_bs_word_t D[4];
++  dvbcsa_bs_word_t E[4];
++  dvbcsa_bs_word_t F[4];
++  dvbcsa_bs_word_t sb[64];
++  dvbcsa_bs_word_t p;
++  dvbcsa_bs_word_t q;
++  dvbcsa_bs_word_t r;
++};
++
++#endif
++
+diff --git a/src/dvbcsa_bs_stream_kernel.inc b/src/dvbcsa_bs_stream_kernel.inc
+new file mode 100644
+index 0000000..53b98ec
+--- /dev/null
++++ b/src/dvbcsa_bs_stream_kernel.inc
+@@ -0,0 +1,261 @@
++#ifdef DVBCSA_BS_STREAM_KERNEL_INIT
++
++DVBCSA_INLINE static inline void
++dvbcsa_bs_stream_sbox1(dvbcsa_bs_word_t fa, dvbcsa_bs_word_t fb,
++                       dvbcsa_bs_word_t fc, dvbcsa_bs_word_t fd,
++                       dvbcsa_bs_word_t fe,
++                       dvbcsa_bs_word_t *sa, dvbcsa_bs_word_t *sb)
++{
++  dvbcsa_bs_word_t tmp0, tmp1, tmp2, tmp3;
++
++  tmp0 = BS_XOR (fa, BS_XOR (fb, BS_NOT (BS_OR (BS_XOR (BS_OR (fa, fb), fc), BS_XOR (fc, fd)))));
++  tmp1 = BS_XOR (BS_OR (fa, fb), BS_NOT (BS_AND (fc, BS_OR (fa, BS_XOR (fb, fd)))));
++  tmp2 = BS_XOR (fa, BS_XOR (BS_AND (fb, fd), BS_OR (BS_AND (fa, fd), fc)));
++  tmp3 = BS_XOR (BS_AND (fa, fc), BS_XOR (fa, BS_OR (BS_AND (fa, fb), fd)));
++
++  *sa = BS_XOR (tmp0, BS_AND (fe, tmp1));
++  *sb = BS_XOR (tmp2, BS_AND (fe, tmp3));
++}
++
++DVBCSA_INLINE static inline void
++dvbcsa_bs_stream_sbox2(dvbcsa_bs_word_t fa, dvbcsa_bs_word_t fb,
++                       dvbcsa_bs_word_t fc, dvbcsa_bs_word_t fd,
++                       dvbcsa_bs_word_t fe,
++                       dvbcsa_bs_word_t *sa, dvbcsa_bs_word_t *sb)
++{
++  dvbcsa_bs_word_t tmp0, tmp1, tmp2, tmp3;
++
++  tmp0 = BS_XOR (fa, BS_XOR (BS_AND (fb, BS_OR (fc, fd)), BS_XOR (fc, BS_NOT (fd))));
++  tmp1 = BS_OR (BS_AND (fa, BS_XOR (fb, fd)), BS_AND (BS_OR (fa, fb), fc));
++  tmp2 = BS_XOR (BS_AND (fb, fd), BS_OR (BS_AND (fa, fd), BS_XOR (fb, BS_NOT (fc))));
++  tmp3 = BS_OR (BS_AND (fa, fd), BS_XOR (fa, BS_XOR (fb, BS_AND (fc, fd))));
++
++  *sa = BS_XOR (tmp0, BS_AND (fe, tmp1));
++  *sb = BS_XOR (tmp2, BS_AND (fe, tmp3));
++}
++
++DVBCSA_INLINE static inline void
++dvbcsa_bs_stream_sbox3(dvbcsa_bs_word_t fa, dvbcsa_bs_word_t fb,
++                       dvbcsa_bs_word_t fc, dvbcsa_bs_word_t fd,
++                       dvbcsa_bs_word_t fe,
++                       dvbcsa_bs_word_t *sa, dvbcsa_bs_word_t *sb)
++{
++  dvbcsa_bs_word_t tmp0, tmp1, tmp2;
++
++  tmp0 = BS_XOR (fa, BS_XOR (fb, BS_XOR (BS_AND (fc, BS_OR (fa, fd)), fd)));
++  tmp1 = BS_XOR (BS_AND (fa, fc), BS_OR (BS_XOR (fa, fd), BS_XOR (BS_OR (fb, fc), BS_NOT (fd))));
++  tmp2 = BS_XOR (fa, BS_XOR (BS_AND (BS_XOR (fb, fc), fd), fc));
++
++  *sa = BS_XOR (tmp0, BS_AND (BS_NOT (fe), tmp1));
++  *sb = BS_XOR (tmp2, fe);
++}
++
++DVBCSA_INLINE static inline void
++dvbcsa_bs_stream_sbox4(dvbcsa_bs_word_t fa, dvbcsa_bs_word_t fb,
++                       dvbcsa_bs_word_t fc, dvbcsa_bs_word_t fd,
++                       dvbcsa_bs_word_t fe,
++                       dvbcsa_bs_word_t *sa, dvbcsa_bs_word_t *sb)
++{
++  dvbcsa_bs_word_t tmp0, tmp1, tmp2;
++
++  tmp0 = BS_XOR (fa, BS_OR (BS_AND (fc, BS_XOR (fa, fd)), BS_XOR (fb, BS_OR (fc, BS_NOT (fd)))));
++  tmp1 = BS_XOR (BS_AND (fa, fb), BS_XOR (fb, BS_XOR (BS_AND (BS_OR (fa, fc), fd), fc)));
++  tmp2 = BS_XOR (fa, BS_OR (BS_AND (fb, fc), BS_XOR (BS_OR (BS_AND (fa, BS_XOR (fb, fd)), fc), fd)));
++
++  *sa = BS_XOR (tmp0, BS_AND (fe, BS_XOR (tmp1, tmp0)));
++  *sb = BS_XOR (BS_XOR (*sa, tmp2), fe);
++}
++
++DVBCSA_INLINE static inline void
++dvbcsa_bs_stream_sbox5(dvbcsa_bs_word_t fa, dvbcsa_bs_word_t fb,
++                       dvbcsa_bs_word_t fc, dvbcsa_bs_word_t fd,
++                       dvbcsa_bs_word_t fe,
++                       dvbcsa_bs_word_t *sa, dvbcsa_bs_word_t *sb)
++{
++  dvbcsa_bs_word_t tmp0, tmp1, tmp2, tmp3;
++
++  tmp0 = BS_OR (BS_XOR (BS_AND (fa, BS_OR (fb, fc)), fb), BS_XOR (BS_OR (BS_XOR (fa, fc), fd), BS_VAL8(ff)));
++  tmp1 = BS_XOR (fb, BS_AND (BS_XOR (fc, fd), BS_XOR (fc, BS_OR (fb, BS_XOR (fa, fd)))));
++  tmp2 = BS_XOR (BS_AND (fa, fc), BS_XOR (fb, BS_AND (BS_OR (fb, BS_XOR (fa, fc)), fd)));
++  tmp3 = BS_OR (BS_AND (BS_XOR (fa, fb), BS_XOR (fc, BS_VAL8(ff))), fd);
++
++  *sa = BS_XOR (tmp0, BS_AND (fe, tmp1));
++  *sb = BS_XOR (tmp2, BS_AND (fe, tmp3));
++}
++
++DVBCSA_INLINE static inline void
++dvbcsa_bs_stream_sbox6(dvbcsa_bs_word_t fa, dvbcsa_bs_word_t fb,
++                       dvbcsa_bs_word_t fc, dvbcsa_bs_word_t fd,
++                       dvbcsa_bs_word_t fe,
++                       dvbcsa_bs_word_t *sa, dvbcsa_bs_word_t *sb)
++{
++  dvbcsa_bs_word_t tmp0, tmp1, tmp2, tmp3;
++
++  tmp0 = BS_XOR (BS_AND (BS_AND (fa, fc), fd), BS_XOR (BS_AND (fb, BS_OR (fa, fd)), fc));
++  tmp1 = BS_NOT (BS_AND (BS_XOR (fa, fc), fd));
++  tmp2 = BS_XOR (BS_AND (fa, BS_OR (fb, fc)), BS_XOR (fb, BS_OR (BS_AND (fb, fc), fd)));
++  tmp3 = BS_AND (fc, BS_XOR (BS_AND (fa, BS_XOR (fb, fd)), BS_OR (fb, fd)));
++
++  *sa = BS_XOR (tmp0, BS_AND (fe, tmp1));
++  *sb = BS_XOR (tmp2, BS_AND (fe, tmp3));
++}
++
++DVBCSA_INLINE static inline void
++dvbcsa_bs_stream_sbox7(dvbcsa_bs_word_t fa, dvbcsa_bs_word_t fb,
++                       dvbcsa_bs_word_t fc, dvbcsa_bs_word_t fd,
++                       dvbcsa_bs_word_t fe,
++                       dvbcsa_bs_word_t *sa, dvbcsa_bs_word_t *sb)
++{
++  dvbcsa_bs_word_t tmp0, tmp1, tmp2, tmp3;
++
++  tmp0 = BS_XOR (fb, BS_OR (BS_AND (fc, fd), BS_XOR (fa, BS_XOR (fc, fd))));
++  tmp1 = BS_AND (BS_OR (fb, fd), BS_OR (BS_AND (fa, fc), BS_XOR (fb, BS_XOR (fc, fd))));
++  tmp2 = BS_XOR (BS_OR (fa, fb), BS_XOR (BS_AND (fc, BS_OR (fb, fd)), fd));
++  tmp3 = BS_OR (fd, BS_XOR (BS_AND (fa, fc), BS_VAL8(ff)));
++
++  *sa = BS_XOR (tmp0, BS_AND (fe, tmp1));
++  *sb = BS_XOR (tmp2, BS_AND (fe, tmp3));
++}
++
++static void
++dvbcsa_bs_stream_cipher_kernel_init(struct dvbcsa_bs_stream_regs_s *regs)
++
++#else
++
++static void
++dvbcsa_bs_stream_cipher_kernel(struct dvbcsa_bs_stream_regs_s *regs)
++
++#endif
++
++{
++  dvbcsa_bs_word_t extra_B[4];
++  dvbcsa_bs_word_t (*A)[4], (*B)[4];
++  int i, j, b;
++
++  A = regs->A + 32;
++  B = regs->B + 32;
++
++  for (i = 0; i < 8; i++)
++    {
++      for (j = 0; j < 4; j++)
++        {
++          // use 4x4 xor to produce extra nibble for T3
++
++          extra_B[3] = BS_XOR (BS_XOR (BS_XOR (B[2][0], B[5][1]), B[6][2]), B[8][3]);
++          extra_B[2] = BS_XOR (BS_XOR (BS_XOR (B[5][0], B[7][1]), B[2][3]), B[3][2]);
++          extra_B[1] = BS_XOR (BS_XOR (BS_XOR (B[4][3], B[7][2]), B[3][0]), B[4][1]);
++          extra_B[0] = BS_XOR (BS_XOR (BS_XOR (B[8][2], B[5][3]), B[2][1]), B[7][0]);
++
++          // T1 = xor all inputs
++          // in1, in2, D are only used in T1 during initialisation, not generation
++          for (b = 0; b < 4; b++)
++            {
++              A[-1][b] = BS_XOR (A[9][b], regs->X[b]);
++#ifdef DVBCSA_BS_STREAM_KERNEL_INIT
++              //A[-1][b] = BS_XOR (BS_XOR (A[-1][b], D[b]), ((j % 2) ? in2[b] : in1[b]));
++              A[-1][b] = BS_XOR (BS_XOR (A[-1][b], regs->D[b]), ((j % 2) ? regs->sb[8 * i + b] : regs->sb[8 * i + 4 + b]));
++#endif
++            }
++
++          // T2 =  xor all inputs
++          // in1, in2 are only used in T1 during initialisation, not generation
++          // if p=0, use this, if p=1, rotate the result left
++          for (b = 0; b < 4; b++)
++            {
++              B[-1][b] = BS_XOR (BS_XOR (B[6][b], B[9][b]), regs->Y[b]);
++#ifdef DVBCSA_BS_STREAM_KERNEL_INIT
++              //B[-1][b] = BS_XOR (B[-1][b], ((j % 2) ? in1[b] : in2[b]));
++              B[-1][b] = BS_XOR (B[-1][b], ((j % 2) ? regs->sb[8 * i + 4 + b]: regs->sb[8 * i + b]));
++#endif
++            }
++
++          // if p=1, rotate left (yes, this is what we're doing)
++          {
++          dvbcsa_bs_word_t tmp0, tmp1, tmp2, tmp3, tmp4;
++
++          tmp3 = B[-1][3];
++          tmp2 = B[-1][2];
++          tmp4 = regs->p;
++          tmp1 = B[-1][1];
++          tmp0 = B[-1][0];
++          B[-1][3] = BS_XOR (tmp3, BS_AND (BS_XOR (tmp3, tmp2), tmp4));
++          B[-1][2] = BS_XOR (tmp2, BS_AND (BS_XOR (tmp2, tmp1), tmp4));
++          B[-1][1] = BS_XOR (tmp1, BS_AND (BS_XOR (tmp1, tmp0), tmp4));
++          B[-1][0] = BS_XOR (tmp0, BS_AND (BS_XOR (tmp0, tmp3), tmp4));
++          }
++
++          // T3 = xor all inputs
++          //   D = E ^ Z ^ extra_B
++          // T4 = sum, carry of Z + E + r
++          //   also E' = F
++          {
++          dvbcsa_bs_word_t tmp0, tmp1, tmp2, tmp3, tmp4;
++
++          tmp0 = BS_XOR (regs->Z[0], regs->E[0]);
++          tmp1 = BS_AND (regs->Z[0], regs->E[0]);
++          tmp2 = regs->F[0];
++          regs->F[0] = BS_XOR (regs->E[0], BS_AND (regs->q, BS_XOR (regs->Z[0], regs->r)));
++          regs->D[0] = BS_XOR (extra_B[0], tmp0);
++          tmp3 = BS_AND (tmp0, regs->r);
++          regs->E[0] = tmp2;
++          tmp4 = BS_OR (tmp1, tmp3);
++
++          tmp0 = BS_XOR (regs->Z[1], regs->E[1]);
++          tmp1 = BS_AND (regs->Z[1], regs->E[1]);
++          tmp2 = regs->F[1];
++          regs->F[1] = BS_XOR (regs->E[1], BS_AND (regs->q, BS_XOR (regs->Z[1], tmp4)));
++          regs->D[1] = BS_XOR (extra_B[1], tmp0);
++          tmp3 = BS_AND (tmp0, tmp4);
++          regs->E[1] = tmp2;
++          tmp4 = BS_OR (tmp1, tmp3);
++
++          tmp0 = BS_XOR (regs->Z[2], regs->E[2]);
++          tmp1 = BS_AND (regs->Z[2], regs->E[2]);
++          tmp2 = regs->F[2];
++          regs->F[2] = BS_XOR (regs->E[2], BS_AND (regs->q, BS_XOR (regs->Z[2], tmp4)));
++          regs->D[2] = BS_XOR (extra_B[2], tmp0);
++          tmp3 = BS_AND (tmp0, tmp4);
++          regs->E[2] = tmp2;
++          tmp4 = BS_OR (tmp1, tmp3);
++
++          tmp0 = BS_XOR (regs->Z[3], regs->E[3]);
++          tmp1 = BS_AND (regs->Z[3], regs->E[3]);
++          tmp2 = regs->F[3];
++          regs->F[3] = BS_XOR (regs->E[3], BS_AND (regs->q, BS_XOR (regs->Z[3], tmp4)));
++          regs->D[3] = BS_XOR (extra_B[3], tmp0);
++          tmp3 = BS_AND (tmp0, tmp4);
++          regs->E[3] = tmp2;
++          regs->r = BS_XOR (regs->r, BS_AND (regs->q, BS_XOR (BS_OR (tmp1, tmp3), regs->r)));   // ultimate carry
++          }
++
++          dvbcsa_bs_stream_sbox1(A[0][2], A[5][1], A[6][3], A[8][0], A[3][0], &regs->X[0], &regs->Z[2]);
++          dvbcsa_bs_stream_sbox2(A[2][2], A[5][3], A[6][0], A[8][1], A[1][1], &regs->X[1], &regs->Z[3]);
++          dvbcsa_bs_stream_sbox3(A[1][0], A[4][1], A[4][3], A[5][2], A[0][3], &regs->Y[0], &regs->X[2]);
++          dvbcsa_bs_stream_sbox4(A[0][1], A[1][3], A[3][2], A[7][0], A[2][3], &regs->Y[1], &regs->X[3]);
++          dvbcsa_bs_stream_sbox5(A[3][3], A[5][0], A[7][1], A[8][2], A[4][2], &regs->Z[0], &regs->Y[2]);
++          dvbcsa_bs_stream_sbox6(A[3][1], A[4][0], A[6][2], A[8][3], A[2][1], &regs->Z[1], &regs->Y[3]);
++          dvbcsa_bs_stream_sbox7(A[2][0], A[6][1], A[7][2], A[7][3], A[1][2], &regs->p, &regs->q);
++
++          A--;
++          B--;
++
++#ifndef DVBCSA_BS_STREAM_KERNEL_INIT
++
++          // require 4 loops per output byte
++          // 2 output bits are a function of the 4 bits of D
++          // xor 2 by 2
++          regs->sb[i * 8 + 7 - 2 * j] = BS_XOR (regs->D[2], regs->D[3]);
++          regs->sb[i * 8 + 6 - 2 * j] = BS_XOR (regs->D[0], regs->D[1]);
++
++#endif
++        }  // INTERNAL LOOP
++    }   // EXTERNAL LOOP
++
++    for (i = 0; i < 10; i++)
++        for (b = 0; b < 4; b++)
++            regs->A[32 + i][b] = regs->A[i][b];
++    for (i = 0; i < 10; i++)
++        for (b = 0; b < 4; b++)
++            regs->B[32 + i][b] = regs->B[i][b];
++}
++
+diff --git a/src/dvbcsa_bs_transpose.c b/src/dvbcsa_bs_transpose.c
+deleted file mode 100644
+index ef4b05d..0000000
+--- a/src/dvbcsa_bs_transpose.c
++++ /dev/null
+@@ -1,112 +0,0 @@
+-/*
+-
+-    This file is part of libdvbcsa.
+-
+-    libdvbcsa is free software; you can redistribute it and/or modify
+-    it under the terms of the GNU General Public License as published
+-    by the Free Software Foundation; either version 2 of the License,
+-    or (at your option) any later version.
+-
+-    libdvbcsa is distributed in the hope that it will be useful, but
+-    WITHOUT ANY WARRANTY; without even the implied warranty of
+-    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+-    General Public License for more details.
+-
+-    You should have received a copy of the GNU General Public License
+-    along with libdvbcsa; if not, write to the Free Software
+-    Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA
+-    02111-1307 USA
+-
+-    Based on FFdecsa, Copyright (C) 2003-2004  fatih89r
+-
+-    (c) 2006-2008 Alexandre Becoulet <alexandre.becoulet@free.fr>
+-
+-*/
+-
+-#include "dvbcsa/dvbcsa.h"
+-#include "dvbcsa_bs.h"
+-
+-/***********************************************************************
+-	Block cipher transpose
+- */
+-
+-void dvbcsa_bs_block_transpose_in (dvbcsa_bs_word_t *out,
+-				   const struct dvbcsa_bs_pkt_buf *pkt_buf,
+-				   unsigned int offset)
+-{
+-  dvbcsa_u32_aliasing_t	*ri = (dvbcsa_u32_aliasing_t *) out;
+-  unsigned int		j, i, k;
+-
+-  for (i = 0; i < (unsigned int)pkt_buf->n_packets; i++)
+-    if (offset < (pkt_buf->len_b[i] & ~7u))
+-      {
+-        ri[i                ] = dvbcsa_load_le32((uint8_t *)&pkt_buf->data[i * BS_PKT_BLOCKS8] + offset);
+-        ri[i + BS_BATCH_SIZE] = dvbcsa_load_le32((uint8_t *)&pkt_buf->data[i * BS_PKT_BLOCKS8] + offset + 4);
+-      }
+-
+-  for (j = 0; j < 64; j += 32)
+-    for (i = 0; i < 16; i += 8)
+-      for (k = 0; k < 8; k++)
+-	{
+-	  dvbcsa_bs_word_t *r = out + j + i + k;
+-	  dvbcsa_bs_word_t t, b;
+-
+-	  t = r[0];
+-	  b = r[16];
+-	  r[0]  = BS_OR(BS_AND(t, BS_VAL32(0000ffff)), BS_SHL8(BS_AND(b, BS_VAL32(0000ffff)), 2));
+-	  r[16] = BS_OR(BS_AND(b, BS_VAL32(ffff0000)), BS_SHR8(BS_AND(t, BS_VAL32(ffff0000)), 2));
+-	}
+-
+-  for (j = 0; j < 64; j += 16)
+-    for (k = 0; k < 8; k++)
+-      {
+-	dvbcsa_bs_word_t *r = out + j + k;
+-	dvbcsa_bs_word_t t, b;
+-
+-	t = r[0];
+-	b = r[8];
+-	r[0] = BS_OR(BS_AND(t, BS_VAL16(00ff)), BS_SHL8(BS_AND(b, BS_VAL16(00ff)), 1));
+-	r[8] = BS_OR(BS_AND(b, BS_VAL16(ff00)), BS_SHR8(BS_AND(t, BS_VAL16(ff00)), 1));
+-      }
+-}
+-
+-void dvbcsa_bs_block_transpose_out (dvbcsa_bs_word_t *in,
+-				    struct dvbcsa_bs_pkt_buf *pkt_buf,
+-				    unsigned int offset)
+-{
+-  dvbcsa_u32_aliasing_t	*ri = (dvbcsa_u32_aliasing_t *) in;
+-  unsigned int		j, i, k;
+-
+-  for (j = 0; j < 64; j += 16)
+-    for (k = 0; k < 8; k++)
+-      {
+-	dvbcsa_bs_word_t *r = in + j + k;
+-	dvbcsa_bs_word_t t, b;
+-	
+-	t = r[0];
+-	b = r[8];
+-	r[0] = BS_OR(BS_AND(t, BS_VAL16(00ff)), BS_SHL8(BS_AND(b, BS_VAL16(00ff)), 1));
+-	r[8] = BS_OR(BS_AND(b, BS_VAL16(ff00)), BS_SHR8(BS_AND(t, BS_VAL16(ff00)), 1));
+-      }
+-
+-  for (j = 0; j < 64; j += 32)
+-    for (i = 0; i < 16; i += 8)
+-      for (k = 0; k < 8; k++)
+-	{
+-	  dvbcsa_bs_word_t *r = in + j + i + k;
+-	  dvbcsa_bs_word_t t, b;
+-
+-	  t = r[0];
+-	  b = r[16];
+-	  r[0]  = BS_OR(BS_AND(t, BS_VAL32(0000ffff)), BS_SHL8(BS_AND(b, BS_VAL32(0000ffff)), 2));
+-	  r[16] = BS_OR(BS_AND(b, BS_VAL32(ffff0000)), BS_SHR8(BS_AND(t, BS_VAL32(ffff0000)), 2));
+-	}
+-
+-  for (i = 0; i < (unsigned int)pkt_buf->n_packets; i++)
+-    if (offset < (pkt_buf->len_b[i] & ~7u))
+-      {
+-	dvbcsa_store_le32((uint8_t *)&pkt_buf->data[i * BS_PKT_BLOCKS8] + offset    , ri[i                ]);
+-	dvbcsa_store_le32((uint8_t *)&pkt_buf->data[i * BS_PKT_BLOCKS8] + offset + 4, ri[i + BS_BATCH_SIZE]);
+-      }
+-}
+-
+diff --git a/src/dvbcsa_bs_transpose.h b/src/dvbcsa_bs_transpose.h
+new file mode 100644
+index 0000000..56ecf47
+--- /dev/null
++++ b/src/dvbcsa_bs_transpose.h
+@@ -0,0 +1,71 @@
++#ifndef DVBCSA_BS_TRANSPOSE_H_
++#define DVBCSA_BS_TRANSPOSE_H_
++
++#include "dvbcsa_bs.h"
++
++/*
++    2x2 matrix transpose swap operation:
++
++    t = |a b  c d|  =>  |f b  h d|
++    b = |e f  g h|  =>  |e a  g c|
++
++    'a' and 'e' are MSB of dvbcsa_bs_word_t.
++    (little-endian transpose)
++
++    tmp = (b ^ (t>>j)) & m;
++    b = b ^ tmp;
++    t = t ^ (tmp<<j);
++*/
++
++#define BS_SWAP_BITS_LE(t, b, shift, mask) \
++    { \
++    dvbcsa_bs_word_t tmp; \
++    tmp = BS_AND(BS_XOR(BS_SHR(t, shift), b), mask); \
++    (b) = BS_XOR((b), tmp); \
++    (t) = BS_XOR((t), BS_SHL(tmp, shift)); \
++    }
++
++#ifndef BS_SWAP32_LE
++#define BS_SWAP32_LE(t, b) BS_SWAP_BITS_LE(t, b, 32, BS_VAL64(00000000ffffffff))
++#endif
++
++#ifndef BS_SWAP16_LE
++#define BS_SWAP16_LE(t, b) BS_SWAP_BITS_LE(t, b, 16, BS_VAL32(0000ffff))
++#endif
++
++#ifndef BS_SWAP8_LE
++#define BS_SWAP8_LE(t, b) BS_SWAP_BITS_LE(t, b, 8, BS_VAL16(00ff))
++#endif
++
++#ifndef BS_SWAP4_LE
++#define BS_SWAP4_LE(t, b) BS_SWAP_BITS_LE(t, b, 4, BS_VAL8(0f))
++#endif
++
++#ifndef BS_SWAP2_LE
++#define BS_SWAP2_LE(t, b) BS_SWAP_BITS_LE(t, b, 2, BS_VAL8(33))
++#endif
++
++#ifndef BS_SWAP1_LE
++#define BS_SWAP1_LE(t, b) BS_SWAP_BITS_LE(t, b, 1, BS_VAL8(55))
++#endif
++
++#define BS_SWAP4(t, b)   BS_SWAP4_LE(t, b)
++#define BS_SWAP2(t, b)   BS_SWAP2_LE(t, b)
++#define BS_SWAP1(t, b)   BS_SWAP1_LE(t, b)
++
++#ifdef DVBCSA_ENDIAN_LITTLE
++
++#define BS_SWAP32(t, b)  BS_SWAP32_LE(t, b)
++#define BS_SWAP16(t, b)  BS_SWAP16_LE(t, b)
++#define BS_SWAP8(t, b)   BS_SWAP8_LE(t, b)
++
++#else
++
++#define BS_SWAP32(t, b)  BS_SWAP32_LE(b, t)
++#define BS_SWAP16(t, b)  BS_SWAP16_LE(b, t)
++#define BS_SWAP8(t, b)   BS_SWAP8_LE(b, t)
++
++#endif
++
++#endif
++
+diff --git a/src/dvbcsa_bs_transpose128.c b/src/dvbcsa_bs_transpose128.c
+deleted file mode 100644
+index b3eb024..0000000
+--- a/src/dvbcsa_bs_transpose128.c
++++ /dev/null
+@@ -1,202 +0,0 @@
+-/*
+-
+-    This file is part of libdvbcsa.
+-
+-    libdvbcsa is free software; you can redistribute it and/or modify
+-    it under the terms of the GNU General Public License as published
+-    by the Free Software Foundation; either version 2 of the License,
+-    or (at your option) any later version.
+-
+-    libdvbcsa is distributed in the hope that it will be useful, but
+-    WITHOUT ANY WARRANTY; without even the implied warranty of
+-    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+-    General Public License for more details.
+-
+-    You should have received a copy of the GNU General Public License
+-    along with libdvbcsa; if not, write to the Free Software
+-    Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA
+-    02111-1307 USA
+-
+-    Based on FFdecsa, Copyright (C) 2003-2004  fatih89r
+-
+-    (c) 2006-2008 Alexandre Becoulet <alexandre.becoulet@free.fr>
+-
+-*/
+-
+-#include "dvbcsa/dvbcsa.h"
+-#include "dvbcsa_bs.h"
+-
+-/***********************************************************************
+-	Stream cipher transpose
+- */
+-
+-/* 64 rows of 64 bits transposition (bytes transp. - 8x8 rotate counterclockwise)*/
+-
+-void dvbcsa_bs_stream_transpose_in(struct dvbcsa_bs_pkt_buf *pkt_buf, dvbcsa_bs_word_t *row)
+-{
+-  int i, j;
+-
+-  for (i = 0; 2 * i < pkt_buf->n_packets; i++)
+-    {
+-      uint64_t t = 0, b = 0;
+-      int p0 = 2 * i, p1 = 2 * i + 1;
+-
+-      if (pkt_buf->len_b[p0] >= 8)
+-	t = dvbcsa_load_le64((uint8_t *)&pkt_buf->data[p0 * BS_PKT_BLOCKS8]);
+-
+-      if (p1 < pkt_buf->n_packets && pkt_buf->len_b[p1] >= 8)
+-	b = dvbcsa_load_le64((uint8_t *)&pkt_buf->data[p1 * BS_PKT_BLOCKS8]);
+-
+-      row[i] = BS_VAL(b, t);
+-    }
+-
+-  for (i = 0; i < 32; i++)
+-    {
+-      dvbcsa_bs_word_t t, b;
+-
+-      t = row[i];
+-      b = row[32 + i];
+-      row[i]      = BS_OR(BS_AND(t, BS_VAL64(00000000ffffffff)), BS_SHL8(BS_AND(b, BS_VAL64(00000000ffffffff)), 4));
+-      row[32 + i] = BS_OR(BS_AND(b, BS_VAL64(ffffffff00000000)), BS_SHR8(BS_AND(t, BS_VAL64(ffffffff00000000)), 4));
+-    }
+-
+-  for (j = 0; j < 64; j += 32)
+-    {
+-      dvbcsa_bs_word_t t, b;
+-
+-      for (i = 0; i < 16; i++)
+-	{
+-	  t = row[j + i];
+-	  b = row[j + 16 + i];
+-	  row[j + i]      = BS_OR(BS_AND(t, BS_VAL32(0000ffff)), BS_SHL8(BS_AND(b, BS_VAL32(0000ffff)), 2));
+-	  row[j + 16 + i] = BS_OR(BS_AND(b, BS_VAL32(ffff0000)), BS_SHR8(BS_AND(t, BS_VAL32(ffff0000)), 2));
+-	}
+-    }
+-
+-  for (j = 0; j < 64; j += 16)
+-    {
+-      dvbcsa_bs_word_t t, b;
+-
+-      for (i = 0; i < 8; i++)
+-	{
+-	  t = row[j + i];
+-	  b = row[j + 8 + i];
+-	  row[j + i]     = BS_OR(BS_AND(t, BS_VAL16(00ff)), BS_SHL8(BS_AND(b, BS_VAL16(00ff)), 1));
+-	  row[j + 8 + i] = BS_OR(BS_AND(b, BS_VAL16(ff00)), BS_SHR8(BS_AND(t, BS_VAL16(ff00)), 1));
+-	}
+-    }
+-
+-  for (j = 0; j < 64; j += 8)
+-    {
+-      dvbcsa_bs_word_t t, b;
+-
+-      for (i = 0; i < 4; i++)
+-	{
+-	  b = row[j + i];
+-	  t = row[j + 4 + i];
+-	  row[j + i]     = BS_OR(BS_AND(b, BS_VAL8(0f)), BS_SHL(BS_AND(t, BS_VAL8(0f)), 4));
+-	  row[j + 4 + i] = BS_OR(BS_AND(t, BS_VAL8(f0)), BS_SHR(BS_AND(b, BS_VAL8(f0)), 4));
+-	}
+-    }
+-
+-  for (j = 0; j < 64; j += 4)
+-    {
+-      dvbcsa_bs_word_t t, b;
+-
+-      for (i = 0; i < 2; i++)
+-	{
+-	  b = row[j + i];
+-	  t = row[j + 2 + i];
+-	  row[j + i]     = BS_OR(BS_AND(b, BS_VAL8(33)), BS_SHL(BS_AND(t, BS_VAL8(33)), 2));
+-	  row[j + 2 + i] = BS_OR(BS_AND(t, BS_VAL8(cc)), BS_SHR(BS_AND(b, BS_VAL8(cc)), 2));
+-	}
+-    }
+-
+-  for (j = 0; j < 64; j += 2)
+-    {
+-      dvbcsa_bs_word_t t, b;
+-
+-      b = row[j];
+-      t = row[j + 1];
+-      row[j]     = BS_OR(BS_AND(b, BS_VAL8(55)), BS_SHL(BS_AND(t, BS_VAL8(55)), 1));
+-      row[j + 1] = BS_OR(BS_AND(t, BS_VAL8(aa)), BS_SHR(BS_AND(b, BS_VAL8(aa)), 1));
+-    }
+-}
+-
+-/* 8 rows of 64 bits transposition (bytes transp. - 8x8 rotate clockwise)*/
+-
+-void dvbcsa_bs_stream_transpose_out(struct dvbcsa_bs_pkt_buf *pkt_buf,
+-				      unsigned int index, dvbcsa_bs_word_t *row)
+-{
+-  int i, j;
+-
+-  for (i = 0; i < 4; i++)
+-    {
+-      dvbcsa_bs_word_t t, b;
+-
+-      t = row[i];
+-      b = row[4 + i];
+-      row[i]     = BS_OR(BS_AND(t, BS_VAL64(00000000ffffffff)), BS_SHL8(BS_AND(b, BS_VAL64(00000000ffffffff)), 4));
+-      row[4 + i] = BS_OR(BS_AND(b, BS_VAL64(ffffffff00000000)), BS_SHR8(BS_AND(t, BS_VAL64(ffffffff00000000)), 4));
+-    }
+-
+-  for (j = 0; j < 8; j += 4)
+-    {
+-      dvbcsa_bs_word_t t, b;
+-
+-      for (i = 0; i < 2; i++)
+-	{
+-	  t = row[j + i];
+-	  b = row[j + 2 + i];
+-	  row[j + i]     = BS_OR(BS_AND(t, BS_VAL32(0000ffff)), BS_SHL8(BS_AND(b, BS_VAL32(0000ffff)), 2));
+-	  row[j + 2 + i] = BS_OR(BS_AND(b, BS_VAL32(ffff0000)), BS_SHR8(BS_AND(t, BS_VAL32(ffff0000)), 2));
+-	}
+-    }
+-
+-  for (j = 0; j < 8; j += 2)
+-    {
+-      dvbcsa_bs_word_t t, b;
+-
+-      t = row[j];
+-      b = row[j + 1];
+-      row[j]     = BS_OR(BS_AND(t, BS_VAL16(00ff)), BS_SHL8(BS_AND(b, BS_VAL16(00ff)), 1));
+-      row[j + 1] = BS_OR(BS_AND(b, BS_VAL16(ff00)), BS_SHR8(BS_AND(t, BS_VAL16(ff00)), 1));
+-    }
+-
+-  for (j = 0; j < 8; j++)
+-    {
+-      dvbcsa_bs_word_t t;
+-
+-      t = row[j];
+-
+-      t = BS_OR(       BS_AND(t, BS_VAL64(f0f0f0f00f0f0f0f)),
+-	  BS_OR(BS_SHR(BS_AND(t, BS_VAL64(0f0f0f0f00000000)), 28),
+-		BS_SHL(BS_AND(t, BS_VAL64(00000000f0f0f0f0)), 28)));
+-
+-      t = BS_OR(       BS_AND(t, BS_VAL32(        cccc3333)),
+-	  BS_OR(BS_SHR(BS_AND(t, BS_VAL32(        33330000)), 14),
+-		BS_SHL(BS_AND(t, BS_VAL32(        0000cccc)), 14)));
+-
+-      t = BS_OR(       BS_AND(t, BS_VAL16(            aa55)),
+-          BS_OR(BS_SHR(BS_AND(t, BS_VAL16(            5500)), 7 ),
+-		BS_SHL(BS_AND(t, BS_VAL16(            00aa)), 7 )));
+-
+-      for (i = 0; i < BS_BATCH_BYTES; i++)
+-	{
+-	  static const unsigned int p[16] =
+-	    {
+-	      0 , 8, 1, 9, 2, 10, 3, 11,
+-	      4, 12, 5, 13, 6, 14, 7, 15
+-	    };
+-
+-	  unsigned int k = j * BS_BATCH_BYTES + i;
+-
+-	  if (k >= (unsigned int)pkt_buf->n_packets)
+-	    return;
+-
+-	  if (index / 8 < pkt_buf->len8[k])
+-	    ((uint8_t *)&pkt_buf->data[k * BS_PKT_BLOCKS8 + index / 8])[index % 8] ^= BS_EXTRACT8(t, p[i]);
+-	}
+-    }
+-}
+-
+diff --git a/src/dvbcsa_bs_transpose32.c b/src/dvbcsa_bs_transpose32.c
+deleted file mode 100644
+index 9e15ba3..0000000
+--- a/src/dvbcsa_bs_transpose32.c
++++ /dev/null
+@@ -1,185 +0,0 @@
+-/*
+-
+-    This file is part of libdvbcsa.
+-
+-    libdvbcsa is free software; you can redistribute it and/or modify
+-    it under the terms of the GNU General Public License as published
+-    by the Free Software Foundation; either version 2 of the License,
+-    or (at your option) any later version.
+-
+-    libdvbcsa is distributed in the hope that it will be useful, but
+-    WITHOUT ANY WARRANTY; without even the implied warranty of
+-    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+-    General Public License for more details.
+-
+-    You should have received a copy of the GNU General Public License
+-    along with libdvbcsa; if not, write to the Free Software
+-    Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA
+-    02111-1307 USA
+-
+-    Based on FFdecsa, Copyright (C) 2003-2004  fatih89r
+-
+-    (c) 2006-2008 Alexandre Becoulet <alexandre.becoulet@free.fr>
+-
+-*/
+-
+-#include "dvbcsa/dvbcsa.h"
+-#include "dvbcsa_bs.h"
+-
+-/***********************************************************************
+-	Stream cipher transpose
+- */
+-
+-/* 64 rows of 32 bits transposition (bytes transp. - 8x8 rotate counterclockwise)*/
+-
+-void dvbcsa_bs_stream_transpose_in(struct dvbcsa_bs_pkt_buf *pkt_buf, dvbcsa_bs_word_t *row)
+-{
+-  int i, j;
+-
+-  for (i = 0; i < pkt_buf->n_packets; i++)
+-    if (pkt_buf->len_b[i] >= 8)
+-      {
+-	row[i     ] = BS_VAL(dvbcsa_load_le32((uint8_t *)&pkt_buf->data[i * BS_PKT_BLOCKS8]    ));
+-	row[i + 32] = BS_VAL(dvbcsa_load_le32((uint8_t *)&pkt_buf->data[i * BS_PKT_BLOCKS8] + 4));
+-      }
+-
+-  for (j = 0; j < 64; j += 32)
+-    {
+-      dvbcsa_bs_word_t t, b;
+-
+-      for (i = 0; i < 16; i++)
+-	{
+-	  t = row[j + i];
+-	  b = row[j + 16 + i];
+-	  row[j + i     ] = BS_OR(BS_AND(t, BS_VAL32(0000ffff)), BS_SHL8(BS_AND(b, BS_VAL32(0000ffff)), 2));
+-	  row[j + 16 + i] = BS_OR(BS_AND(b, BS_VAL32(ffff0000)), BS_SHR8(BS_AND(t, BS_VAL32(ffff0000)), 2));
+-	}
+-    }
+-
+-  for (j = 0; j < 64; j += 16)
+-    {
+-      dvbcsa_bs_word_t t, b;
+-
+-      for (i = 0; i < 8; i++)
+-	{
+-	  t = row[j + i];
+-	  b = row[j + 8 + i];
+-	  row[j + i    ] = BS_OR(BS_AND(t, BS_VAL16(00ff)), BS_SHL8(BS_AND(b, BS_VAL16(00ff)), 1));
+-	  row[j + 8 + i] = BS_OR(BS_AND(b, BS_VAL16(ff00)), BS_SHR8(BS_AND(t, BS_VAL16(ff00)), 1));
+-	}
+-    }
+-
+-  for (j = 0; j < 64; j += 8)
+-    {
+-      dvbcsa_bs_word_t t, b;
+-
+-      for (i = 0; i < 4; i++)
+-	{
+-	  t = row[j + i];
+-	  b = row[j + 4 + i];
+-	  row[j + i    ] = BS_OR(BS_AND(b, BS_VAL8(0f)), BS_SHL(BS_AND(t, BS_VAL8(0f)), 4));
+-	  row[j + 4 + i] = BS_OR(BS_AND(t, BS_VAL8(f0)), BS_SHR(BS_AND(b, BS_VAL8(f0)), 4));
+-	}
+-    }
+-
+-  for (j = 0; j < 64; j += 4)
+-    {
+-      dvbcsa_bs_word_t t, b;
+-
+-      for (i = 0; i < 2; i++)
+-	{
+-	  t = row[j + i];
+-	  b = row[j + 2 + i];
+-	  row[j + i    ] = BS_OR(BS_AND(b, BS_VAL8(33)), BS_SHL(BS_AND(t, BS_VAL8(33)), 2));
+-	  row[j + 2 + i] = BS_OR(BS_AND(t, BS_VAL8(cc)), BS_SHR(BS_AND(b, BS_VAL8(cc)), 2));
+-	}
+-    }
+-
+-  for (j = 0; j < 64; j += 2)
+-    {
+-      dvbcsa_bs_word_t t, b;
+-
+-      t = row[j];
+-      b = row[j + 1];
+-      row[j    ] = BS_OR(BS_AND(b, BS_VAL8(55)), BS_SHL(BS_AND(t, BS_VAL8(55)), 1));
+-      row[j + 1] = BS_OR(BS_AND(t, BS_VAL8(aa)), BS_SHR(BS_AND(b, BS_VAL8(aa)), 1));
+-    }
+-}
+-
+-/* 64 rows of 32 bits transposition (bytes transp. - 8x8 rotate clockwise)*/
+-
+-void dvbcsa_bs_stream_transpose_out(struct dvbcsa_bs_pkt_buf *pkt_buf,
+-				    unsigned int index, dvbcsa_bs_word_t *row)
+-{
+-  int i, j;
+-
+-  for (i = 0; i < 4; i++)
+-    {
+-      dvbcsa_bs_word_t t, b;
+-
+-      t = row[i];
+-      b = row[4 + i];
+-      row[i    ] = BS_OR(BS_AND(t, BS_VAL32(0000ffff)), BS_SHL8(BS_AND(b, BS_VAL32(0000ffff)), 2));
+-      row[4 + i] = BS_OR(BS_AND(b, BS_VAL32(ffff0000)), BS_SHR8(BS_AND(t, BS_VAL32(ffff0000)), 2));
+-    }
+-
+-  for (j = 0; j < 8; j += 4)
+-    {
+-      dvbcsa_bs_word_t t, b;
+-
+-      for (i = 0; i < 2; i++)
+-	{
+-	  t = row[j + i];
+-	  b = row[j + 2 + i];
+-	  row[j + i    ] = BS_OR(BS_AND(t, BS_VAL16(00ff)), BS_SHL8(BS_AND(b, BS_VAL16(00ff)), 1));
+-	  row[j + i + 2] = BS_OR(BS_AND(b, BS_VAL16(ff00)), BS_SHR8(BS_AND(t, BS_VAL16(ff00)), 1));
+-	}
+-    }
+-
+-  for (j = 0; j < 8; j += 2)
+-    {
+-      dvbcsa_bs_word_t t, b;
+-
+-      t = row[j];
+-      b = row[j + 1];
+-      row[j + 1] = BS_OR(BS_AND(t, BS_VAL8(0f)), BS_SHL(BS_AND(b, BS_VAL8(0f)), 4)); //(t & 0x0f0f0f0f) | ((b & 0x0f0f0f0f) << 4);
+-      row[j    ] = BS_OR(BS_AND(b, BS_VAL8(f0)), BS_SHR(BS_AND(t, BS_VAL8(f0)), 4));//((t & 0xf0f0f0f0) >> 4) | (b & 0xf0f0f0f0);
+-    }
+-
+-  for (j = 0; j < 8; j++)
+-    {
+-      dvbcsa_bs_word_t t;
+-
+-      t = row[j];
+-
+-      t = BS_OR(       BS_AND(t, BS_VAL32(cccc3333)),
+-	  BS_OR(BS_SHR(BS_AND(t, BS_VAL32(33330000)), 14),
+-		BS_SHL(BS_AND(t, BS_VAL32(0000cccc)), 14)));
+-
+-      t = BS_OR(       BS_AND(t, BS_VAL16(    aa55)),
+-          BS_OR(BS_SHR(BS_AND(t, BS_VAL16(    5500)), 7 ),
+-		BS_SHL(BS_AND(t, BS_VAL16(    00aa)), 7 )));
+-
+-      t = BS_OR(       BS_AND(t, BS_VAL8 (      81)),
+-
+-	  BS_OR(BS_SHR(BS_AND(t, BS_VAL8 (      10)), 3 ),
+-	  BS_OR(BS_SHR(BS_AND(t, BS_VAL8 (      20)), 2 ),
+-	  BS_OR(BS_SHR(BS_AND(t, BS_VAL8 (      40)), 1 ),
+-
+-	  BS_OR(BS_SHL(BS_AND(t, BS_VAL8 (      02)), 1 ),
+-	  BS_OR(BS_SHL(BS_AND(t, BS_VAL8 (      04)), 2 ),
+-	        BS_SHL(BS_AND(t, BS_VAL8 (      08)), 3 )))))));
+-
+-      for (i = 0; i < 4; i++)
+-	{
+-	  unsigned int k = j * 4 + i;
+-
+-	  if (k >= (unsigned int)pkt_buf->n_packets)
+-	    return;
+-
+-	  if (index / 8 < pkt_buf->len8[k])
+-	    ((uint8_t *)&pkt_buf->data[k * BS_PKT_BLOCKS8 + index / 8])[index % 8] ^= BS_EXTRACT8(t, 3 - i);
+-	}
+-    }
+-}
+-
+diff --git a/src/dvbcsa_bs_transpose64.c b/src/dvbcsa_bs_transpose64.c
+deleted file mode 100644
+index ddaa58d..0000000
+--- a/src/dvbcsa_bs_transpose64.c
++++ /dev/null
+@@ -1,186 +0,0 @@
+-/*
+-
+-    This file is part of libdvbcsa.
+-
+-    libdvbcsa is free software; you can redistribute it and/or modify
+-    it under the terms of the GNU General Public License as published
+-    by the Free Software Foundation; either version 2 of the License,
+-    or (at your option) any later version.
+-
+-    libdvbcsa is distributed in the hope that it will be useful, but
+-    WITHOUT ANY WARRANTY; without even the implied warranty of
+-    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+-    General Public License for more details.
+-
+-    You should have received a copy of the GNU General Public License
+-    along with libdvbcsa; if not, write to the Free Software
+-    Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA
+-    02111-1307 USA
+-
+-    Based on FFdecsa, Copyright (C) 2003-2004  fatih89r
+-
+-    (c) 2006-2008 Alexandre Becoulet <alexandre.becoulet@free.fr>
+-
+-*/
+-
+-#include "dvbcsa/dvbcsa.h"
+-#include "dvbcsa_bs.h"
+-
+-/***********************************************************************
+-	Stream cipher transpose
+- */
+-
+-/* 64 rows of 64 bits transposition (bytes transp. - 8x8 rotate counterclockwise)*/
+-
+-void dvbcsa_bs_stream_transpose_in(struct dvbcsa_bs_pkt_buf *pkt_buf, dvbcsa_bs_word_t *row)
+-{
+-  int i, j;
+-
+-  for (i = 0; i < pkt_buf->n_packets; i++)
+-    if (pkt_buf->len_b[i] >= 8)
+-      row[i] = BS_VAL(dvbcsa_load_le64((uint8_t *)&pkt_buf->data[i * BS_PKT_BLOCKS8]));
+-
+-  for (i = 0; i < 32; i++)
+-    {
+-      dvbcsa_bs_word_t t, b;
+-
+-      t = row[i];
+-      b = row[32 + i];
+-      row[i]      = BS_OR(BS_AND(t, BS_VAL64(00000000ffffffff)), BS_SHL8(b, 4));
+-      row[32 + i] = BS_OR(BS_AND(b, BS_VAL64(ffffffff00000000)), BS_SHR8(t, 4));
+-    }
+-
+-  for (j = 0; j < 64; j += 32)
+-    {
+-      dvbcsa_bs_word_t t, b;
+-
+-      for (i = 0; i < 16; i++)
+-	{
+-	  t = row[j + i];
+-	  b = row[j + 16 + i];
+-	  row[j + i]      = BS_OR(BS_AND(t, BS_VAL32(0000ffff)), BS_SHL8(BS_AND(b, BS_VAL32(0000ffff)), 2));
+-	  row[j + 16 + i] = BS_OR(BS_AND(b, BS_VAL32(ffff0000)), BS_SHR8(BS_AND(t, BS_VAL32(ffff0000)), 2));
+-	}
+-    }
+-
+-  for (j = 0; j < 64; j += 16)
+-    {
+-      dvbcsa_bs_word_t t, b;
+-
+-      for (i = 0; i < 8; i++)
+-	{
+-	  t = row[j + i];
+-	  b = row[j + 8 + i];
+-	  row[j + i]     = BS_OR(BS_AND(t, BS_VAL16(00ff)), BS_SHL8(BS_AND(b, BS_VAL16(00ff)), 1));
+-	  row[j + 8 + i] = BS_OR(BS_AND(b, BS_VAL16(ff00)), BS_SHR8(BS_AND(t, BS_VAL16(ff00)), 1));
+-	}
+-    }
+-
+-  for (j = 0; j < 64; j += 8)
+-    {
+-      dvbcsa_bs_word_t t, b;
+-
+-      for (i = 0; i < 4; i++)
+-	{
+-	  b = row[j + i];
+-	  t = row[j + 4 + i];
+-	  row[j + i]     = BS_OR(BS_AND(b, BS_VAL8(0f)), BS_SHL(BS_AND(t, BS_VAL8(0f)), 4));
+-	  row[j + 4 + i] = BS_OR(BS_AND(t, BS_VAL8(f0)), BS_SHR(BS_AND(b, BS_VAL8(f0)), 4));
+-	}
+-    }
+-
+-  for (j = 0; j < 64; j += 4)
+-    {
+-      dvbcsa_bs_word_t t, b;
+-
+-      for (i = 0; i < 2; i++)
+-	{
+-	  b = row[j + i];
+-	  t = row[j + 2 + i];
+-	  row[j + i]     = BS_OR(BS_AND(b, BS_VAL8(33)), BS_SHL(BS_AND(t, BS_VAL8(33)), 2));
+-	  row[j + 2 + i] = BS_OR(BS_AND(t, BS_VAL8(cc)), BS_SHR(BS_AND(b, BS_VAL8(cc)), 2));
+-	}
+-    }
+-
+-  for (j = 0; j < 64; j += 2)
+-    {
+-      dvbcsa_bs_word_t t, b;
+-
+-      b = row[j];
+-      t = row[j + 1];
+-      row[j]     = BS_OR(BS_AND(b, BS_VAL8(55)), BS_SHL(BS_AND(t, BS_VAL8(55)), 1));
+-      row[j + 1] = BS_OR(BS_AND(t, BS_VAL8(aa)), BS_SHR(BS_AND(b, BS_VAL8(aa)), 1));
+-    }
+-}
+-
+-/* 8 rows of 64 bits transposition (bytes transp. - 8x8 rotate clockwise)*/
+-
+-void dvbcsa_bs_stream_transpose_out(struct dvbcsa_bs_pkt_buf *pkt_buf,
+-				      unsigned int index, dvbcsa_bs_word_t *row)
+-{
+-  int i, j;
+-
+-  for (i = 0; i < 4; i++)
+-    {
+-      dvbcsa_bs_word_t t, b;
+-
+-      t = row[i];
+-      b = row[4 + i];
+-      row[i]     = BS_OR(BS_AND(t, BS_VAL64(00000000ffffffff)), BS_SHL8(b, 4));
+-      row[4 + i] = BS_OR(BS_AND(b, BS_VAL64(ffffffff00000000)), BS_SHR8(t, 4));
+-    }
+-
+-  for (j = 0; j < 8; j += 4)
+-    {
+-      dvbcsa_bs_word_t t, b;
+-
+-      for (i = 0; i < 2; i++)
+-	{
+-	  t = row[j + i];
+-	  b = row[j + 2 + i];
+-	  row[j + i]     = BS_OR(BS_AND(t, BS_VAL32(0000ffff)), BS_SHL8(BS_AND(b, BS_VAL32(0000ffff)), 2));
+-	  row[j + 2 + i] = BS_OR(BS_AND(b, BS_VAL32(ffff0000)), BS_SHR8(BS_AND(t, BS_VAL32(ffff0000)), 2));
+-	}
+-    }
+-
+-  for (j = 0; j < 8; j += 2)
+-    {
+-      dvbcsa_bs_word_t t, b;
+-
+-      t = row[j];
+-      b = row[j + 1];
+-      row[j]     = BS_OR(BS_AND(t, BS_VAL16(00ff)), BS_SHL8(BS_AND(b, BS_VAL16(00ff)), 1));
+-      row[j + 1] = BS_OR(BS_AND(b, BS_VAL16(ff00)), BS_SHR8(BS_AND(t, BS_VAL16(ff00)), 1));
+-    }
+-
+-  for (j = 0; j < 8; j++)
+-    {
+-      dvbcsa_bs_word_t t;
+-
+-      t = row[j];
+-
+-      t = BS_OR(       BS_AND(t, BS_VAL64(f0f0f0f00f0f0f0f)),
+-	  BS_OR(BS_SHR(BS_AND(t, BS_VAL64(0f0f0f0f00000000)), 28),
+-		BS_SHL(BS_AND(t, BS_VAL64(00000000f0f0f0f0)), 28)));
+-
+-      t = BS_OR(       BS_AND(t, BS_VAL32(        cccc3333)),
+-	  BS_OR(BS_SHR(BS_AND(t, BS_VAL32(        33330000)), 14),
+-		BS_SHL(BS_AND(t, BS_VAL32(        0000cccc)), 14)));
+-
+-      t = BS_OR(       BS_AND(t, BS_VAL16(            aa55)),
+-          BS_OR(BS_SHR(BS_AND(t, BS_VAL16(            5500)), 7 ),
+-		BS_SHL(BS_AND(t, BS_VAL16(            00aa)), 7 )));
+-
+-      for (i = 0; i < BS_BATCH_BYTES; i++)
+-	{
+-	  unsigned int k = j * BS_BATCH_BYTES + i;
+-
+-	  if (k >= (unsigned int)pkt_buf->n_packets)
+-	    return;
+-
+-	  if (index / 8 < pkt_buf->len8[k])
+-	    ((uint8_t *)&pkt_buf->data[k * BS_PKT_BLOCKS8 + index / 8])[index % 8] ^= BS_EXTRACT8(t, i);
+-	}
+-    }
+-}
+-
+diff --git a/src/dvbcsa_bs_transpose_block.c b/src/dvbcsa_bs_transpose_block.c
+new file mode 100644
+index 0000000..89c002a
+--- /dev/null
++++ b/src/dvbcsa_bs_transpose_block.c
+@@ -0,0 +1,188 @@
++/*
++
++    This file is part of libdvbcsa.
++
++    libdvbcsa is free software; you can redistribute it and/or modify
++    it under the terms of the GNU General Public License as published
++    by the Free Software Foundation; either version 2 of the License,
++    or (at your option) any later version.
++
++    libdvbcsa is distributed in the hope that it will be useful, but
++    WITHOUT ANY WARRANTY; without even the implied warranty of
++    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++    General Public License for more details.
++
++    You should have received a copy of the GNU General Public License
++    along with libdvbcsa; if not, see <https://www.gnu.org/licenses/>.
++
++    Based on FFdecsa, Copyright (C) 2003-2004  fatih89r
++
++    (c) 2006-2008 Alexandre Becoulet <alexandre.becoulet@free.fr>
++
++*/
++
++#include "dvbcsa/dvbcsa.h"
++#include "dvbcsa_bs.h"
++#include "dvbcsa_bs_transpose.h"
++
++/*
++  Block cipher transpose
++*/
++
++DVBCSA_INLINE static inline void 
++dvbcsa_bs_matrix_transpose_block(dvbcsa_bs_word_t *row)
++{
++  int j;
++
++  for (j = 0; j < 64; j += 32)
++    {
++      int i;
++      for (i = 0; i < 8; i++)
++        {
++          dvbcsa_bs_word_t a0, a1, a2, a3;
++
++          a0 = row[j + i + 0];
++          a1 = row[j + i + 8];
++          a2 = row[j + i + 16];
++          a3 = row[j + i + 24];
++
++          BS_SWAP8(a0, a1);
++          BS_SWAP8(a2, a3);
++          BS_SWAP16(a0, a2);
++          BS_SWAP16(a1, a3);
++
++          row[j + i + 0] = a0;
++          row[j + i + 8] = a1;
++          row[j + i + 16] = a2;
++          row[j + i + 24] = a3;
++        }
++    }
++}
++
++void dvbcsa_bs_block_transpose_in(dvbcsa_bs_word_t *out,
++                const struct dvbcsa_bs_pkt_buf *pkt_buf,
++                unsigned int offset)
++{
++  dvbcsa_u32_aliasing_t *ri = (dvbcsa_u32_aliasing_t *)out;
++  const dvbcsa_bs_block8_t *block = pkt_buf->data + offset / 8;
++  int i;
++
++  int n_pkt4 = pkt_buf->n_packets & ~0x3;
++  for (i = 0; i < n_pkt4;)
++    {
++      uint32_t a, b, c, d;
++      DVBCSA_UNROLL2(
++        a = block[0].u32[0];
++        b = block[0].u32[1];
++        c = block[BS_PKT_BLOCKS8].u32[0];
++        d = block[BS_PKT_BLOCKS8].u32[1];
++        ri[i] = a;
++        ri[i + BS_BATCH_SIZE] = b;
++        ri[i + 1] = c;
++        ri[i + 1 + BS_BATCH_SIZE] = d;
++        i += 2;
++        block += BS_PKT_BLOCKS8 * 2;
++      )
++    }
++  for (; i < pkt_buf->n_packets; i++, block += BS_PKT_BLOCKS8)
++    {
++      ri[i] = block->u32[0];
++      ri[i + BS_BATCH_SIZE] = block->u32[1];
++    }
++
++  dvbcsa_bs_matrix_transpose_block(out);
++}
++
++/* The lanes of a partial batch that no packet uses go through the sbox
++   lookups too. Clear them before the first block; what the cipher leaves
++   there is defined input for the following blocks. */
++void dvbcsa_bs_block_clear_unused(dvbcsa_bs_word_t *out,
++                const struct dvbcsa_bs_pkt_buf *pkt_buf)
++{
++  dvbcsa_u32_aliasing_t *ri = (dvbcsa_u32_aliasing_t *)out;
++  int n = pkt_buf->n_packets;
++
++  size_t unused = (size_t)(BS_BATCH_SIZE - n) * sizeof(*ri);
++
++  memset(ri + n, 0, unused);
++  memset(ri + BS_BATCH_SIZE + n, 0, unused);
++}
++
++/* output transpose and chained cipher XOR 2-in-1 */
++
++void dvbcsa_bs_block_transpose_out_and_xor(dvbcsa_bs_word_t *in,
++                struct dvbcsa_bs_pkt_buf *pkt_buf,
++                unsigned int offset, int encrypt)
++{
++  dvbcsa_u32_aliasing_t *ri = (dvbcsa_u32_aliasing_t *)in;
++  dvbcsa_bs_block8_t *block = pkt_buf->data + offset / 8;
++  int i;
++
++  dvbcsa_bs_matrix_transpose_block(in);
++
++  if (offset == 0)
++    {
++      for (i = 0; i < pkt_buf->n_packets; i++, block += BS_PKT_BLOCKS8)
++        if (pkt_buf->len8[i])
++          {
++            block->u32[0] = ri[i];
++            block->u32[1] = ri[i + BS_BATCH_SIZE];
++          }
++    }
++  else if (encrypt)
++    {
++      int n_pkt4 = pkt_buf->n_packets & ~0x3;
++      for (i = 0; i < n_pkt4;)
++        {
++          DVBCSA_UNROLL4(
++            if (offset < pkt_buf->len8[i])
++              {
++                dvbcsa_bs_block8_t b;
++                b.u32[0] = ri[i];
++                b.u32[1] = ri[i + BS_BATCH_SIZE];
++                block[-1].u64 ^= b.u64;
++                block[0].u64 = b.u64;
++              }
++            i++;
++            block += BS_PKT_BLOCKS8;
++          )
++        }
++      for (; i < pkt_buf->n_packets; i++, block += BS_PKT_BLOCKS8)
++        if (offset < pkt_buf->len8[i])
++          {
++            dvbcsa_bs_block8_t b;
++            b.u32[0] = ri[i];
++            b.u32[1] = ri[i + BS_BATCH_SIZE];
++            block[-1].u64 ^= b.u64;
++            block[0].u64 = b.u64;
++          }
++    }
++  else
++    {
++      int n_pkt4 = pkt_buf->n_packets & ~0x3;
++      for (i = 0; i < n_pkt4;)
++        {
++          DVBCSA_UNROLL4(
++            if (offset < pkt_buf->len8[i])
++              {
++                dvbcsa_bs_block8_t b;
++                b.u32[0] = ri[i];
++                b.u32[1] = ri[i + BS_BATCH_SIZE];
++                block[-1].u64 ^= block[0].u64;
++                block[0].u64 = b.u64;
++              }
++            i++;
++            block += BS_PKT_BLOCKS8;
++          )
++        }
++      for (; i < pkt_buf->n_packets; i++, block += BS_PKT_BLOCKS8)
++        if (offset < pkt_buf->len8[i])
++          {
++            dvbcsa_bs_block8_t b;
++            b.u32[0] = ri[i];
++            b.u32[1] = ri[i + BS_BATCH_SIZE];
++            block[-1].u64 ^= block[0].u64;
++            block[0].u64 = b.u64;
++          }
++    }
++}
+diff --git a/src/dvbcsa_bs_transpose_stream.c b/src/dvbcsa_bs_transpose_stream.c
+new file mode 100644
+index 0000000..daa578f
+--- /dev/null
++++ b/src/dvbcsa_bs_transpose_stream.c
+@@ -0,0 +1,235 @@
++/*
++
++    This file is part of libdvbcsa.
++
++    libdvbcsa is free software; you can redistribute it and/or modify
++    it under the terms of the GNU General Public License as published
++    by the Free Software Foundation; either version 2 of the License,
++    or (at your option) any later version.
++
++    libdvbcsa is distributed in the hope that it will be useful, but
++    WITHOUT ANY WARRANTY; without even the implied warranty of
++    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++    General Public License for more details.
++
++    You should have received a copy of the GNU General Public License
++    along with libdvbcsa; if not, see <https://www.gnu.org/licenses/>.
++
++    Based on FFdecsa, Copyright (C) 2003-2004  fatih89r
++
++    (c) 2006-2008 Alexandre Becoulet <alexandre.becoulet@free.fr>
++
++*/
++
++#include "dvbcsa/dvbcsa.h"
++#include "dvbcsa_bs.h"
++#include "dvbcsa_bs_transpose.h"
++
++/*
++  Stream cipher transpose for dvbcsa_bs_word_t sizes = 64, 128, 256, ... bits.
++*/
++
++static void dvbcsa_bs_matrix_transpose_64x(dvbcsa_bs_word_t *row)
++{
++  int j;
++
++#if defined(__i386__)
++
++  /* short of registers  */
++
++  for (j = 0; j < 16; j++)
++    {
++      dvbcsa_bs_word_t a0, a1, a2, a3;
++  
++      a0 = row[j + 0];
++      a1 = row[j + 16];
++      a2 = row[j + 32];
++      a3 = row[j + 48];
++
++      BS_SWAP16(a0, a1);
++      BS_SWAP16(a2, a3);
++      BS_SWAP32(a0, a2);
++      BS_SWAP32(a1, a3);
++
++      row[j + 0]  = a0;
++      row[j + 16] = a1;
++      row[j + 32] = a2;
++      row[j + 48] = a3;
++    }
++
++  for (j = 0; j < 64; j += 16)
++    {
++      int i;
++      for (i = 0; i < 4; i++)
++        {
++          dvbcsa_bs_word_t a0, a1, a2, a3;
++
++          a0 = row[j + i + 0];
++          a1 = row[j + i + 4];
++          a2 = row[j + i + 8];
++          a3 = row[j + i + 12];
++
++          BS_SWAP4(a0, a1);
++          BS_SWAP4(a2, a3);
++          BS_SWAP8(a0, a2);
++          BS_SWAP8(a1, a3);
++
++          row[j + i + 0] = a0;
++          row[j + i + 4] = a1;
++          row[j + i + 8] = a2;
++          row[j + i + 12] = a3;
++        }
++    }
++
++  for (j = 0; j < 64; j += 4)
++    {
++      dvbcsa_bs_word_t a0, a1, a2, a3;
++      
++      a0 = row[j + 0];
++      a1 = row[j + 1];
++      a2 = row[j + 2];
++      a3 = row[j + 3];
++
++      BS_SWAP1(a0, a1);
++      BS_SWAP1(a2, a3);
++      BS_SWAP2(a0, a2);
++      BS_SWAP2(a1, a3);
++
++      row[j + 0] = a0;
++      row[j + 1] = a1;
++      row[j + 2] = a2;
++      row[j + 3] = a3;
++    }
++
++#else
++
++  for (j = 0; j < 64; j += 8)
++    {
++      dvbcsa_bs_word_t a0, a1, a2, a3, b0, b1, b2, b3;
++      
++      a0 = row[j + 0];
++      a1 = row[j + 1];
++      a2 = row[j + 2];
++      a3 = row[j + 3];
++
++      b0 = row[j + 4];
++      b1 = row[j + 5];
++      b2 = row[j + 6];
++      b3 = row[j + 7];
++
++      BS_SWAP1(a0, a1);
++      BS_SWAP1(a2, a3);
++      BS_SWAP1(b0, b1);
++      BS_SWAP1(b2, b3);
++
++      BS_SWAP2(a0, a2);
++      BS_SWAP2(a1, a3);
++      BS_SWAP2(b0, b2);
++      BS_SWAP2(b1, b3);
++
++      BS_SWAP4(a0, b0);
++      BS_SWAP4(a1, b1);
++      BS_SWAP4(a2, b2);
++      BS_SWAP4(a3, b3);
++
++      row[j + 0] = a0;
++      row[j + 1] = a1;
++      row[j + 2] = a2;
++      row[j + 3] = a3;
++
++      row[j + 4] = b0;
++      row[j + 5] = b1;
++      row[j + 6] = b2;
++      row[j + 7] = b3;
++    }
++
++  for (j = 0; j < 8; j++)
++    {
++      dvbcsa_bs_word_t a0, a1, a2, a3, b0, b1, b2, b3;
++
++      a0 = row[j + 0];
++      a1 = row[j + 8];
++      a2 = row[j + 16];
++      a3 = row[j + 24];
++
++      b0 = row[j + 32];
++      b1 = row[j + 40];
++      b2 = row[j + 48];
++      b3 = row[j + 56];
++
++      BS_SWAP8(a0, a1);
++      BS_SWAP8(a2, a3);
++      BS_SWAP8(b0, b1);
++      BS_SWAP8(b2, b3);
++
++      BS_SWAP16(a0, a2);
++      BS_SWAP16(a1, a3);
++      BS_SWAP16(b0, b2);
++      BS_SWAP16(b1, b3);
++
++      BS_SWAP32(a0, b0);
++      BS_SWAP32(a1, b1);
++      BS_SWAP32(a2, b2);
++      BS_SWAP32(a3, b3);
++
++      row[j + 0]  = a0;
++      row[j + 8]  = a1;
++      row[j + 16] = a2;
++      row[j + 24] = a3;
++                      
++      row[j + 32] = b0;
++      row[j + 40] = b1;
++      row[j + 48] = b2;
++      row[j + 56] = b3;
++    }
++
++#endif
++}
++
++void dvbcsa_bs_stream_transpose_in(const struct dvbcsa_bs_pkt_buf *pkt_buf,
++                                   dvbcsa_bs_word_t *row)
++{
++  dvbcsa_u64_aliasing_t *p = (dvbcsa_u64_aliasing_t *)row;
++  const dvbcsa_bs_block8_t *block = pkt_buf->data;
++  int i;
++
++  for (i = 0; i < pkt_buf->n_packets; i++)
++    {
++      *p++ = block->u64;
++      block += BS_PKT_BLOCKS8;
++    }
++  /* unused lanes of a partial batch */
++  memset(p, 0, (size_t)(BS_BATCH_SIZE - i) * sizeof(*p));
++
++  dvbcsa_bs_matrix_transpose_64x(row);
++}
++
++void dvbcsa_bs_stream_transpose_out(struct dvbcsa_bs_pkt_buf *pkt_buf,
++                                   unsigned int index, dvbcsa_bs_word_t *row)
++{
++  dvbcsa_u64_aliasing_t *p = (dvbcsa_u64_aliasing_t *)row;
++  dvbcsa_bs_block8_t *block = pkt_buf->data + index / 8;
++  int i, n_pkt2;
++
++  dvbcsa_bs_matrix_transpose_64x(row);
++
++  n_pkt2 = pkt_buf->n_packets & ~0x1;
++  for (i = 0; i < n_pkt2;)
++    {
++      uint64_t a, b, c, d;
++      a = block[0].u64;
++      b = p[i + 0];
++      c = block[BS_PKT_BLOCKS8].u64;
++      d = p[i + 1];
++      block[0].u64 = a ^ b;
++      block[BS_PKT_BLOCKS8].u64 = c ^ d;
++      block += BS_PKT_BLOCKS8 * 2;
++      i += 2;
++    }
++  for (; i < pkt_buf->n_packets; i++)
++    {
++      block->u64 ^= p[i];
++      block += BS_PKT_BLOCKS8;
++    }
++}
++
+diff --git a/src/dvbcsa_bs_transpose_stream32.c b/src/dvbcsa_bs_transpose_stream32.c
+new file mode 100644
+index 0000000..28ec72e
+--- /dev/null
++++ b/src/dvbcsa_bs_transpose_stream32.c
+@@ -0,0 +1,134 @@
++/*
++
++    This file is part of libdvbcsa.
++
++    libdvbcsa is free software; you can redistribute it and/or modify
++    it under the terms of the GNU General Public License as published
++    by the Free Software Foundation; either version 2 of the License,
++    or (at your option) any later version.
++
++    libdvbcsa is distributed in the hope that it will be useful, but
++    WITHOUT ANY WARRANTY; without even the implied warranty of
++    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++    General Public License for more details.
++
++    You should have received a copy of the GNU General Public License
++    along with libdvbcsa; if not, see <https://www.gnu.org/licenses/>.
++
++    Based on FFdecsa, Copyright (C) 2003-2004  fatih89r
++
++    (c) 2006-2008 Alexandre Becoulet <alexandre.becoulet@free.fr>
++
++*/
++
++#include "dvbcsa/dvbcsa.h"
++#include "dvbcsa_bs.h"
++#include "dvbcsa_bs_transpose.h"
++
++/*
++  Stream cipher transpose for dvbcsa_bs_word_t size = 32 bits.
++*/
++
++static void dvbcsa_bs_matrix_transpose_64x32(dvbcsa_bs_word_t *row)
++{
++  int j;
++
++  for (j = 0; j < 16; j++)
++    {
++      dvbcsa_bs_word_t a0, a1, a2, a3;
++
++      a0 = row[j + 0];
++      a1 = row[j + 16];
++      a2 = row[j + 32];
++      a3 = row[j + 48];
++
++      BS_SWAP16(a0, a1);
++      BS_SWAP16(a2, a3);
++  
++      row[j + 0]  = a0;
++      row[j + 16] = a1;
++      row[j + 32] = a2;
++      row[j + 48] = a3;
++    }
++
++  for (j = 0; j < 64; j += 16)
++    {
++      int i;
++      for (i = 0; i < 4; i++)
++        {
++          dvbcsa_bs_word_t a0, a1, a2, a3;
++
++          a0 = row[j + i + 0];
++          a1 = row[j + i + 4];
++          a2 = row[j + i + 8];
++          a3 = row[j + i + 12];
++
++          BS_SWAP4(a0, a1);
++          BS_SWAP4(a2, a3);
++          BS_SWAP8(a0, a2);
++          BS_SWAP8(a1, a3);
++
++          row[j + i + 0] = a0;
++          row[j + i + 4] = a1;
++          row[j + i + 8] = a2;
++          row[j + i + 12] = a3;
++        }
++    }
++
++  for (j = 0; j < 64; j += 4)
++    {
++      dvbcsa_bs_word_t a0, a1, a2, a3;
++
++      a0 = row[j + 0];
++      a1 = row[j + 1];
++      a2 = row[j + 2];
++      a3 = row[j + 3];
++
++      BS_SWAP1(a0, a1);
++      BS_SWAP1(a2, a3);
++      BS_SWAP2(a0, a2);
++      BS_SWAP2(a1, a3);
++
++      row[j + 0] = a0;
++      row[j + 1] = a1;
++      row[j + 2] = a2;
++      row[j + 3] = a3;
++    }
++}
++
++void dvbcsa_bs_stream_transpose_in(const struct dvbcsa_bs_pkt_buf *pkt_buf,
++                                   dvbcsa_bs_word_t *row)
++{
++  dvbcsa_u32_aliasing_t *p = (dvbcsa_u32_aliasing_t *)row;
++  const dvbcsa_bs_block8_t *block = pkt_buf->data;
++  int i;
++
++  for (i = 0; i < pkt_buf->n_packets; i++)
++    {
++      p[i] = block->u32[0];
++      p[i + 32] = block->u32[1];
++      block += BS_PKT_BLOCKS8;
++    }
++  /* unused lanes of a partial batch */
++  memset(p + i, 0, (size_t)(BS_BATCH_SIZE - i) * sizeof(*p));
++  memset(p + 32 + i, 0, (size_t)(BS_BATCH_SIZE - i) * sizeof(*p));
++
++  dvbcsa_bs_matrix_transpose_64x32(row);
++}
++
++void dvbcsa_bs_stream_transpose_out(struct dvbcsa_bs_pkt_buf *pkt_buf,
++                                   unsigned int index, dvbcsa_bs_word_t *row)
++{
++  dvbcsa_u32_aliasing_t *p = (dvbcsa_u32_aliasing_t *)row;
++  dvbcsa_bs_block8_t *block = pkt_buf->data + index / 8;
++  int i;
++
++  dvbcsa_bs_matrix_transpose_64x32(row);
++
++  for (i = 0; i < pkt_buf->n_packets; i++)
++    {
++      block->u32[0] ^= p[i];
++      block->u32[1] ^= p[i + 32];
++      block += BS_PKT_BLOCKS8;
++    }
++}
+diff --git a/src/dvbcsa_bs_uint32.h b/src/dvbcsa_bs_uint32.h
+index 4aa4efb..19aefa0 100644
+--- a/src/dvbcsa_bs_uint32.h
++++ b/src/dvbcsa_bs_uint32.h
+@@ -13,9 +13,7 @@
+     General Public License for more details.
+ 
+     You should have received a copy of the GNU General Public License
+-    along with libdvbcsa; if not, write to the Free Software
+-    Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA
+-    02111-1307 USA
++    along with libdvbcsa; if not, see <https://www.gnu.org/licenses/>.
+ 
+     Based on FFdecsa, Copyright (C) 2003-2004  fatih89r
+ 
+@@ -43,8 +41,6 @@ typedef uint32_t dvbcsa_bs_word_t;
+ 
+ #define BS_SHL(a, n)	((a) << (n))
+ #define BS_SHR(a, n)	((a) >> (n))
+-#define BS_SHL8(a, n)	((a) << (8 * (n)))
+-#define BS_SHR8(a, n)	((a) >> (8 * (n)))
+ #define BS_EXTRACT8(a, n) ((a) >> (8 * (n)))
+ 
+ #define BS_EMPTY()
+diff --git a/src/dvbcsa_bs_uint64.h b/src/dvbcsa_bs_uint64.h
+index a34b4bc..0d9abaa 100644
+--- a/src/dvbcsa_bs_uint64.h
++++ b/src/dvbcsa_bs_uint64.h
+@@ -13,9 +13,7 @@
+     General Public License for more details.
+ 
+     You should have received a copy of the GNU General Public License
+-    along with libdvbcsa; if not, write to the Free Software
+-    Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA
+-    02111-1307 USA
++    along with libdvbcsa; if not, see <https://www.gnu.org/licenses/>.
+ 
+     Based on FFdecsa, Copyright (C) 2003-2004  fatih89r
+ 
+@@ -50,8 +48,6 @@ typedef uint64_t dvbcsa_bs_word_t;
+ 
+ #define BS_SHL(a, n)	((a) << (n))
+ #define BS_SHR(a, n)	((a) >> (n))
+-#define BS_SHL8(a, n)	((a) << (8 * (n)))
+-#define BS_SHR8(a, n)	((a) >> (8 * (n)))
+ #define BS_EXTRACT8(a, n) ((a) >> (8 * (n)))
+ 
+ #define BS_EMPTY()
+diff --git a/src/dvbcsa_key.c b/src/dvbcsa_key.c
+index e6cfdee..8443f6d 100644
+--- a/src/dvbcsa_key.c
++++ b/src/dvbcsa_key.c
+@@ -13,9 +13,7 @@
+     General Public License for more details.
+ 
+     You should have received a copy of the GNU General Public License
+-    along with libdvbcsa; if not, write to the Free Software
+-    Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA
+-    02111-1307 USA
++    along with libdvbcsa; if not, see <https://www.gnu.org/licenses/>.
+ 
+     (c) 2006-2011 Alexandre Becoulet <alexandre.becoulet@free.fr>
+     (c) 2011 Erik Tews <e_tews at cdc.informatik.tu-darmstadt.de>
+@@ -582,7 +580,7 @@ dvbcsa_key_schedule_block(const dvbcsa_cw_t cw, uint8_t * kk)
+ 
+   for (i = 0; i < 7; i++)
+     for (j = 0; j < 8; j++)
+-      kk[i*8+j] = (k[i]>>(j*8)) ^ i;
++      kk[i*8+j] = (uint8_t)((k[i]>>(j*8)) ^ (unsigned int)i);
+ }
+ 
+ void
+@@ -597,5 +595,5 @@ dvbcsa_key_schedule_block_ecm(const unsigned char ecm, const dvbcsa_cw_t cw, uin
+ 
+   for (i = 0; i < 7; i++)
+     for (j = 0; j < 8; j++)
+-      kk[i*8+j] = (k[i]>>(j*8)) ^ i;
++      kk[i*8+j] = (uint8_t)((k[i]>>(j*8)) ^ (unsigned int)i);
+ }
+diff --git a/src/dvbcsa_pv.h b/src/dvbcsa_pv.h
+index b03df19..28e2610 100644
+--- a/src/dvbcsa_pv.h
++++ b/src/dvbcsa_pv.h
+@@ -13,9 +13,7 @@
+     General Public License for more details.
+ 
+     You should have received a copy of the GNU General Public License
+-    along with libdvbcsa; if not, write to the Free Software
+-    Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA
+-    02111-1307 USA
++    along with libdvbcsa; if not, see <https://www.gnu.org/licenses/>.
+ 
+     (c) 2006-2008 Alexandre Becoulet <alexandre.becoulet@free.fr>
+ 
+@@ -112,31 +110,28 @@ void dvbcsa_block_decrypt (const dvbcsa_keys_t key, const dvbcsa_block_t in, dvb
+ void dvbcsa_block_encrypt (const dvbcsa_keys_t key, const dvbcsa_block_t in, dvbcsa_block_t out);
+ 
+ void dvbcsa_stream_xor (const dvbcsa_cw_t cw, const dvbcsa_block_t iv,
+-			uint8_t *stream, unsigned int len);
++			uint8_t *data, unsigned int len);
+ 
+ void dvbcsa_key_schedule_block(const dvbcsa_cw_t cw, uint8_t * kk);
+-void dvbcsa_key_schedule_block_ecm(const unsigned char ecm, const dvbcsa_cw_t cw, uint8_t * kk);
++void dvbcsa_key_schedule_block_ecm(unsigned char ecm, const dvbcsa_cw_t cw, uint8_t * kk);
+ 
+ DVBCSA_INLINE static inline void
+ dvbcsa_xor_64 (uint8_t *b, const uint8_t *a)
+ {
+-#if defined(__i386__) || defined(__x86_64__) || defined(__aarch64__)
+-  /* target support non aligned memory access */
+-  *(uint64_t*)b ^= *(uint64_t*)a;
+-#else
+-  unsigned int i;
+-
+-  for (i = 0; i < 8; i++)
+-    b[i] ^= a[i];
+-#endif
++  uint64_t ia, ib;
++  memcpy(&ia, a, 8);
++  memcpy(&ib, b, 8);
++  ib ^= ia;
++  memcpy(b, &ib, 8);
+ }
+ 
+ DVBCSA_INLINE static inline uint32_t
+ dvbcsa_load_le32(const uint8_t *p)
+ {
+-#if defined(__i386__) || defined(__x86_64__) || defined(__aarch64__)
+-  /* target support non aligned le memory access */
+-  return *(uint32_t*)p;
++#if defined(DVBCSA_ENDIAN_LITTLE)
++  uint32_t i;
++  memcpy(&i, p, 4);
++  return i;
+ #else
+   return ((uint32_t)p[3] << 24) |
+          ((uint32_t)p[2] << 16) |
+@@ -148,9 +143,10 @@ dvbcsa_load_le32(const uint8_t *p)
+ DVBCSA_INLINE static inline uint64_t
+ dvbcsa_load_le64(const uint8_t *p)
+ {
+-#if defined(__i386__) || defined(__x86_64__) || defined(__aarch64__)
+-  /* target support non aligned le memory access */
+-  return *(uint64_t*)p;
++#if defined(DVBCSA_ENDIAN_LITTLE)
++  uint64_t i;
++  memcpy(&i, p, 8);
++  return i;
+ #else
+   return (uint64_t)( ((uint64_t)p[7] << 56) |
+ 		     ((uint64_t)p[6] << 48) |
+@@ -164,20 +160,6 @@ dvbcsa_load_le64(const uint8_t *p)
+ #endif
+ }
+ 
+-DVBCSA_INLINE static inline void
+-dvbcsa_store_le32(uint8_t *p, const uint32_t w)
+-{
+-#if defined(__i386__) || defined(__x86_64__) || defined(__aarch64__)
+-  /* target support non aligned le memory access */
+-  *(uint32_t*)p = w;
+-#else
+-  p[3] = (w >> 24);
+-  p[2] = (w >> 16);
+-  p[1] = (w >> 8);
+-  p[0] = (w);
+-#endif
+-}
+-
+ DVBCSA_INLINE static inline uint64_t
+ dvbcsa_load_le64_ecm(const unsigned char ecm, const uint8_t *p)
+ {
+@@ -208,18 +190,17 @@ dvbcsa_load_le64_ecm(const unsigned char ecm, const uint8_t *p)
+ DVBCSA_INLINE static inline void
+ dvbcsa_store_le64(uint8_t *p, const uint64_t w)
+ {
+-#if defined(__i386__) || defined(__x86_64__) || defined(__aarch64__)
+-  /* target support non aligned le memory access */
+-  *(uint64_t*)p = w;
++#if defined(DVBCSA_ENDIAN_LITTLE)
++  memcpy(p, &w, 8);
+ #else
+-  p[7] = (w >> 56);
+-  p[6] = (w >> 48);
+-  p[5] = (w >> 40);
+-  p[4] = (w >> 32);
+-  p[3] = (w >> 24);
+-  p[2] = (w >> 16);
+-  p[1] = (w >> 8);
+-  p[0] = (w);
++  p[7] = (uint8_t)(w >> 56);
++  p[6] = (uint8_t)(w >> 48);
++  p[5] = (uint8_t)(w >> 40);
++  p[4] = (uint8_t)(w >> 32);
++  p[3] = (uint8_t)(w >> 24);
++  p[2] = (uint8_t)(w >> 16);
++  p[1] = (uint8_t)(w >> 8);
++  p[0] = (uint8_t)w;
+ #endif
+ }
+ 
+diff --git a/src/dvbcsa_stream.c b/src/dvbcsa_stream.c
+index 3e5ca0f..8e72ec8 100644
+--- a/src/dvbcsa_stream.c
++++ b/src/dvbcsa_stream.c
+@@ -13,9 +13,7 @@
+     General Public License for more details.
+ 
+     You should have received a copy of the GNU General Public License
+-    along with libdvbcsa; if not, write to the Free Software
+-    Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA
+-    02111-1307 USA
++    along with libdvbcsa; if not, see <https://www.gnu.org/licenses/>.
+ 
+     (c) 2006-2008 Alexandre Becoulet <alexandre.becoulet@free.fr>
+ 
+@@ -28,7 +26,7 @@
+ ** Get nibble from A and B 40 bits registers
+ */
+ 
+-#define	NBGET(r, n)	(r >> (n * 4))
++#define	NBGET(r, n)	((r) >> ((n) * 4))
+ 
+ 
+ 
+@@ -57,7 +55,7 @@
+ DVBCSA_INLINE
+ static inline uint8_t swap_nbl (register uint8_t byte)
+ {
+-  return ((byte >> 4) | (byte << 4));
++  return (uint8_t)((byte >> 4) | (byte << 4));
+ }
+ 
+ 
+@@ -69,7 +67,7 @@ DVBCSA_INLINE
+ static inline uint8_t csa_stream_rotate (register uint32_t pqzyx,
+ 					 register uint32_t x)
+ {
+-  return TSTP(pqzyx) ? ((x << 1) | ((x >> 3) & 1)) & 0xf : x;
++  return (uint8_t)(TSTP(pqzyx) ? ((x << 1) | ((x >> 3) & 1)) & 0xf : x);
+ }
+ 
+ 
+@@ -150,7 +148,7 @@ static inline uint32_t csa_stream_sboxes(register uint64_t A)
+ DVBCSA_INLINE
+ static inline uint32_t csa_stream_B_sel	(register uint64_t B)
+ {
+-  uint32_t	t = B >> 9;
++  uint32_t	t = (uint32_t)(B >> 9);
+ 
+   /*    10000000 01000010000000000001000000000000 */
+   /*   00000010 00000001000001001000000000000000 */
+diff --git a/test/benchbitslice.c b/test/benchbitslice.c
+index e51f5ec..054bae1 100644
+--- a/test/benchbitslice.c
++++ b/test/benchbitslice.c
+@@ -13,8 +13,7 @@
+     General Public License for more details.
+ 
+     You should have received a copy of the GNU General Public License
+-    along with libdvbcsa; if not, write to the Free Software Foundation,
+-    Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
++    along with libdvbcsa; if not, see <https://www.gnu.org/licenses/>.
+ */
+ 
+ #include <time.h>
+@@ -45,6 +44,7 @@ main (void)
+ 
+ #ifdef HAVE_ASSERT_H
+   assert(ffkey != NULL);
++  assert(gs > 0);
+ #endif
+ 
+ #ifdef __linux__
+@@ -55,7 +55,7 @@ main (void)
+ 
+   puts("* DVBCSA bench *");
+ 
+-  srand(time(0));
++  srand((unsigned int)time(NULL));
+ 
+   dvbcsa_bs_key_set (cw, ffkey);
+ 
+@@ -64,7 +64,7 @@ main (void)
+   for (i = 0; i < gs; i++)
+     {
+       pcks[i].data = data[i];
+-      pcks[i].len = 100 + rand() % 85;
++      pcks[i].len = 100 + (unsigned int)rand() % 85;
+ 
+       memset(data[i], rand(), pcks[i].len);
+     }
+diff --git a/test/benchbitsliceks.c b/test/benchbitsliceks.c
+index d4aad50..ed1fbfa 100644
+--- a/test/benchbitsliceks.c
++++ b/test/benchbitsliceks.c
+@@ -13,8 +13,7 @@
+     General Public License for more details.
+ 
+     You should have received a copy of the GNU General Public License
+-    along with libdvbcsa; if not, write to the Free Software Foundation,
+-    Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
++    along with libdvbcsa; if not, see <https://www.gnu.org/licenses/>.
+ 
+     (c) 2011 Erik Tews <e_tews at cdc.informatik.tu-darmstadt.de>
+ */
+@@ -59,10 +58,10 @@ main (void)
+   printf("* DVBCSA keysetup benchmark *\n");
+   gettimeofday(&t0, NULL); 
+   for (i = 0; i < KEYS; i++) {
+-    cw[0] = i;
+-    cw[1] = i>>8;
+-    cw[2] = i>>16;
+-    cw[3] = i>>24;
++    cw[0] = (uint8_t)i;
++    cw[1] = (uint8_t)(i>>8);
++    cw[2] = (uint8_t)(i>>16);
++    cw[3] = (uint8_t)(i>>24);
+     dvbcsa_bs_key_set (cw, ffkey);
+   }
+   gettimeofday(&t1, NULL);
+diff --git a/test/benchdec.c b/test/benchdec.c
+index fe193bb..4fdc54c 100644
+--- a/test/benchdec.c
++++ b/test/benchdec.c
+@@ -13,8 +13,7 @@
+     General Public License for more details.
+ 
+     You should have received a copy of the GNU General Public License
+-    along with libdvbcsa; if not, write to the Free Software Foundation,
+-    Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
++    along with libdvbcsa; if not, see <https://www.gnu.org/licenses/>.
+ 
+ */
+ 
+@@ -57,7 +56,7 @@ main		(void)
+   puts("* CSA decryption bench *");
+ 
+   for (i = 0; i < sizeof(dvbcsa_cw_t); i++)
+-    cw[i] = i * 3 ^ 0x55;
++    cw[i] = (unsigned char)(i * 3 ^ 0x55);
+ 
+   memset(data, 0, TS_SIZE);
+ 
+diff --git a/test/benchenc.c b/test/benchenc.c
+index 4c0bf25..039fd99 100644
+--- a/test/benchenc.c
++++ b/test/benchenc.c
+@@ -13,8 +13,7 @@
+     General Public License for more details.
+ 
+     You should have received a copy of the GNU General Public License
+-    along with libdvbcsa; if not, write to the Free Software Foundation,
+-    Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
++    along with libdvbcsa; if not, see <https://www.gnu.org/licenses/>.
+ 
+ */
+ 
+@@ -57,7 +56,7 @@ main		(void)
+   puts("* CSA encryption bench *");
+ 
+   for (i = 0; i < sizeof(dvbcsa_cw_t); i++)
+-    cw[i] = i * 3 ^ 0x55;
++    cw[i] = (unsigned char)(i * 3 ^ 0x55);
+ 
+   memset(data, 0, TS_SIZE);
+ 
+diff --git a/test/benchks.c b/test/benchks.c
+index 41e93b0..e83bc34 100644
+--- a/test/benchks.c
++++ b/test/benchks.c
+@@ -13,8 +13,7 @@
+     General Public License for more details.
+ 
+     You should have received a copy of the GNU General Public License
+-    along with libdvbcsa; if not, write to the Free Software Foundation,
+-    Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
++    along with libdvbcsa; if not, see <https://www.gnu.org/licenses/>.
+ 
+     (c) 2011 Erik Tews <e_tews at cdc.informatik.tu-darmstadt.de>
+ */
+@@ -59,10 +58,10 @@ main (void)
+   printf("* DVBCSA keysetup benchmark *\n");
+   gettimeofday(&t0, NULL); 
+   for (i = 0; i < KEYS; i++) {
+-    cw[0] = i;
+-    cw[1] = i>>8;
+-    cw[2] = i>>16;
+-    cw[3] = i>>24;
++    cw[0] = (uint8_t)i;
++    cw[1] = (uint8_t)(i>>8);
++    cw[2] = (uint8_t)(i>>16);
++    cw[3] = (uint8_t)(i>>24);
+     dvbcsa_key_set (cw, key);
+   }
+   gettimeofday(&t1, NULL);
+diff --git a/test/testbitslice.c b/test/testbitslice.c
+index c8087c7..8295c31 100644
+--- a/test/testbitslice.c
++++ b/test/testbitslice.c
+@@ -13,8 +13,7 @@
+     General Public License for more details.
+ 
+     You should have received a copy of the GNU General Public License
+-    along with libdvbcsa; if not, write to the Free Software Foundation,
+-    Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
++    along with libdvbcsa; if not, see <https://www.gnu.org/licenses/>.
+ */
+ 
+ #include <time.h>
+@@ -42,7 +41,7 @@ hexdump (const char *str, const void *data, uint32_t len)
+ }
+ 
+ static int
+-memtest (uint8_t *data, unsigned int val, unsigned int len)
++memtest (const uint8_t *data, unsigned int val, unsigned int len)
+ {
+   unsigned int	i;
+ 
+@@ -93,7 +92,7 @@ static void free_data(void)
+ 
+   for (i = 0; i < gs; i++)
+     free(data[i]);
+-  free(data);
++  free((void *)data);
+   free(pcks);
+   free(rnd);
+ }
+@@ -117,10 +116,10 @@ generate_packets(unsigned int minlen, unsigned int maxlen,
+ 
+       if (random_size)
+         {
+-          int offs, len;
++          unsigned int offs, len;
+ 
+-          len = minlen + rand() % (maxlen - minlen + 1);
+-          offs = rand() % (TS_SIZE - len + 1);
++          len = minlen + (unsigned int)rand() % (maxlen - minlen + 1);
++          offs = (unsigned int)rand() % (TS_SIZE - len + 1);
+           pcks[i].data = data[i] + offs;
+           pcks[i].len = len;
+         }
+@@ -132,7 +131,7 @@ generate_packets(unsigned int minlen, unsigned int maxlen,
+           pcks[i].len = curlen;
+           curlen++;
+         }
+-      memset(pcks[i].data, rnd[i], pcks[i].len);
++      memset(pcks[i].data, (int)rnd[i], pcks[i].len);
+     }
+ 
+   pcks[i].data = NULL;
+diff --git a/test/testbsops.c b/test/testbsops.c
+index ce088dc..1461f1f 100644
+--- a/test/testbsops.c
++++ b/test/testbsops.c
+@@ -13,8 +13,7 @@
+     General Public License for more details.
+ 
+     You should have received a copy of the GNU General Public License
+-    along with libdvbcsa; if not, write to the Free Software Foundation,
+-    Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
++    along with libdvbcsa; if not, see <https://www.gnu.org/licenses/>.
+ 
+ */
+ 
+@@ -22,18 +21,19 @@
+ 
+ #include <dvbcsa/dvbcsa.h>
+ #include "dvbcsa_bs.h"
++#include "dvbcsa_bs_transpose.h"
+ 
+ static int failed;
+ 
+-void _testeq(const int i, uint8_t a, uint8_t b, const char *sa, const char *sb, const char *file, const int line, const char *func)
++static void test_eq(unsigned int i, uint8_t a, uint8_t b, const char *sa, const char *sb, const char *file, int line, const char *func)
+ {
+ 	if ( a==b )
+ 		return;
+-	printf("Test failed in %s:%d (%s), %s (%x) == %s (%x), i=%d\n", file, line, func, sa, a, sb, b, i);
++	printf("Test failed in %s:%d (%s), %s (%x) == %s (%x), i=%u\n", file, line, func, sa, a, sb, b, i);
+ 	failed = 1;
+ }
+ 
+-#define testeq(i, a, b) _testeq(i, a, b, #a, #b, __FILE__, __LINE__, __FUNCTION__)
++#define testeq(i, a, b) test_eq(i, a, b, #a, #b, __FILE__, __LINE__, __func__)
+ 
+ #define TEST_BS8(xx)								\
+ 	do {									\
+@@ -60,16 +60,16 @@ void _testeq(const int i, uint8_t a, uint8_t b, const char *sa, const char *sb,
+ 	TEST_BS8(N##e);													   \
+ 	TEST_BS8(N##f)
+ 
+-void print_dvbcsa_word(dvbcsa_bs_word_t v)
++static void print_dvbcsa_word(dvbcsa_bs_word_t v)
+ {
+ 	int i;
+ 	for (i = 0; i < BS_BATCH_BYTES; i++)
+ 		printf("%02x", (uint8_t)BS_EXTRACT8(v, BS_BATCH_BYTES-1-i));
+ }
+ 
+-#define vec_testeq(a, b) _vec_testeq(a, b, __FILE__, __LINE__, __FUNCTION__)
++#define vec_testeq(a, b) vec_test_eq(a, b, __FILE__, __LINE__, __func__)
+ 
+-void _vec_testeq(dvbcsa_bs_word_t l, dvbcsa_bs_word_t r, const char *file, const int line, const char *func)
++static void vec_test_eq(dvbcsa_bs_word_t l, dvbcsa_bs_word_t r, const char *file, int line, const char *func)
+ {
+ 	int equal = 1, i;
+ 	for (i = 0; i < BS_BATCH_BYTES; i++)
+@@ -240,58 +240,108 @@ main		(void)
+   b = BS_SHR(a, 13);
+   vec_testeq(BS_VAL16(0001), b);
+ 
+-#if BS_BATCH_SIZE > 64
+-
+-  /* test SHL8 */
++#ifndef DVBCSA_USE_AVX2
++#ifdef BS_LOAD_DEINTERLEAVE_8
+ 
+-  a = BS_VAL(0x0000002000000010LL, 0x0000000000030000LL);
+-  b = BS_VAL(0x0000200000001000LL, 0x0000000003000000LL);
+-  c = BS_SHL8(a, 1);
+-  vec_testeq(b, c);
++  /* test BS_LOAD_DEINTERLEAVE_8 */
+ 
+-  a = BS_VAL(0xaaaaaaaaaaaaaaaaLL, 0x5555555555555555LL);
+-  b = BS_VAL(0xaaaaaaaaaaaaaa55LL, 0x5555555555555500LL);
+-  c = BS_SHL8(a, 1);
+-  vec_testeq(b, c);
++  {
++  /* block cipher sbox + perm */
++  dvbcsa_bs_word_t d, buf_in[2], buf_out[4];
++  dvbcsa_u8_aliasing_t *src, *dst;
+ 
+-  a = BS_VAL(0xffffffffffffffffLL, 0xffffffffffffffffLL);
+-  b = BS_VAL(0xffffffffffffffffLL, 0xffffffffffffff00LL);
+-  c = BS_SHL8(a, 1);
+-  vec_testeq(b, c);
+-
+-  a = BS_VAL(0xffffffffffffffffLL, 0xffffffffffffffffLL);
+-  b = BS_VAL(0xffffffffffffffffLL, 0xffffffff00000000LL);
+-  c = BS_SHL8(a, 4);
++  a = BS_VAL(0x0001020304050607LL, 0x08090a0b0c0d0e0fLL);
++  b = BS_VAL(0x8f8e8d8c8b8a8988LL, 0x8786858483828180LL);
++  buf_in[0] = a;
++  buf_in[1] = b;
++  src = (dvbcsa_u8_aliasing_t *)buf_in;
++  dst = (dvbcsa_u8_aliasing_t *)buf_out;
++  for (i = 0; i < BS_BATCH_BYTES * 2; i++)
++    {
++      dst[i * 2] = src[i];
++      dst[i * 2 + 1] = src[i] + 0x10;
++    }
++  BS_LOAD_DEINTERLEAVE_8(buf_out, c, d);
++  vec_testeq(a, c);
++  vec_testeq(BS_OR(a, BS_VAL8(10)), d);
++  BS_LOAD_DEINTERLEAVE_8(buf_out + 2, c, d);
+   vec_testeq(b, c);
++  vec_testeq(BS_OR(b, BS_VAL8(10)), d);
++  }
++#endif
++#endif
+ 
+-  /* test SHR8 */
+-
+-  a = BS_VAL(0x0000200000001000LL, 0x0000000003000000LL);
+-  b = BS_VAL(0x0000002000000010LL, 0x0000000000030000LL);
+-  c = BS_SHR8(a, 1);
+-  vec_testeq(b, c);
++  /* test 2x2 matrix transpose */
+ 
+-  a = BS_VAL(0xaaaaaaaaaaaaaaaaLL, 0x5555555555555555LL);
+-  b = BS_VAL(0x00aaaaaaaaaaaaaaLL, 0xaa55555555555555LL);
+-  c = BS_SHR8(a, 1);
+-  vec_testeq(b, c);
++  {
++  dvbcsa_bs_word_t d;
+ 
+-  a = BS_VAL(0xffffffffffffffffLL, 0xffffffffffffffffLL);
+-  b = BS_VAL(0x00ffffffffffffffLL, 0xffffffffffffffffLL);
+-  c = BS_SHR8(a, 1);
+-  vec_testeq(b, c);
+-
+-  a = BS_VAL(0xffffffffffffffffLL, 0xffffffffffffffffLL);
+-  b = BS_VAL(0x00000000ffffffffLL, 0xffffffffffffffffLL);
+-  c = BS_SHR8(a, 4);
+-  vec_testeq(b, c);
++#if BS_BATCH_SIZE > 32
++  a = BS_VAL64(3132333435363738);
++  b = BS_VAL64(494a4b4c4d4e4f40);
++#ifdef DVBCSA_ENDIAN_LITTLE
++  c = BS_VAL64(4d4e4f4035363738);
++  d = BS_VAL64(494a4b4c31323334);
++#else
++  c = BS_VAL64(31323334494a4b4c);
++  d = BS_VAL64(353637384d4e4f40);
++#endif
++  BS_SWAP32(a, b);
++  vec_testeq(a, c);
++  vec_testeq(b, d);
++#endif
+ 
+-  a = BS_VAL(0xffffffffffffffffLL, 0xffffffffffffffffLL);
+-  b = BS_VAL(0x000000ffffffffffLL, 0xffffffffffffffffLL);
+-  c = BS_SHR8(a, 3);
+-  vec_testeq(b, c);
++  a = BS_VAL32(12345678);
++  b = BS_VAL32(9abcdef0);
++#ifdef DVBCSA_ENDIAN_LITTLE
++  c = BS_VAL32(def05678);
++  d = BS_VAL32(9abc1234);
++#else
++  c = BS_VAL32(12349abc);
++  d = BS_VAL32(5678def0);
++#endif
++  BS_SWAP16(a, b);
++  vec_testeq(a, c);
++  vec_testeq(b, d);
+ 
++  a = BS_VAL32(12345678);
++  b = BS_VAL32(9abcdef0);
++#ifdef DVBCSA_ENDIAN_LITTLE
++  c = BS_VAL32(bc34f078);
++  d = BS_VAL32(9a12de56);
++#else
++  c = BS_VAL32(129a56de);
++  d = BS_VAL32(34bc78f0);
+ #endif
++  BS_SWAP8(a, b);
++  vec_testeq(a, c);
++  vec_testeq(b, d);
++
++  a = BS_VAL32(12345678);
++  b = BS_VAL32(9abcdef0);
++  c = BS_VAL32(a2c4e608);
++  d = BS_VAL32(91b3d5f7);
++  BS_SWAP4(a, b);
++  vec_testeq(a, c);
++  vec_testeq(b, d);
++
++  a = BS_VAL32(ff00ff00);
++  b = BS_VAL32(00ff00ff);
++  c = BS_VAL32(33cc33cc);
++  d = BS_VAL32(33cc33cc);
++  BS_SWAP2(a, b);
++  vec_testeq(a, c);
++  vec_testeq(b, d);
++
++  a = BS_VAL32(ff00ff00);
++  b = BS_VAL32(00ff00ff);
++  c = BS_VAL32(55aa55aa);
++  d = BS_VAL32(55aa55aa);
++  BS_SWAP1(a, b);
++  vec_testeq(a, c);
++  vec_testeq(b, d);
++
++  }
+ 
+   puts(failed ? "FAILED" : "Ok");
+   return failed;
+diff --git a/test/testdec.c b/test/testdec.c
+index c3bb150..bbf6ac0 100644
+--- a/test/testdec.c
++++ b/test/testdec.c
+@@ -13,8 +13,7 @@
+     General Public License for more details.
+ 
+     You should have received a copy of the GNU General Public License
+-    along with libdvbcsa; if not, write to the Free Software Foundation,
+-    Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
++    along with libdvbcsa; if not, see <https://www.gnu.org/licenses/>.
+ 
+ */
+ 
+@@ -138,7 +137,7 @@ main		(void)
+       memcpy(data, csa_tests[i].in, TS_SIZE);
+       dvbcsa_decrypt(key, data, TS_SIZE);
+ 
+-      if (memcmp(data, csa_tests[i].out, TS_SIZE))
++      if (memcmp(data, csa_tests[i].out, TS_SIZE) != 0)
+ 	{
+ 	  puts("\nTest failed\n");
+ 	  hexdump("control words", csa_tests[i].key, sizeof(dvbcsa_cw_t));
+diff --git a/test/testenc.c b/test/testenc.c
+index c7441dd..7ffc6f3 100644
+--- a/test/testenc.c
++++ b/test/testenc.c
+@@ -13,8 +13,7 @@
+     General Public License for more details.
+ 
+     You should have received a copy of the GNU General Public License
+-    along with libdvbcsa; if not, write to the Free Software Foundation,
+-    Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
++    along with libdvbcsa; if not, see <https://www.gnu.org/licenses/>.
+ 
+ */
+ 
+@@ -138,7 +137,7 @@ main		(void)
+       memcpy(data, csa_tests[i].out, TS_SIZE);
+       dvbcsa_encrypt(key, data, TS_SIZE);
+ 
+-      if (memcmp(data, csa_tests[i].in, TS_SIZE))
++      if (memcmp(data, csa_tests[i].in, TS_SIZE) != 0)
+ 	{
+ 	  puts("\nTest failed\n");
+ 	  hexdump("control words", csa_tests[i].key, sizeof(dvbcsa_cw_t));

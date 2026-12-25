@@ -1,10 +1,8 @@
-checkout libdvbcsa https://code.videolan.org/videolan/libdvbcsa.git 8400cb726f8cd60d525c973cd5a196af1d9f7268
 prefix=$work/prefix
-cd libdvbcsa
-autoreconf -fi
-./configure --host=sh4-linux --prefix="$prefix" --disable-shared --disable-mmx --disable-sse2
-make -j"$jobs" install
-cd "$work"
+# libdvbcsa comes from packages/libdvbcsa.sh (shared with the VDR dvbapi plugin).
+test -s "$root/out/pkg/libdvbcsa/lib/libdvbcsa.a" || { echo "Build libdvbcsa first" >&2; exit 1; }
+mkdir -p "$prefix"
+cp -R "$root/out/pkg/libdvbcsa/." "$prefix/"
 checkout srt https://github.com/Haivision/srt.git 899348d8318eb9a3c5a5b6ec43c4a1114288773a
 cmake -S srt -B transport -DCMAKE_SYSTEM_NAME=Linux -DCMAKE_SYSTEM_PROCESSOR=sh4 \
     -DCMAKE_C_COMPILER=sh4-linux-gcc -DCMAKE_CXX_COMPILER=sh4-linux-g++ \

@@ -46,7 +46,7 @@ kernel: kernel-config $(payload)
 	cp debug/spi-id/axe_spi_id.c out/modules/
 	$(MAKE) -C $(src) O=$(build) M=$(CURDIR)/out/modules modules
 
-packages := base tools admin editor minisatip sat nfs openssl
+packages := base tools admin editor libdvbcsa minisatip sat nfs openssl
 programs := $(patsubst tools/target/%.c,out/userspace/bin/%,$(wildcard tools/target/*.c))
 .PHONY: userspace release usb dist
 userspace: $(packages:%=out/pkg/%.done) $(programs)
@@ -59,6 +59,8 @@ out/pkg/base.done: configs/busybox.config $(wildcard patches/busybox*.patch)
 out/pkg/tools.done: configs/dropbear.h
 out/pkg/minisatip.done: patches/minisatip-pid-lookup.patch patches/minisatip-stream-batching.patch patches/minisatip-pmt-index.patch patches/minisatip-axe-standby.patch
 out/pkg/minisatip.done: patches/minisatip-axe-sources.patch
+out/pkg/minisatip.done: out/pkg/libdvbcsa.done
+out/pkg/libdvbcsa.done: patches/libdvbcsa-1.2.0-mr18.patch
 out/pkg/nfs.done: patches/nfs-utils-musl.patch
 
 out/userspace/bin/axe-nand: tools/target/nand-maintenance.h

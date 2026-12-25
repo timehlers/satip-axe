@@ -620,6 +620,11 @@ It does not check SSH keys or test services. Keep a private external backup.
   replaces the old board-specific stmmac RX changes with its upstream RX
   path. Verify Ethernet throughput and errors on hardware.
 - minisatip 2.0.227 uses Linux DVB, SRT (without encryption) and libdvbcsa.
+  libdvbcsa is its own package (packages/libdvbcsa.sh), shared with the
+  VDR dvbapi plugin. It builds 1.2.0 plus the unreleased upstream merge
+  request 18 series (basis of 1.3.0) with -fno-tree-vectorize, about 76 %
+  more packets per second than 1.2.0 on the box. Replace the patch with
+  1.3.0 once released. Verify CPU load and descrambling on hardware.
   Recheck quad reception and retunes before using it for recordings.
   The legacy setting `STV6210_BAMP="16dB"` controls STV6120 baseband gain
   on all four paths at module load. Use 0 to 16 dB in 2 dB steps. As in
