@@ -1,0 +1,46 @@
+--- a/Makefile
++++ b/Makefile
+@@ -93,2 +93,11 @@
+ endif
++ifeq ($(USB_DISEQC),1)
++ifneq ($(usb_suffix),usb)
++$(error USB_DISEQC requires standard USB settings)
++endif
++usb_suffix := usb-diseqc
++usb: out/diseqc-test
++out/diseqc-test: debug/diseqc/diseqc-test.c | toolchain
++	$(CROSS_COMPILE)gcc -Os -Wall -Wextra -static -s $< -o $@
++endif
+ usb: dest := out/$(usb_suffix)
+@@ -100 +109 @@
+-	python3 tools/rootfs.py $@ $(if $(filter usb,$@),$(if $(filter 1,$(USB_WDT)),--wdt) $(if $(filter 1,$(USB_FIRSTBOOT)),--firstboot) $(if $(filter 1,$(USB_DIAG)),--diag))
++	python3 tools/rootfs.py $@ $(if $(filter usb,$@),$(if $(filter 1,$(USB_WDT)),--wdt) $(if $(filter 1,$(USB_FIRSTBOOT)),--firstboot) $(if $(filter 1,$(USB_DIAG)),--diag) $(if $(filter 1,$(USB_DISEQC)),--diseqc))
+--- a/tools/rootfs.py
++++ b/tools/rootfs.py
+@@ -102,3 +102,9 @@
+         lines.append(f"slink {link} /bin/busybox 0777 0 0")
+-if sys.argv[1:] == ["usb", "--diag"]:
++if sys.argv[1:] == ["usb", "--diseqc"]:
++    Path("out/diseqc-image").write_text(f"satip-axe-{version}-usb-diseqc.fw\n")
++    lines[lines.index("file /init rootfs/init 0755 0 0")] = "file /init debug/diseqc/diseqc-init 0755 0 0"
++    lines.append("file /etc/diseqc-image out/diseqc-image 0444 0 0")
++    lines.append("file /bin/diseqc-test out/diseqc-test 0755 0 0")
++    lines.append("file /etc/axe-usb-test out/axe-stage 0444 0 0")
++elif sys.argv[1:] == ["usb", "--diag"]:
+     Path("out/diag-image").write_text(f"satip-axe-{version}-usb-diag.fw\n")
+--- a/tools/pack_usb_boot.py
++++ b/tools/pack_usb_boot.py
+@@ -11,3 +11,3 @@
+ def build(image):
+-    if not re.fullmatch(r"satip-axe-[0-9]+(?:-rc[0-9]+)?-usb(?:-diag|"
++    if not re.fullmatch(r"satip-axe-[0-9]+(?:-rc[0-9]+)?-usb(?:-diag|-diseqc|"
+                         r"(?:-wdt)?(?:-firstboot)?(?:-personal)?)\.fw", image.name):
+@@ -18,2 +18,3 @@
+     # U-Boot loads idl4k.scr at 84000000. Keep the script intact.
++    watchdog = 0 if image.name.endswith("-usb-diseqc.fw") else 1
+     commands = f"""setenv silent
+@@ -21,3 +22,3 @@
+ setenv verify yes
+-setenv bootargs axe.bootwdt=1
++setenv bootargs axe.bootwdt={watchdog}
+ if fatload usb 0:1 85000000 {image.name}; then

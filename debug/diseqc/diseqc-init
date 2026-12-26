@@ -1,0 +1,76 @@
+#!/bin/sh
+# Standalone PID 1: no NAND probe, hooks, LAN, SSH or persistent settings.
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin
+read -r stage < /etc/axe-stage
+echo "AXE STAGE $stage: /init running (offline DiSEqC)"
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+/bin/axe-platform boot
+mount -t devtmpfs -o nosuid devtmpfs /dev
+mkdir -p /dev/mqueue
+mount -t mqueue -o nosuid,nodev,noexec mqueue /dev/mqueue
+
+stick() {
+    read -r image < /etc/diseqc-image
+    for node in /sys/class/block/sd[a-z]1; do
+        [ -e "$node" ] || continue
+        case "$(readlink -f "$node")" in
+            */ehci-platform.0/usb*/*|*/ohci-platform.0/usb*/*) ;;
+            *) continue ;;
+        esac
+        dev=/dev/${node##*/}
+        mount -t vfat -o ro,nosuid,nodev,noexec "$dev" /mnt/usb || continue
+        if [ -f "/mnt/usb/$image" ] && [ -f /mnt/usb/idl4k.scr ]; then
+            mount -t vfat -o remount,rw,nosuid,nodev,noexec "$dev" /mnt/usb
+            return $?
+        fi
+        umount /mnt/usb || return 1
+    done
+    return 1
+}
+
+run_test() {
+    echo "$image input=A adapter=0"
+    fsync "$log" || return 1
+    ifconfig lo 127.0.0.1 up || return 1
+    /sbin/axe-dvb load || return 1
+    echo direct > /proc/axe_sec || return 1
+    echo 1 > /proc/axe_live || return 1
+    grep -q '^1 0 ' /proc/axe_live || return 1
+    /sbin/minisatip -f -G -1 0 -e 0 -q '*:30-108-30-30-30-500' \
+        -z /tmp/cache -R /usr/share/minisatip/html -V 127.0.0.1 -U 127.0.0.1 \
+        > /tmp/mini.log 2>&1 &
+    mini=$!
+    sleep 3
+    kill -0 "$mini" || return 1
+    timeout -s KILL 2520 /bin/diseqc-test
+}
+
+for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
+    stick && break
+    sleep 1
+done
+if mountpoint -q /mnt/usb && [ -f "/mnt/usb/$image" ] &&
+   [ -f /mnt/usb/idl4k.scr ] && log=$(mktemp /mnt/usb/AXE-DISEQC-XXXXXX); then
+    run_test >> "$log" 2>&1
+    rc=$?
+    if [ -n "$mini" ]; then
+        kill "$mini" 2>/dev/null
+        sleep 2
+        kill -KILL "$mini" 2>/dev/null
+        wait "$mini" 2>/dev/null
+    fi
+    [ ! -e /proc/axe_sec ] || echo off > /proc/axe_sec
+    [ ! -e /proc/axe_live ] || echo 0 > /proc/axe_live
+    {
+        dmesg | grep 'AXE SEC switch adapter='
+        [ "$rc" = 0 ] || tail -30 /tmp/mini.log
+        echo "END rc=$rc"
+    } >> "$log"
+    fsync "$log"
+fi
+sync
+umount /mnt/usb
+/bin/halt
+# axe-power detaches before the final halt. PID 1 must not exit.
+while :; do sleep 60; done
