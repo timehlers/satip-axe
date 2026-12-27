@@ -64,7 +64,7 @@ With all clients stopped, on the receiver, in a single shell:
     # Continue only for MINISATIP="yes".
     axe-satip stop || exit 1
     sed -i 's/^MINISATIP="yes"$/MINISATIP="no"/' /etc/axe-active.config
-    axe-satip board per-fe && sh run.sh
+    axe-satip board && sh run.sh
 
 Use a second SSH session for logread and /proc/axe_sec. SVDRP is configured
 for localhost only, port 6419. Try LSTC and STAT disk. No recording starts

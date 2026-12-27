@@ -15,6 +15,8 @@ sed -n '/^static u8 parked;/,/^static int park_rx(/ { /^static int park_rx(/!p; 
         /^static u8 plane_users(/,/^}/p
         /^static int quattro_update(/,/^}/p
         /^static int idle_closed(/,/^}/p
+        /^static int sec_voltage(/,/^}/p
+        /^static int sec_send(/,/^}/p
         /^static int sec_init(/,/^}/p
         /^static enum dvbfe_search sec_search(/,/^}/p
         /^static int sec_status(/,/^}/p' "$drv/idl4k-sec.h" > "$tmp/rx.h"
@@ -38,6 +40,7 @@ typedef int32_t s32;
 #define mutex_unlock(...) ((void)0)
 #define msleep(...) ((void)0)
 #define pr_notice(...) ((void)0)
+#define pr_warn(...) ((void)0)
 #define pr_debug(...) ((void)0)
 #define pr_err(...) ((void)0)
 #define WRITE_ONCE(x,v) ((x)=(v))
@@ -45,12 +48,12 @@ typedef int32_t s32;
 enum fe_sec_voltage { SEC_VOLTAGE_13, SEC_VOLTAGE_18, SEC_VOLTAGE_OFF };
 enum { SEC_TONE_OFF, SEC_TONE_ON };
 static bool idle_pm=true, idle_fault, gate_fault, sec_direct, sec_quattro, sec_enabled=true;
-static bool scr_per_fe;
 static u8 high_band;
 #define master_power(on) 0
 #define powered_paths(chip) ((chip)->active)
 static unsigned opened, commanded, searched, locked, stream_locks, tune_epoch[4];
-static int volts=SEC_VOLTAGE_OFF, sec_error;
+static enum fe_sec_voltage volts=SEC_VOLTAGE_OFF;
+static int sec_error;
 static u8 direct_volts[4], requested_volts[4], requested_high, rf_pair[2];
 static u32 direct_failed;
 static struct { u8 demod_address; } chips[]={{0x68},{0x69}};
@@ -109,7 +112,14 @@ enum fe_status { FE_HAS_LOCK=16 };
 #define status_orig(fe,s) (*(s)=FE_HAS_LOCK,0)
 #define sec_index(fe) ((fe)->index)
 static bool plane_pm, scr_off_pending;
-static int scr_master, scr_owner=-1, current_cmd[4];
+static int scr_master, scr_owner=-1;
+struct dvb_diseqc_master_cmd { u8 msg[6], msg_len; };
+static struct dvb_diseqc_master_cmd current_cmd[4];
+static bool sec_jess;
+static u8 slots[4]={3,0,2,1};
+static int sent, send_errors, last_send_rc, last_send_adapter, burst_target;
+#define direct_send(...) (-EACCES)
+#define sec_burst(i,...) (burst_target=(i),0)
 static struct dvb_frontend fes[4], *frontends[4];
 static u8 tones;
 static int tone_orig(struct dvb_frontend *fe, int on) {
@@ -123,7 +133,7 @@ static int mock_voltage(void *s, enum fe_sec_voltage v) {
 }
 static struct {struct {int (*set_voltage)(void *,enum fe_sec_voltage);} ops;} supply[4];
 #define init_orig(fe) tone_orig(fe, SEC_TONE_OFF)
-#define sec_power(v) 0
+static int sec_power(enum fe_sec_voltage v) { volts=v; return 0; }
 #define axe_dvr_cut(i,e) ((void)0)
 #define sec_prepare(i) 0
 #define search_orig(fe) DVBFE_ALGO_SEARCH_SUCCESS
@@ -143,6 +153,38 @@ static void reset(void)
     idle_fault=gate_fault=asleep=false;
     parked=opened=commanded=locked=searched=stream_locks=0;
     op=fail=0;
+}
+
+static void check_scr(void)
+{
+    struct dvb_frontend master={0}, peer={1};
+    for (int jess=0;jess<2;jess++) {
+        reset();
+        sec_jess=jess;
+        opened=3;
+        struct dvb_diseqc_master_cmd cmd={{0xe0,0x10,0x5a,0,1},5};
+        if (jess) cmd=(struct dvb_diseqc_master_cmd){{0x70,0,1,0},4};
+        for (int i=0;i<2;i++) {
+            struct dvb_frontend *sender=i ? &peer : &master;
+            struct dvb_frontend *other=i ? &master : &peer;
+            assert(!sec_voltage(sender,SEC_VOLTAGE_18));
+            assert(sec_voltage(other,SEC_VOLTAGE_13)==-EBUSY);
+            assert(sec_send(other,&cmd)==-EACCES);
+            assert(volts==SEC_VOLTAGE_18 && scr_owner==i);
+            assert(!sec_send(sender,&cmd) && burst_target==1);
+            assert(commanded==2 && tune_epoch[1]==(unsigned)i+1 && !tune_epoch[0]);
+            assert(!sec_voltage(sender,SEC_VOLTAGE_13));
+        }
+        cmd.msg[jess ? 1 : 3]=jess ? 31<<3 : 7<<5;
+        assert(!sec_voltage(&master,SEC_VOLTAGE_18));
+        assert(sec_send(&master,&cmd)==-EINVAL && scr_owner==-1);
+        assert(commanded==2 && volts==SEC_VOLTAGE_13);
+        assert(!sec_voltage(&peer,SEC_VOLTAGE_18));
+        assert(!idle_closed(0) && volts==SEC_VOLTAGE_18 && scr_owner==1);
+        assert(!idle_closed(1) && volts==SEC_VOLTAGE_OFF && scr_owner==-1);
+        tune_epoch[1]=0;
+    }
+    puts("PASS SCR/JESS shared and per-FE senders, slot mapping, contention and close");
 }
 
 static void check_planes(void)
@@ -272,6 +314,7 @@ int main(void)
     }
     printf("Path park/wake: %d/%d changed registers; blocked sibling %d/%d, other chip %d/%d\n",
            changed,total,sibling,total,other,total);
+    check_scr();
     check_planes();
     return sibling!=total || other!=total;
 }

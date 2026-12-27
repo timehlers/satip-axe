@@ -704,13 +704,13 @@ It does not check SSH keys or test services. Keep a private external backup.
   physical wiring in `MINISATIP_OPTS` as above. Run `axe-satip board`
   manually before starting a native tuner application. This enables SEC
   and LIVE, not the daemon or playlist. The application must tune the
-  frontend itself; for SCR/JESS use the configured master for commands.
-  Alternatively use `axe-satip board per-fe` for SCR/JESS clients that
-  send commands on each frontend. Assign each FE its configured slot and
+  frontend itself. SCR/JESS accepts commands through one master or each
+  frontend without changing modes. The legacy `axe-satip board per-fe`
+  spelling still works. Assign each FE its configured slot and
   frequency. All bursts still use the same physical input. Serialize the
   18 V / command / 13 V sequence across clients: a competing request can
   return EBUSY. Always restore 13 V or close the writer after a command.
-  Do not use this mode for a shared master application or a dynamic UB pool.
+  The slot selects the receiver, not the sender. Dynamic UB pools are unsupported.
   Only DVB-S/S2 are advertised. DTV_CLEAR defaults to automatic inversion;
   explicit inversion and DVB-S2 Gold indices 0..262142 need RF validation.
   Use individual PIDs (64 feed slots per adapter, no wildcard 0x2000).

@@ -10,7 +10,6 @@ static bool plane_pm;
  * uncommitted, mini. Only a successful retry clears its own step. */
 static u32 direct_failed;
 static bool scr_off_pending;
-static bool scr_per_fe;
 static int scr_owner = -1;
 static u8 requested_volts[4], requested_high;
 static int (*init_orig)(struct dvb_frontend *);
@@ -184,15 +183,6 @@ static int idle_closed(int i)
 	if (!sec_enabled)
 		return 0;
 	direct_mute(i);
-	if (scr_per_fe) {
-		memset(&current_cmd[i], 0, sizeof(current_cmd[i]));
-		if (scr_owner != i && scr_owner >= 0)
-			return 0;
-		scr_owner = -1;
-		if (!opened && volts != SEC_VOLTAGE_OFF)
-			return sec_power(SEC_VOLTAGE_OFF);
-		return volts == SEC_VOLTAGE_18 ? sec_power(SEC_VOLTAGE_13) : 0;
-	}
 	if (sec_direct) {
 		requested_high &= ~BIT(i);
 		requested_volts[i] = 0;
@@ -219,12 +209,15 @@ static int idle_closed(int i)
 	memset(&current_cmd[i], 0, sizeof(current_cmd[i]));
 	if (i == scr_master)
 		scr_off_pending = false;
+	if (scr_owner >= 0 && scr_owner != i)
+		return 0;
+	scr_owner = -1;
 	if ((!opened || (scr_off_pending && opened == BIT(scr_master))) &&
 	    volts != SEC_VOLTAGE_OFF) {
 		scr_off_pending = false;
 		return sec_power(SEC_VOLTAGE_OFF);
 	}
-	return 0;
+	return volts == SEC_VOLTAGE_18 ? sec_power(SEC_VOLTAGE_13) : 0;
 }
 
 static int sec_voltage(struct dvb_frontend *fe, enum fe_sec_voltage v)
@@ -251,7 +244,7 @@ static int sec_voltage(struct dvb_frontend *fe, enum fe_sec_voltage v)
 		mutex_unlock(&sec_lock);
 		return ret;
 	}
-	if (sec_enabled && scr_per_fe) {
+	if (sec_enabled) {
 		/* Separate ioctls form one transaction. Never lower a peer's
 		 * supply between its 18 V request and its return to 13 V. */
 		if (v == SEC_VOLTAGE_OFF) {
@@ -262,6 +255,9 @@ static int sec_voltage(struct dvb_frontend *fe, enum fe_sec_voltage v)
 			mutex_unlock(&sec_lock);
 			return v == SEC_VOLTAGE_OFF ? 0 : -EBUSY;
 		}
+		/* DVB core may power down the master before its sleep hook. */
+		if (i == scr_master)
+			scr_off_pending = v == SEC_VOLTAGE_OFF && (opened & ~BIT(i));
 		if (v == SEC_VOLTAGE_OFF && (opened & ~BIT(i)) &&
 		    volts != SEC_VOLTAGE_OFF)
 			v = SEC_VOLTAGE_13;
@@ -272,30 +268,8 @@ static int sec_voltage(struct dvb_frontend *fe, enum fe_sec_voltage v)
 		mutex_unlock(&sec_lock);
 		return ret;
 	}
-	if (i != scr_master) {
-		mutex_unlock(&sec_lock);
-		return v == SEC_VOLTAGE_OFF ? 0 : -EACCES;
-	}
-	/* DVB core powers down the master before calling sleep. Keep the shared
-	 * supply at 13 V until the last other frontend has closed. */
-	scr_off_pending = sec_enabled && v == SEC_VOLTAGE_OFF &&
-			  (opened & ~BIT(scr_master)) && volts != SEC_VOLTAGE_OFF;
-	if (scr_off_pending) {
-		direct_mute(i);
-		memset(&current_cmd[i], 0, sizeof(current_cmd[i]));
-		if (volts == SEC_VOLTAGE_13) {
-			mutex_unlock(&sec_lock);
-			return 0;
-		}
-		v = SEC_VOLTAGE_13;
-	}
-	ret = sec_enabled ? sec_power(v) : (v == SEC_VOLTAGE_OFF ? 0 : -EACCES);
-	if (ret && sec_enabled) {
-		sec_error = ret;
-		sec_power(SEC_VOLTAGE_OFF);
-	}
 	mutex_unlock(&sec_lock);
-	return ret;
+	return v == SEC_VOLTAGE_OFF ? 0 : -EACCES;
 }
 
 static int sec_tone(struct dvb_frontend *fe, enum fe_sec_tone_mode tone)
@@ -334,7 +308,7 @@ static int sec_tone(struct dvb_frontend *fe, enum fe_sec_tone_mode tone)
 	} else if (tone != SEC_TONE_OFF) {
 		ret = -EOPNOTSUPP;
 	} else {
-		ret = scr_per_fe || sec_index(fe) != scr_master ? 0 : tone_orig(fe, tone);
+		ret = sec_enabled || sec_index(fe) != scr_master ? 0 : tone_orig(fe, tone);
 	}
 	mutex_unlock(&sec_lock);
 	return ret;
@@ -449,7 +423,8 @@ static int rx_power(int i, bool sleep)
 	lockdep_assert_held(&sec_lock);
 	if (!!(parked & BIT(i)) == sleep)
 		return 0;
-	if (!scr_per_fe) {
+	/* Keep the shared SCR transmitter clocked even without a master FE open. */
+	if (sec_direct || !sec_enabled) {
 		if (path_clocks(i, sleep))
 			goto fail;
 		goto done;
@@ -693,13 +668,14 @@ static int sec_send(struct dvb_frontend *fe, struct dvb_diseqc_master_cmd *cmd)
 	}
 	mutex_lock(&sec_lock);
 	if (!sec_enabled || sec_direct ||
-	    sec_index(fe) != (scr_per_fe ? scr_owner : scr_master) || jess != sec_jess ||
+	    sec_index(fe) != scr_owner || jess != sec_jess ||
 	    volts != SEC_VOLTAGE_18)
 		goto out;
+	/* The voltage owner sends the burst; the user band selects the receiver. */
 	for (i = 0; i < 4; i++)
 		if (slots[i] == slot)
 			break;
-	if (i == 4 || (scr_per_fe && i != scr_owner)) {
+	if (i == 4) {
 		i = -1;
 		ret = -EINVAL;
 		goto out;
@@ -732,7 +708,7 @@ static int sec_send(struct dvb_frontend *fe, struct dvb_diseqc_master_cmd *cmd)
 	}
 out:
 	if (ret && sec_enabled && !sec_direct &&
-	    sec_index(fe) == (scr_per_fe ? scr_owner : scr_master)) {
+	    sec_index(fe) == scr_owner) {
 		int power_rc = 0;
 
 		scr_owner = -1;
@@ -915,7 +891,7 @@ static int sec_init(struct dvb_frontend *fe)
 		mutex_unlock(&sec_lock);
 		return ret;
 	}
-	if (sec_quattro || (scr_per_fe && scr_owner >= 0 && sec_index(fe) == scr_master)) {
+	if (sec_quattro || (scr_owner >= 0 && sec_index(fe) == scr_master)) {
 		int i = sec_index(fe);
 		u32 field = i & 1 ? F0900_P2_RST_HWARE : F0900_P1_RST_HWARE;
 		u8 addr = 0x68 + i / 2, value;
@@ -996,7 +972,6 @@ static int sec_off_locked(void)
 			supply[scr_master].ops.release_sec(&supply[scr_master]);
 		}
 		sec_enabled = false;
-		scr_per_fe = false;
 		scr_owner = -1;
 		if (ret)
 			sec_error = ret;
@@ -1015,7 +990,6 @@ static ssize_t sec_control(struct file *file, const char __user *buf,
 			   size_t len, loff_t *pos)
 {
 	char cmd[32], *cursor;
-	bool per_fe;
 	u8 master = 0;
 	u8 selected[4] = {};
 	bool jess, direct, quattro;
@@ -1048,8 +1022,8 @@ static ssize_t sec_control(struct file *file, const char __user *buf,
 		return -EINVAL;
 	direct = quattro || sysfs_streq(cmd, "direct");
 	cursor = cmd;
-	per_fe = !strncmp(cursor, "fe:", 3);
-	if (per_fe)
+	/* Accept legacy board per-fe configurations without a separate routing mode. */
+	if (!strncmp(cursor, "fe:", 3))
 		cursor += 3;
 	if (!strncmp(cursor, "lnb", 3)) {
 		if (cursor[3] < '1' || cursor[3] > '4' || cursor[4] != ':')
@@ -1098,7 +1072,6 @@ static ssize_t sec_control(struct file *file, const char __user *buf,
 		memset(direct_volts, 0, sizeof(direct_volts));
 		memcpy(slots, selected, sizeof(slots));
 		sec_jess = jess;
-		scr_per_fe = per_fe;
 		scr_owner = -1;
 		scr_off_pending = false;
 		volts = SEC_VOLTAGE_OFF;
