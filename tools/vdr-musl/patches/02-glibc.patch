@@ -1,0 +1,13 @@
+--- a/vdr.c
++++ b/vdr.c
+@@ -1662 +1663,3 @@
++#ifdef __GLIBC__
+                  malloc_trim(0);
++#endif
+--- a/i18n.c
++++ b/i18n.c
+@@ -141,2 +141,4 @@
++#ifdef __GLIBC__
+   extern int _nl_msg_cat_cntr;
+   ++_nl_msg_cat_cntr;
++#endif

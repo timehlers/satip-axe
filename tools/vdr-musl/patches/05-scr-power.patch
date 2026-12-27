@@ -1,0 +1,14 @@
+--- a/dvbdevice.c
++++ b/dvbdevice.c
+@@ -1501,7 +1501,8 @@
++  // Initial power-up must not lower the voltage during another SCR command.
++  static cMutex Mutex;
++  if (Diseqc->IsScr())
++     Mutex.Lock();
+   if (!lnbPowerTurnedOn) {
+      CHECK(ioctl(fd_frontend, FE_SET_VOLTAGE, SEC_VOLTAGE_13)); // must explicitly turn on LNB power
+      lnbPowerTurnedOn = true;
+      }
+-  static cMutex Mutex;
+-  if (Diseqc->IsScr())
+-     Mutex.Lock();

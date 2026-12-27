@@ -47,12 +47,13 @@ if [ ! -f "$prefix/lib/libfontconfig.a" ]; then
 fi
 set -- "$out"/pkg/nfs.*/libcap-*/libcap
 cap=$1
-if ! cmp -s "$root/tools/vdr-musl/vdr.patch" vdr-2.8.4/.axe-patch; then
+cat "$root"/tools/vdr-musl/patches/*.patch > vdr-series.patch
+if ! cmp -s vdr-series.patch vdr-2.8.4/.axe-patch; then
     set -- vdr-2.8.4/vdr.c vdr-2.8.4/i18n.c vdr-2.8.4/remux.h \
         vdr-2.8.4/remux.c vdr-2.8.4/recorder.c vdr-2.8.4/dvbdevice.c
     tar xf 2.8.4 "$@"
-    patch -d vdr-2.8.4 -p1 < "$root/tools/vdr-musl/vdr.patch"
-    cp "$root/tools/vdr-musl/vdr.patch" vdr-2.8.4/.axe-patch
+    patch --fuzz=0 -d vdr-2.8.4 -p1 < vdr-series.patch
+    cp vdr-series.patch vdr-2.8.4/.axe-patch
     touch "$@"
 fi
 # The dependency file contains absolute libcap paths from AXE_OUT.

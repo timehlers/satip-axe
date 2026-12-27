@@ -1,0 +1,5 @@
+--- a/recorder.c
++++ b/recorder.c
+@@ -13 +13 @@
+-#define RECORDERBUFSIZE  (MEGABYTE(20) / TS_SIZE * TS_SIZE) // multiple of TS_SIZE
++#define RECORDERBUFSIZE  (MEGABYTE(8) / TS_SIZE * TS_SIZE) // multiple of TS_SIZE
