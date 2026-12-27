@@ -15,3 +15,5 @@ make -j"$jobs"
 rm -rf "$csa"
 make install
 . "$root/packages/rt/build.sh"
+printf '%s\n' "$PWD" > "$work.source"
+mv "$work.source" "$csa.source"

@@ -1,3 +1,10 @@
+# AXE RT image build
+
+The firmware build invokes `build-assist.sh --image` with the prepared
+kernel and library source paths. It checks admission policy and verifies
+the worker digest before packaging. Only the image configuration is
+supported here; experimental build flags require separate lab sources.
+
 # VDR recording checks
 
 On the file server, after recording finishes, use

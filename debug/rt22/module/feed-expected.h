@@ -1,0 +1,2 @@
+#define RT_BYTES 131072
+#define RT_SHA256 "aceb8a2f1b3ecdd6636d3f385193a05e9685c4e940c25cdf510e805666bda1d0"
