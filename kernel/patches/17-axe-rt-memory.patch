@@ -1,0 +1,33 @@
+--- a/arch/sh/mm/init.c
++++ b/arch/sh/mm/init.c
+@@ -240,2 +240,18 @@
++#include <linux/dma-map-ops.h>
++#define RT_BASE 0x78000000UL
++static bool rt_reserved __ro_after_init;
++
++int axe_rt_sync_v1(unsigned long phys, size_t size, enum dma_data_direction dir);
++int axe_rt_sync_v1(unsigned long phys, size_t size, enum dma_data_direction dir)
++{
++	if (!rt_reserved || phys < RT_BASE || !size || size > SZ_4M ||
++	    phys > RT_BASE + SZ_4M - size || ((phys | size) & 31) ||
++	    (dir != DMA_TO_DEVICE && dir != DMA_FROM_DEVICE && dir != DMA_BIDIRECTIONAL))
++		return -EINVAL;
++	arch_sync_dma_for_device(phys, size, dir);
++	return 0;
++}
++EXPORT_SYMBOL_GPL(axe_rt_sync_v1);
++
+ static void __init early_reserve_mem(void)
+ {
+@@ -270,2 +286,10 @@
+-	reserve_crashkernel();
++	reserve_crashkernel();
++	if (memblock_is_region_memory(RT_BASE, SZ_4M) &&
++	    !memblock_is_region_reserved(RT_BASE, SZ_4M) &&
++	    !memblock_reserve(RT_BASE, SZ_4M)) {
++		rt_reserved = true;
++		pr_notice("AXE RT reserved 78000000-783fffff (module API v1)\n");
++	} else {
++		pr_err("AXE RT reservation failed, offload disabled\n");
++	}
+ }
