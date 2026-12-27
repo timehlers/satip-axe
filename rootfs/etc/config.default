@@ -1,5 +1,5 @@
-# AXE 20 - installed only when sysconfig/config is absent.
-CFGVER="20"
+# AXE 21 - installed only when sysconfig/config is absent.
+CFGVER="21"
 HOSTNAME="satip-axe"
 IPV4="dhcp"
 #IPV4_NETMASK="255.255.255.0"
@@ -21,6 +21,7 @@ NFSD="no"
 #NFS_SHARE="server:/export"
 OSCAMD="yes"
 MINISATIP="yes"
+AXE_RT="yes"
 MINISATIP_OPTS=""
 #NFSD_HOTPLUG_EXPORT="192.168.1.0/24"
 # Run reviewed shell hooks as root, including localboot if CUSTOMD is absent.

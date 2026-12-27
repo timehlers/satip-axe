@@ -14,7 +14,7 @@ trusted_node() {
 }
 
 startup_check() {
-    grep -Eq '^NAND (15|20)$' /tmp/axe-config-source &&
+    grep -Eq '^NAND (15|20|21)$' /tmp/axe-config-source &&
     grep -Eq '^mtd:nand-data /mnt/data jffs2 r[ow],' /proc/mounts &&
     [ "$(readlink /etc/sysconfig)" = /mnt/data/satip-axe/sysconfig ] &&
     trusted_node /mnt/data && trusted_node /mnt/data/satip-axe &&

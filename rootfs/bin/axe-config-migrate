@@ -39,7 +39,7 @@ convert() {
         sub(/=.*/, "", key)
         if (++seen[key]>1) reject("duplicate " key)
         if (key=="CFGVER") {
-            if (line !~ /^CFGVER="(15|20)"[ \t]*(#.*)?\r?$/) reject("unsupported CFGVER")
+            if (line !~ /^CFGVER="(15|20|21)"[ \t]*(#.*)?\r?$/) reject("unsupported CFGVER")
             old=(line ~ /^CFGVER="15"/)
             sub(/CFGVER="15"/,"CFGVER=\"20\"")
         } else if (line ~ /\\\r?$/) reject("continuation")
@@ -89,6 +89,6 @@ cmp -s "$src" "$work/input" || fail "source changed"
 [ ! -s "$work/report" ] || cat "$work/report"
 rm -f "$work/input" "$work/text" "$work/report" "$work/repeat" "$work/"*.settings
 echo "SSH: key-only; verify authorized_keys and an existing Dropbear host key separately"
-echo "PASS CFGVER=20 preview: boot parser output unchanged, second pass identical; services not tested"
+echo "PASS configuration preview: boot parser output unchanged, second pass identical; services not tested"
 echo "Preview: $work/config"
 trap - EXIT

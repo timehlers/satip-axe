@@ -49,7 +49,7 @@ echo 'reads=2 errors=0' > "$t/params/data_stats"
 boot
 cmp "$cfg/config" rootfs/etc/config.default
 awk 'NR==2 && $9=="time.google.com" {ok=1} END {exit !ok}' "$t/tmp/axe-settings"
-grep -qx 'NAND 20' "$t/tmp/axe-config-source"
+grep -qx 'NAND 21' "$t/tmp/axe-config-source"
 test "$(stat -c %a "$cfg/config")" = 600
 for option in WATCHDOG_BOOT WATCHDOG_RUNTIME CRON_IMPORT; do
     grep -qx "$option=\"yes\"" "$t/etc/axe-active.config"
@@ -104,7 +104,7 @@ for ver in legacy 1 7 8 9 10 11 12 13 14; do
     grep -q '^192.168.3.8 255.255.255.0 ' "$t/tmp/axe-settings"
     if awk -f rootfs/bin/axe-nfsd.awk "$cfg/config"; then exit 1; fi
 done
-for ver in 0 16 21 99; do
+for ver in 0 16 22 99; do
     sed "s/^CFGVER=.*/CFGVER=\"$ver\"/" rootfs/etc/config.default > "$cfg/config"
     boot
     test ! -e "$t/tmp/axe-profile-ready"
@@ -124,7 +124,7 @@ printf '%s\n' '#!/bin/sh' 'exit 0' > "$t/bin/mount"
 chmod +x "$t/bin/mount"
 mounts tmpfs tmpfs rw
 boot
-grep -qx 'RAM 20' "$t/tmp/axe-config-source"
+grep -qx 'RAM 21' "$t/tmp/axe-config-source"
 cron
 cmp "$t/etc/axe-first.pub" "$cfg/authorized_keys"
 echo 'PASS first boot, recovery, storage guards, config preservation and key handling'

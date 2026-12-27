@@ -37,7 +37,7 @@ mini_settings() {
     enabled=$(setting MINISATIP)
     key=MINISATIP
     case "$version" in
-        15|20) ;;
+        15|20|21) ;;
         *)
             case "$version" in
                 14) mini_variant=auto14 ;;

@@ -3,7 +3,7 @@
     sub(/#.*/, "")
     sub(/^[ \t]+/, "")
     sub(/[ \t\r]+$/, "")
-    if (/^CFGVER="(15|20)"$/) modern=1
+    if (/^CFGVER="(15|20|21)"$/) modern=1
     if (/^NFSD=/) { count++; enabled=($0=="NFSD=\"yes\"") }
     if (/^NFSD_HOTPLUG_EXPORT=/) {
         clients++

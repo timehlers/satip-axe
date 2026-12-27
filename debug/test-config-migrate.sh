@@ -14,17 +14,20 @@ trap cleanup EXIT
 run() {
     sh rootfs/bin/axe-config-migrate "$tmp/input" rootfs/bin/axe-config.awk > "$tmp/report"
 }
-for version in 15 20; do
+for version in 15 20 21; do
     case $version in
         15) cp rootfs/etc/config.default.15 "$tmp/input" ;;
-        20) cp rootfs/etc/config.default "$tmp/input" ;;
+        20) sed 's/^CFGVER="21"/CFGVER="20"/' rootfs/etc/config.default > "$tmp/input" ;;
+        21) cp rootfs/etc/config.default "$tmp/input" ;;
     esac
     printf '%s\n' 'CUSTOMD="/etc/sysconfig/customd"' >> "$tmp/input"
     cp "$tmp/input" "$tmp/original"
     run
     preview=$(sed -n 's|^Preview: \(/tmp/axe-migrate\.[A-Za-z0-9]*/config\)$|\1|p' "$tmp/report")
     cmp "$tmp/input" "$tmp/original"
-    grep -qx 'CFGVER="20"' "$preview"
+    expected=$version
+    if [ "$version" = 15 ]; then expected=20; fi
+    grep -qx "CFGVER=\"$expected\"" "$preview"
     grep -qx 'CUSTOMD="/etc/sysconfig/customd"' "$preview"
     grep -q '^CUSTOMD kept: requires BOOT_HOOKS=yes' "$tmp/report"
     grep -q '^SSH: key-only' "$tmp/report"

@@ -69,7 +69,7 @@ END {
     if (!("CFGVER" in cfg)) {
         if (!early || !seen[ARGV[1],"IPV4"]) exit 1
         cfg["CFGVER"]="legacy"
-    } else if (cfg["CFGVER"] !~ /^([1-9]|1[0-5]|20)$/) exit 1
+    } else if (cfg["CFGVER"] !~ /^([1-9]|1[0-5]|20|21)$/) exit 1
     if (!("HOSTNAME" in cfg) && cfg["CFGVER"]+0<8)
         cfg["HOSTNAME"]="satip-axe"
     if (!domain(cfg["HOSTNAME"]) || length(cfg["HOSTNAME"])>63) exit 1
