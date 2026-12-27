@@ -33,11 +33,26 @@ static ssize_t axe_dvr_read(struct file *file, char __user *dst, size_t count,
 			    loff_t *pos)
 {
 	struct axe_dmx *s = axe_dvr_stream(file);
+	struct dvb_ringbuffer *buf = &s->dev.dvr_buffer;
+	unsigned long flags;
+	int pending = 0;
 	ssize_t ret;
 
 	if (mutex_lock_interruptible(&s->reading))
 		return -ERESTARTSYS;
+	/* The core flushes on overflow. A new error during read can escape
+	 * this byte sample, but is still counted by the return code. */
+	if (READ_ONCE(buf->error) == -EOVERFLOW) {
+		spin_lock_irqsave(&s->dev.lock, flags);
+		if (buf->data && !s->dev.may_do_mmap && buf->error == -EOVERFLOW)
+			pending = dvb_ringbuffer_avail(buf);
+		spin_unlock_irqrestore(&s->dev.lock, flags);
+	}
 	ret = s->core->read(file, dst, count, pos);
+	if (ret == -EOVERFLOW) {
+		atomic_add(pending, &s->dvr_error_bytes);
+		atomic_inc(&s->dvr_overflows);
+	}
 	mutex_unlock(&s->reading);
 	return ret;
 }

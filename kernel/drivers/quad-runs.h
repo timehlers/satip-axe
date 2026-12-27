@@ -1,6 +1,36 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
-struct run_stats { u32 packets, calls, fallback; };
+struct run_stats {
+	u32 packets, calls, fallback;
+	u32 size, peak, short_writes, skipped;
+	u32 section, disabled, feed, mmap, closed, error, space;
+};
 static struct run_stats run_stats[4];
+
+/* dev.lock held. Count packets routed to the core, not packet losses. */
+static bool axe_run_ready(struct axe_dmx *s, struct run_stats *r, int count)
+{
+	struct dvb_ringbuffer *buf = &s->dev.dvr_buffer;
+
+	if (s->dev.may_do_mmap)
+		r->mmap += count;
+	else if (!READ_ONCE(s->reader) || !buf->data)
+		r->closed += count;
+	else {
+		int space = dvb_ringbuffer_free(buf);
+		u32 fill = buf->size - 1 - space;
+
+		r->size = buf->size;
+		if (fill > r->peak)
+			r->peak = fill;
+		if (buf->error)
+			r->error += count;
+		else if (space < count * TS_BYTES)
+			r->space += count;
+		else
+			return true;
+	}
+	return false;
+}
 
 /* A single worker owns both maps. Keep the touched words across calls
  * so a fallback midway through the feed list needs no special cleanup.
@@ -57,15 +87,15 @@ static void quad_runs(int a, const u8 *ts, int count)
 
 	spin_lock_irqsave(&d->lock, flags);
 	spin_lock(&s->dev.lock);
-	ready = !s->dev.may_do_mmap && READ_ONCE(s->reader) &&
-		s->dev.dvr_buffer.data && !s->dev.dvr_buffer.error &&
-		dvb_ringbuffer_free(&s->dev.dvr_buffer) >= count * TS_BYTES;
+	ready = axe_run_ready(s, stats, count);
 	spin_unlock(&s->dev.lock);
 	if (!ready)
 		goto fallback;
 #ifdef AXE_DVR_BLOCK
-	if (!dvb_dmx_axe_batch_allowed())
+	if (!dvb_dmx_axe_batch_allowed()) {
+		stats->disabled += count;
 		goto fallback;
+	}
 	pid_map_clear(&accepted, sparse && previous_sparse);
 	if (sparse)
 		pid_map_clear(&sections, previous_sparse);
@@ -82,8 +112,10 @@ static void quad_runs(int a, const u8 *ts, int count)
 		}
 #endif
 		if (f->type != DMX_TYPE_TS || f->pid >= 0x2000 ||
-		    f->ts_type != TS_PACKET)
+		    f->ts_type != TS_PACKET) {
+			stats->feed += count;
 			goto fallback;
+		}
 #ifdef AXE_DVR_BLOCK
 		if (f->feed.ts.is_filtering)
 			pid_map_add(&accepted, f->pid, sparse);
@@ -93,8 +125,7 @@ static void quad_runs(int a, const u8 *ts, int count)
 	/* Recheck under the same lock as dmxdev resize and release. A block
 	 * never crosses adapters and cannot exceed the reserved free space. */
 	spin_lock(&s->dev.lock);
-	if (!buf->data || buf->error || !READ_ONCE(s->reader) ||
-	    dvb_ringbuffer_free(buf) < count * TS_BYTES) {
+	if (!axe_run_ready(s, stats, count)) {
 		spin_unlock(&s->dev.lock);
 		goto fallback;
 	}
@@ -111,12 +142,20 @@ static void quad_runs(int a, const u8 *ts, int count)
 		}
 		if (i > start) {
 			int len = (i - start) * TS_BYTES;
+			ssize_t written;
+			u32 fill;
 
 			wrote = true;
-			if (dvb_ringbuffer_write(buf, ts + start * TS_BYTES, len) != len) {
+			written = dvb_ringbuffer_write(buf, ts + start * TS_BYTES, len);
+			if (written != len) {
+				stats->short_writes++;
+				stats->skipped += i - start - (written > 0 ? written / TS_BYTES : 0);
 				buf->error = -EOVERFLOW;
 				break;
 			}
+			fill = dvb_ringbuffer_avail(buf);
+			if (fill > stats->peak)
+				stats->peak = fill;
 			stats->packets += i - start;
 			stats->calls++;
 		}
@@ -128,9 +167,9 @@ static void quad_runs(int a, const u8 *ts, int count)
 			spin_unlock(&s->dev.lock);
 			dvb_dmx_axe_packet_locked(d, ts + i * TS_BYTES);
 			stats->fallback++;
+			stats->section++;
 			spin_lock(&s->dev.lock);
-			if (!buf->data || buf->error || !READ_ONCE(s->reader) ||
-			    dvb_ringbuffer_free(buf) < (count - start) * TS_BYTES) {
+			if (!axe_run_ready(s, stats, count - start)) {
 				spin_unlock(&s->dev.lock);
 				stats->fallback += count - start;
 				for (; start < count; start++)

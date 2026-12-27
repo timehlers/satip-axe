@@ -18,7 +18,7 @@ struct dvb_demux_feed {
 	struct { struct { bool is_filtering; } ts; } feed;
 };
 struct dvb_demux { int lock; struct dvb_demux_feed feed_list[5]; };
-struct dvb_ringbuffer { int data, error, queue, space; };
+struct dvb_ringbuffer { int data, error, queue, space, size; };
 struct axe_dmx {
 	struct dvb_demux demux;
 	struct { int lock, may_do_mmap; struct dvb_ringbuffer dvr_buffer; } dev;
@@ -34,12 +34,15 @@ struct axe_dmx {
 #define spin_unlock_irqrestore(p,f) do { assert(f); spin_unlock(p); } while (0)
 #define wake_up(p) ((void)++*(p))
 #define dvb_ringbuffer_free(b) ((b)->space)
+#define dvb_ringbuffer_avail(b) ((b)->size - 1 - (b)->space)
+static int fail_write;
 static int slow, shrink, video, epg;
 static u8 recorded[32], sections_seen[32];
 #define dvb_dmx_axe_batch_allowed() (!slow)
 static int dvb_ringbuffer_write(struct dvb_ringbuffer *buf, const u8 *p, int len)
 {
 	assert(streams->dev.lock && streams->demux.lock && len <= buf->space);
+	if (fail_write) return 0;
 	buf->space -= len;
 	for (int i = 0; i < len; i += TS_BYTES)
 		recorded[video++] = p[i + 3];
@@ -86,6 +89,7 @@ int main(void)
 		f[i].feed.ts.is_filtering = true;
 	}
 	streams->reader = streams->dev.dvr_buffer.data = 1;
+	streams->dev.dvr_buffer.size = 6 * TS_BYTES + 1;
 	for (int mode = 0; mode < 5; mode++) {
 		slow = mode == 1;
 		shrink = mode == 2;
@@ -107,6 +111,14 @@ int main(void)
 			run_stats[0] = (struct run_stats){0};
 			streams->dev.dvr_buffer.space = mode == 4 ? 1 : sizeof(ts);
 			quad_runs(0, ts[0], 6);
+			struct run_stats *r = run_stats;
+			assert(r->fallback == r->section + r->feed + r->disabled +
+			       r->space + r->closed + r->error + r->mmap);
+			assert(r->size == sizeof(ts) + 1);
+			if (!mode) assert(r->peak == (unsigned)fast * TS_BYTES);
+			if (mode == 1) assert(r->disabled == 6);
+			if (mode == 3) assert(r->feed == 6);
+			if (mode == 4) assert(r->space == 6);
 			assert(!streams->demux.lock && !streams->dev.lock);
 			assert(video == nv && epg == ns);
 			assert(!memcmp(recorded, v, nv) && !memcmp(sections_seen, s, ns));
@@ -126,5 +138,19 @@ int main(void)
 		quad_runs(0, ts, 1);
 		assert(video == (i % 2 == 0 && i != 2));
 	}
-	puts("PASS 20480 mixed batches, sparse/dense switches and PID word boundaries");
+	struct dvb_ringbuffer *buf = &streams->dev.dvr_buffer;
+	u8 packet[TS_BYTES] = {0x47, 0, 1};
+	run_stats[0] = (struct run_stats){0};
+	streams->reader = 0;
+	quad_runs(0, packet, 1);
+	streams->reader = streams->dev.may_do_mmap = 1;
+	quad_runs(0, packet, 1);
+	streams->dev.may_do_mmap = 0;
+	fail_write = 1;
+	quad_runs(0, packet, 1);
+	assert(buf->error == -EOVERFLOW);
+	quad_runs(0, packet, 1);
+	assert(run_stats->closed == 1 && run_stats->mmap == 1 && run_stats->error == 1);
+	assert(run_stats->fallback == 3 && run_stats->short_writes == 1 && run_stats->skipped == 1);
+	puts("PASS 20480 mixed batches, sparse/dense switches, PID boundaries and DVR counters");
 }

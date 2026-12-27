@@ -632,6 +632,7 @@ static struct axe_dmx {
 	struct file_operations ops;
 	const struct file_operations *core;
 	struct mutex reading;
+	atomic_t dvr_overflows, dvr_error_bytes;
 	bool reader;
 	struct dvb_demux demux;
 	struct dmxdev dev;
@@ -1509,7 +1510,8 @@ MODULE_PARM_DESC(dma_cc, "Monitor DMA continuity for active PID filters (default
 /* Preserve the last session through stop. Never dereference a live DMA
  * allocation from procfs, or hold the delivery lock during formatting. */
 struct flow_sample {
-	u32 drained, discarded, bad, peak, full, fast, fallback;
+	u32 drained, discarded, bad, peak, full;
+	struct run_stats runs;
 };
 static struct flow_sample flow[4];
 /* pid_lock protects the mapping lifetime and the final post-STOP sample. */
@@ -1534,13 +1536,21 @@ static int flow_show(struct seq_file *m, void *unused)
 	mutex_unlock(&delivery_lock);
 	for (int i = 0; i < 4; i++) {
 		struct flow_sample *s = &snap[i];
+		struct run_stats *r = &s->runs;
 		struct cc_stats *c = &cc[i ^ 1];
 
 		seq_printf(m, "adapter=%d drained=%u discarded=%u bad=%u peak=%u full=%u fast=%u fallback=%u"
-			   " dma_cc=%u cc_packets=%u cc_start_gaps=%u cc_gaps=%u cc_headers=%u\n",
+			   " dma_cc=%u cc_packets=%u cc_start_gaps=%u cc_gaps=%u cc_headers=%u",
 			   i, s->drained, s->discarded, s->bad, s->peak, s->full,
-			   s->fast, s->fallback, enabled, c->packets, c->start_gaps,
+			   r->packets, r->fallback, enabled, c->packets, c->start_gaps,
 			   c->gaps, c->headers);
+		seq_printf(m, " dvr_size=%u dvr_peak=%u dvr_overflows=%u dvr_error_bytes=%u"
+			   " dvr_short=%u dvr_skipped=%u fb_section=%u fb_disabled=%u"
+			   " fb_feed=%u fb_mmap=%u fb_closed=%u fb_error=%u fb_space=%u\n",
+			   r->size, r->peak, (u32)atomic_read(&streams[i].dvr_overflows),
+			   (u32)atomic_read(&streams[i].dvr_error_bytes),
+			   r->short_writes, r->skipped, r->section, r->disabled,
+			   r->feed, r->mmap, r->closed, r->error, r->space);
 	}
 	return 0;
 }
@@ -1612,7 +1622,7 @@ static int drain_channel(struct stfe_test *st, void __iomem *r, int ch, bool fin
 		flow[a] = (struct flow_sample) {
 			.drained = count, .discarded = g->discarded, .bad = bad_ts[ch],
 			.peak = st->peak[ch], .full = st->full[ch],
-			.fast = run_stats[a].packets, .fallback = run_stats[a].fallback,
+			.runs = run_stats[a],
 		};
 		mutex_unlock(&delivery_lock);
 		mb();
