@@ -111,7 +111,11 @@ usb: dest := out/$(usb_suffix)
 usb: image := satip-axe-$(version)-$(usb_suffix).fw
 release: dest := out
 release: image := satip-axe-$(version)-nand.fw
-usb release: kernel userspace
+.PHONY: rt-offloader
+rt-offloader: kernel out/pkg/libdvbcsa.done
+	KBUILD_DIR=$(build) CSA_SRC="$$(cat out/pkg/libdvbcsa.source)" sh debug/rt22/build-assist.sh --image
+
+usb release: rt-offloader userspace
 	mkdir -p $(dest)
 	python3 tools/rootfs.py $@ $(if $(filter usb,$@),$(if $(filter 1,$(USB_WDT)),--wdt) $(if $(filter 1,$(USB_FIRSTBOOT)),--firstboot) $(if $(filter 1,$(USB_DIAG)),--diag))
 	$(MAKE) -C $(src) O=$(build) CONFIG_INITRAMFS_SOURCE=$(CURDIR)/out/rootfs.list vmlinux

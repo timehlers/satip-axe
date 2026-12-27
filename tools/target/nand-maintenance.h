@@ -17,7 +17,9 @@ static int data_mount(void)
         if (strcmp(path, "/mnt/data") && strcmp(fs, "jffs2")) continue;
         if (state != -1 || strcmp(path, "/mnt/data") || strcmp(fs, "jffs2") ||
             strcmp(dev, "31:4") || strcmp(src, "mtd:nand-data")) goto invalid;
-        state = strncmp(flags, "ro", 2) == 0 && strncmp(opts, "ro", 2) == 0;
+        if (!strncmp(flags, "ro", 2) && !strncmp(opts, "ro", 2)) state = 1;
+        else if (!strncmp(flags, "rw", 2) && !strncmp(opts, "rw", 2)) state = 0;
+        else goto invalid;
     }
     if (ferror(f)) goto invalid;
     fclose(f);

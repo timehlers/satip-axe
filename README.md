@@ -212,7 +212,8 @@ FLEX, no bad blocks in the target, runtime watchdog off, DVB loaded but
 stopped (`axe-satip stop`). Build 100 requires read-only data (`axe-data ro`).
 Starting with build 101, stop users of `/mnt/data` but leave it writable.
 After confirmation, the updater saves a recheck request, syncs and remounts
-data read-only until reboot. If any prerequisite fails, it refuses to erase.
+data read-only. It restores writable data only after successful verification.
+If any prerequisite fails, it refuses to erase.
 
 Only `upgrade-fw write SLOT FILE SHA256` programs NAND. It requires a TTY
 and a slot-specific confirmation. SLOT is fw1 or fw2. Prefer the other slot.
@@ -378,7 +379,7 @@ Neither method guarantees the final messages of a lockup.
 The supplied USB script sets `axe.bootwdt=1` for Linux startup. This
 overrides the boot watchdog setting, not the runtime watchdog. An
 `axe-status` line of `boot WDT: stopped ok` is expected after a normal boot.
-New CFGVER 20 installations enable both WATCHDOG_BOOT and WATCHDOG_RUNTIME.
+New CFGVER 21 installations enable both WATCHDOG_BOOT and WATCHDOG_RUNTIME.
 On a standard image, a missing `WATCHDOG_RUNTIME` setting means off, including
 on legacy CFGVER 15. To opt in, set exactly one `WATCHDOG_RUNTIME="yes"`
 in `/etc/sysconfig/config`, not the RAM copy `/etc/axe-active.config`.
@@ -548,7 +549,14 @@ these are suppressed for pre-15 profiles. Use a specific host or subnet.
 The optional migration tools still target CFGVER 15, not older profiles.
 The loader reads literal settings, not shell commands. On invalid network
 configuration it tries DHCP; check the lease if the static address is absent.
-The version 20 template is installed only if the file is absent.
+The version 21 template is installed only if the file is absent.
+It sets `AXE_RT="yes"`. A missing entry also enables on-demand offload,
+including on CFGVER 15 and 20. Set `AXE_RT="no"` to disable autostart.
+Use `axe-rt start|stop|restart|status` for manual control. NAND repair and
+flash commands pause a running supervisor and restore it unless a reboot
+is required or the write state is uncertain. Read-only checks do not pause
+the supervisor. The image reserves 4 MiB at boot even if
+autostart is disabled. The service never arms, feeds or disarms a watchdog.
 
 For pre-15 profiles, the first switch set to `"yes"` wins in historical
 order: `MINISATIP`, `MINISATIP5`, `MINISATIP7`, `MINISATIP8`. Only its
@@ -570,8 +578,8 @@ Run `axe-satip check` to validate the selected options. An unsupported
 option prevents minisatip startup without disabling networking or SSH.
 
 **Review custom startup tasks before enabling them.** Both USB and NAND
-boots use the same persistent settings. Missing switches remain off on
-all profiles. Hooks and cron import require CFGVER 15 or 20. They take effect after reboot, not during
+boots use the same persistent settings. Missing hook switches remain off on
+all profiles. Hooks and cron import require CFGVER 15, 20 or 21. They take effect after reboot, not during
 watchdog recovery. Never enable old scripts that load 2.6 drivers.
 
 - Set `CROND="yes"` and `CRON_IMPORT="yes"` to copy
@@ -626,6 +634,15 @@ It does not check SSH keys or test services. Keep a private external backup.
   more packets per second than 1.2.0 on the box. Replace the patch with
   1.3.0 once released. Verify CPU load and descrambling on hardware.
   Recheck quad reception and retunes before using it for recordings.
+  The batch client uses the local AXE RT ioctl when available. Standard
+  USB and NAND images start a supervisor; the core starts on demand.
+  They process batches on the host if the interface is absent or busy.
+  `make rt-minisatip` also builds a separate client and comparison tool
+  in `out/rt-minisatip/` for the lab image.
+  The DVB module defaults to sparse PID bitmap clearing and rotating
+  the first channel drained per pass. For comparisons between runs,
+  `sparse_pid` and `rotate_drain` in `/sys/module/idl4k_nim/parameters/`
+  can each be set to `N` without changing tuner assignments.
   The legacy setting `STV6210_BAMP="16dB"` controls STV6120 baseband gain
   on all four paths at module load. Use 0 to 16 dB in 2 dB steps. As in
   build 25, odd values round down and an omitted setting defaults to 16 dB.

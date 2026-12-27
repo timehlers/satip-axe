@@ -228,7 +228,17 @@ static void prepare_data(void)
         err(1, "cannot remount /mnt/data read-only; no erase");
     if (data_mount() != 1)
         errx(1, "cannot confirm read-only NAND data; no erase");
-    puts("NAND recheck requested. /mnt/data remains read-only until reboot.");
+    puts("NAND recheck requested. /mnt/data is read-only during programming and verification.");
+}
+
+static void restore_data(void)
+{
+    if (mount(NULL, "/mnt/data", NULL,
+              MS_REMOUNT | MS_NODEV | MS_NOSUID | MS_NOEXEC, NULL))
+        err(1, "firmware verified but cannot restore /mnt/data rw; check axe-data status");
+    if (data_mount() != 0)
+        errx(1, "firmware verified but /mnt/data rw not confirmed; check axe-data status");
+    puts("Restored /mnt/data rw.");
 }
 
 static void program(int fd, const uint8_t *image, size_t size)
@@ -310,7 +320,7 @@ static void check_slot(unsigned slot, size_t size, const uint8_t *image, enum ac
         if (maintenance())
             errx(1, "DATA is read-only. Need writable DATA to queue a recheck. "
                  "If manually remounted for backup, run axe-data rw and retry. No erase.");
-        puts("After confirmation: queue a NAND recheck and remount /mnt/data read-only until reboot.");
+        puts("After confirmation: queue a NAND recheck, remount /mnt/data read-only and restore rw after verification.");
         printf("Plan %s: erase %u blocks, program %zu pages, verify %zu bytes\n",
                name, SLOT/BLOCK, padded/PAGE, padded);
         if (action == WRITE) {
@@ -339,6 +349,7 @@ static void check_slot(unsigned slot, size_t size, const uint8_t *image, enum ac
             if (close(out))
                 err(1, "close target");
             if (maintenance() != 1) errx(1, "unexpected DATA mount after verification");
+            restore_data();
         }
     } else if (action == VERIFY) {
         verify_slot(fd, offset, image, size, skipped);
@@ -448,6 +459,8 @@ int main(int argc, char **argv)
     uint8_t *image;
     size_t size = check_image(argv[2], argv[3], &image);
     if (strcmp(argv[1], "image") && nand_lock() < 0) return 1;
+    if (action == WRITE && !absent("/sys/module/axe_rt"))
+        errx(1, "RT offloader still loaded; no erase");
     if (action >= PLAN) {
         int ctl = open("/var/run/axe-satip/control.lock",
                        O_CREAT | O_RDWR | O_NOFOLLOW | O_CLOEXEC, 0600);

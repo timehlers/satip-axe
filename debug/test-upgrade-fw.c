@@ -8,16 +8,18 @@
 #include <stdio.h>
 #include <string.h>
 #include <errno.h>
-enum data_fault { READY, RO, NO_MARKER, NO_REMOUNT, STILL_RW };
+enum data_fault { READY, RO, NO_MARKER, NO_REMOUNT, STILL_RW, NO_RESTORE, STILL_RO, MIXED };
 static enum data_fault scenario;
 static int step;
 static FILE *mount_info(const char *path, const char *mode)
 {
     if (strcmp(path, "/proc/self/mountinfo")) return fopen(path, mode);
-    const char *flags = scenario == RO || (step == 3 && scenario != STILL_RW) ? "ro" : "rw";
+    const char *flags = scenario == RO || (step == 3 && scenario != STILL_RW) ||
+                        (step == 4 && scenario == STILL_RO) ? "ro" : "rw";
     FILE *f = tmpfile();
     assert(f);
-    fprintf(f, "30 1 31:4 / /mnt/data %s,nosuid - jffs2 mtd:nand-data %s\n", flags, flags);
+    fprintf(f, "30 1 31:4 / /mnt/data %s,nosuid - jffs2 mtd:nand-data %s\n",
+            flags, step == 4 && scenario == MIXED ? "ro" : flags);
     rewind(f);
     return f;
 }
@@ -30,6 +32,12 @@ static int marker(const char *path, mode_t mode)
 }
 static int remount_data(unsigned long flags)
 {
+    if (step == 3) {
+        assert(flags == (MS_REMOUNT | MS_NODEV | MS_NOSUID | MS_NOEXEC));
+        if (scenario == NO_RESTORE) { errno = EIO; return -1; }
+        step = 4;
+        return 0;
+    }
     assert(step == 2 && flags == (MS_REMOUNT | MS_RDONLY | MS_NODEV | MS_NOSUID | MS_NOEXEC));
     if (scenario == NO_REMOUNT) { errno = EBUSY; return -1; }
     step = 3;
@@ -96,12 +104,14 @@ static void check_env(const char *entry, size_t length, int expected)
 
 int main(void)
 {
-    for (scenario = READY; scenario <= STILL_RW; scenario++) {
+    for (scenario = READY; scenario <= MIXED; scenario++) {
         pid_t child = fork();
         assert(child >= 0);
         if (!child) {
             prepare_data();
             assert(step == 3);
+            restore_data();
+            assert(step == 4);
             _exit(0);
         }
         int status;

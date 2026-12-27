@@ -10,4 +10,7 @@ flock -n 7 || { echo 'Waiting for NAND lock...' >&2; flock 7; }
 if [ -d /var/run/axe-satip/started ]; then
     touch /var/run/axe-satip/shutdown || echo 'Cannot mark SAT>IP shutdown; continuing' >&2
 fi
+if [ -x /sbin/axe-rt ]; then
+    /sbin/axe-rt stop || { echo 'RT shutdown incomplete' >&2; exit 1; }
+fi
 exec /bin/axe-power "${0##*/}" "$@"

@@ -30,6 +30,7 @@ if [ -x /bin/axe-time ]; then
 fi
 echo "boot WDT: $(value /tmp/axe-boot-wdt)"
 echo "runtime WDT (startup): $(value /tmp/axe-runtime-wdt)"
+[ ! -x /sbin/axe-rt ] || /sbin/axe-rt status || :
 p=/sys/module/axe_wdt_reset/parameters
 if [ -d "$p" ]; then
     if grep -qx Y "$p/paused" 2>/dev/null; then echo 'WDT paused for NAND maintenance'; fi

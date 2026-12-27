@@ -100,6 +100,9 @@ fi
 if [ "$wd_recovery" = no ]; then
     ( /bin/axe-time cron || echo 'AXE cron setup failed' ) &
 fi
+if [ "$wd_recovery" = no ] && [ "$boot_result" = ok ] && [ "$wd_active" = no ]; then
+    /sbin/axe-rt boot || echo 'AXE RT unavailable; using host'
+fi
 [ "$wd_recovery" = yes ] || /bin/axe-hook late || echo 'AXE late hook failed, continuing'
 phase ssh-start
 ( /bin/axe-ssh || { echo "AXE SSH failed rc=$?"; phase ssh-failed; } ) &

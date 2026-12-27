@@ -835,6 +835,7 @@ int main(int argc, char **argv)
         int lock = nand_lock();
         if (lock < 0) return 2;
         if (fixing) {
+            if (!absent("/sys/module/axe_rt")) return 2;
             target = argv[2];
             pause_requested = argc == 4;
             if (!repair_ready()) return 2;

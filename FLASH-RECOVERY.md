@@ -238,7 +238,9 @@ upgrade-fw write "$slot" "$image" "$digest"
 Confirm only the intended target (`ERASE-fw1` or `ERASE-fw2`; newer builds
 require `ERASE-DEFAULT-fw1` or `ERASE-DEFAULT-fw2` for the saved default).
 Starting with build 101, confirmation queues a persistent NAND check and
-remounts data read-only before erasing. Data stays read-only until reboot.
+remounts data read-only before erasing. The updater restores writable data
+only after successful verification. If restoration fails, check `axe-data status`
+instead of repeating the flash.
 Even an interrupted update can leave a check pending. Keep power
 connected. Expect `PASS programmed and verified; no reboot`. On failure
 follow the next section. On success go to [final verification](#final-verification).

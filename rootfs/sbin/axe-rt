@@ -1,0 +1,163 @@
+#!/bin/sh
+set -eu
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin
+umask 077
+state=/var/run/axe-rt
+params=/sys/module/axe_rt/parameters
+check=/proc/axe_rt_check
+
+policy() {
+    awk '
+        /^[ \t]*AXE_RT[ \t]*=/ {
+            sub(/^[ \t]*/, ""); sub(/[ \t]*(#.*)?\r?$/, "")
+            n++
+            if ($0 == "AXE_RT=\"yes\"") mode="yes"
+            else if ($0 == "AXE_RT=\"no\"") mode="no"
+            else exit 1
+        }
+        END { if (n>1) exit 1; print n ? mode : "yes" }
+    ' /etc/axe-active.config
+}
+
+eligible() {
+    [ -e /tmp/axe-profile-ready ] && [ ! -e /var/run/axe-shutdown ] &&
+    [ ! -e /var/run/axe-nand-reboot ] && [ ! -e /mnt/axe-control/axe.safe ] &&
+    grep -Eq '^(off|stopped ok)$' /tmp/axe-boot-wdt &&
+    grep -Eq '^mtd:nand-data /mnt/data jffs2 r[ow],' /proc/mounts &&
+    grep -qx 'erases=[0-9]* markers=[0-9]* errors=0' /sys/module/axe_flex_ro/parameters/data_stats
+}
+
+running() {
+    [ -f "$state/lock" ] || return 1
+    (exec 9>"$state/lock"; ! flock -n 9)
+}
+
+report() {
+    if running; then
+        if grep -qx Y "$params/batch_ready" 2>/dev/null; then
+            echo "AXE RT active replies=$(cat "$params/batch_reads")"
+        else
+            echo 'AXE RT waiting'
+        fi
+    elif [ -d "$params" ]; then
+        echo 'AXE RT stopped; module still loaded' >&2
+        return 1
+    else
+        echo 'AXE RT stopped'
+    fi
+}
+
+supervise() {
+    trap '' HUP
+    trap 'touch "$state/stop"' INT TERM
+    trap 'rm -f "$state/ready"; rmmod axe_rt || echo "AXE RT unload failed" >&2' EXIT
+    echo check > "$check"
+    grep -q 'ready=1 .*result=PASS used=0' "$check"
+    touch "$state/ready"
+    while [ ! -e "$state/stop" ] && [ ! -e /var/run/axe-shutdown ]; do
+        read -r requested < "$params/requested"
+        if [ "$requested" != Y ]; then
+            sleep 1
+            continue
+        fi
+        eligible || exit 1
+        # The write blocks until idle cutoff or a requested drain. Never
+        # read the mutex-protected check file while a session is active.
+        busybox nice -n -15 sh -c 'echo start-rt-once > "$1"' worker "$check"
+        grep -q 'ready=1 .*result=BENCH_OK used=1 .*safe=1$' "$check"
+        [ ! -e "$state/stop" ] || break
+        echo again > "$check"
+        grep -q 'ready=1 .*result=PASS used=0' "$check"
+    done
+}
+
+stop() {
+    if running; then
+        touch "$state/stop"
+        if [ -e "$params/stopping" ]; then echo Y > "$params/stopping" || [ ! -d "$params" ]; fi
+        left=12
+        while running && [ "$left" -gt 0 ]; do sleep 1; left=$((left-1)); done
+    fi
+    ! running && [ ! -d "$params" ]
+}
+
+writer() {
+    tool=$1
+    shift
+    case "$tool" in
+        axe-nand|upgrade-fw) ;; # Native tools hold the NAND lock themselves.
+        nandwrite2|flash_erase)
+            exec 7>/var/run/axe-nand.lock
+            flock -n 7 || { echo 'NAND busy' >&2; exit 1; }
+            [ ! -e /var/run/axe-nand-reboot ] || { echo 'Reboot required' >&2; exit 1; }
+            [ ! -d /sys/module/axe_rt ] || { echo 'RT module still loaded' >&2; exit 1; } ;;
+        *) exit 2 ;;
+    esac
+    exec "/usr/libexec/$tool" "$@"
+}
+
+case "$#:${1-}" in
+    1:status) report; exit ;;
+    *:maintenance)
+        shift
+        case "${1-}:${2-}" in
+            axe-nand:repair|upgrade-fw:write|nandwrite2:*|flash_erase:*) ;;
+            *) exit 2 ;;
+        esac
+        ;;
+    1:boot|1:start|1:restart|1:stop) ;;
+    *) echo 'Usage: axe-rt start|stop|restart|status'; exit 2 ;;
+esac
+mkdir -p "$state"
+exec 8>"$state/control"
+flock -n 8 || { echo 'AXE RT control busy' >&2; exit 1; }
+rc=0
+case "$1" in
+    axe-nand|upgrade-fw|nandwrite2|flash_erase)
+        # Serialize manual changes through the entire pause and restore.
+        was_running=no
+        if running; then was_running=yes; fi
+        was_rw=no
+        if grep -q '^mtd:nand-data /mnt/data jffs2 rw,' /proc/mounts; then was_rw=yes; fi
+        stop || { echo 'Cannot stop RT; no NAND operation' >&2; exit 1; }
+        # A terminal interrupt may cancel the confirmation prompt. Wait for
+        # the writer even when it blocks signals during the erase.
+        trap ':' HUP INT TERM
+        (writer "$@") || rc=$?
+        trap - HUP INT TERM
+        [ "$was_running" = yes ] || exit "$rc"
+        [ ! -e /var/run/axe-nand-reboot ] && [ ! -e /var/run/axe-shutdown ] || exit "$rc"
+        if [ "$was_rw" = yes ]; then
+            grep -q '^mtd:nand-data /mnt/data jffs2 ro,' /proc/mounts && exit "$rc"
+        fi
+        if [ "$rc" != 0 ]; then
+            case "$1" in nandwrite2|flash_erase) exit "$rc" ;; esac
+            [ ! -e /var/run/axe-nand-stale ] || exit "$rc"
+        fi
+        echo 'Restoring AXE RT supervisor' >&2 ;;
+    stop) stop; exit ;;
+    restart) stop || exit 1 ;;
+    boot) mode=$(policy) || { echo 'Invalid AXE_RT' >&2; exit 1; }
+          [ "$mode" = yes ] || exit 0 ;;
+esac
+if running; then report; exit; fi
+exec 7>/var/run/axe-nand.lock
+flock -n 7 || exit 1
+eligible || { echo 'AXE RT unavailable in recovery or maintenance mode' >&2; exit 1; }
+exec 9>"$state/lock"
+flock -n 9 || exit 1
+rm -f "$state/stop" "$state/ready"
+modprobe libsha256
+insmod /axe_rt.ko depth=0 predictive=0
+(exec 7>&- 8>&-; supervise) </dev/null >/dev/console 2>&1 &
+pid=$!
+exec 9>&-
+left=5
+while [ ! -e "$state/ready" ]; do
+    kill -0 "$pid" 2>/dev/null || exit 1
+    [ "$left" -gt 0 ] || { touch "$state/stop"; exit 1; }
+    sleep 1
+    left=$((left-1))
+done
+report
+exit "$rc"

@@ -43,10 +43,10 @@ slink /bin/scp dropbearmulti 0777 0 0
 file /bin/axe-ssh rootfs/bin/axe-ssh 0755 0 0
 dir /mnt/data 0700 0 0
 file /axe_flex_ro.ko out/modules/axe_flex_ro.ko 0400 0 0
-file /bin/axe-nand out/userspace/bin/axe-nand 0755 0 0
+file /bin/axe-nand rootfs/sbin/axe-mtd-writer 0755 0 0
 file /bin/axe-power out/userspace/bin/axe-power 0755 0 0
 dir /sbin 0755 0 0
-file /sbin/upgrade-fw out/userspace/bin/upgrade-fw 0755 0 0
+file /sbin/upgrade-fw rootfs/sbin/axe-mtd-writer 0755 0 0
 dir /usr 0755 0 0
 dir /usr/bin 0755 0 0
 dir /usr/sbin 0755 0 0
@@ -258,6 +258,8 @@ slink /usr/bin/xz /bin/busybox 0777 0 0
 slink /usr/bin/xzcat /bin/busybox 0777 0 0
 slink /usr/sbin/arping /bin/busybox 0777 0 0
 dir /usr/libexec 0755 0 0
+file /usr/libexec/axe-nand out/userspace/bin/axe-nand 0755 0 0
+file /usr/libexec/upgrade-fw out/userspace/bin/upgrade-fw 0755 0 0
 file /usr/libexec/sftp-server out/userspace/usr/libexec/sftp-server 0755 0 0
 file /sbin/ethtool out/userspace/sbin/ethtool 0755 0 0
 slink /usr/bin/dbclient /bin/dropbearmulti 0777 0 0
@@ -291,6 +293,8 @@ file /etc/axe-lib/axe-early-wdt rootfs/bin/axe-early-wdt 0644 0 0
 file /sbin/minisatip out/userspace/sbin/minisatip 0755 0 0
 file /etc/axe-lib/axe-unicable rootfs/bin/axe-unicable 0644 0 0
 file /sbin/axe-satip rootfs/sbin/axe-satip 0755 0 0
+file /sbin/axe-rt rootfs/sbin/axe-rt 0755 0 0
+file /axe_rt.ko out/rt/axe_rt.ko 0400 0 0
 file /sbin/axe-playlist rootfs/sbin/axe-playlist 0755 0 0
 file /sbin/axe-dvb rootfs/sbin/axe-dvb 0755 0 0
 slink /bin/ping6 /bin/busybox 0777 0 0
@@ -313,4 +317,5 @@ file /usr/sbin/flash_erase rootfs/sbin/axe-mtd-writer 0755 0 0
 file /usr/libexec/flash_erase out/userspace/usr/sbin/flash_erase 0755 0 0
 dir /lib 0755 0 0
 dir /lib/firmware 0755 0 0
+file /lib/firmware/axe-rt-batch.bin out/rt/axe-rt-batch.bin 0400 0 0
 dir /lib/modules 0755 0 0
