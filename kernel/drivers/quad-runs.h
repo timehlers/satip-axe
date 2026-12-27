@@ -2,6 +2,39 @@
 struct run_stats { u32 packets, calls, fallback; };
 static struct run_stats run_stats[4];
 
+/* A single worker owns both maps. Keep the touched words across calls
+ * so a fallback midway through the feed list needs no special cleanup.
+ */
+struct pid_map {
+	u32 bits[256];
+	u8 touched[256];
+	unsigned int used;
+};
+
+static bool sparse_pid = true;
+module_param(sparse_pid, bool, 0644);
+MODULE_PARM_DESC(sparse_pid, "Clear only previously touched PID bitmap words");
+
+static void pid_map_clear(struct pid_map *m, bool sparse)
+{
+	if (!sparse) {
+		memset(m->bits, 0, sizeof(m->bits));
+		m->used = 0;
+		return;
+	}
+	while (m->used)
+		m->bits[m->touched[--m->used]] = 0;
+}
+
+static inline void pid_map_add(struct pid_map *m, u16 pid, bool sparse)
+{
+	unsigned int i = pid >> 5;
+
+	if (sparse && !m->bits[i])
+		m->touched[m->used++] = i;
+	m->bits[i] |= 1U << (pid & 31);
+}
+
 /* Section PIDs always go through the core, including overlapping DVR PIDs. */
 static void quad_runs(int a, const u8 *ts, int count)
 {
@@ -13,9 +46,10 @@ static void quad_runs(int a, const u8 *ts, int count)
 	bool ready;
 #ifdef AXE_DVR_BLOCK
 	/* Only the single XP70 worker calls quad_runs. */
-	static u32 accepted[8192 / 32];
-	static u32 sections[8192 / 32];
+	static struct pid_map accepted, sections;
 	bool mixed = false;
+	bool sparse = READ_ONCE(sparse_pid);
+	static bool previous_sparse = true;
 	struct dvb_ringbuffer *buf = &s->dev.dvr_buffer;
 	int start = 0;
 	bool wrote = false;
@@ -32,15 +66,18 @@ static void quad_runs(int a, const u8 *ts, int count)
 #ifdef AXE_DVR_BLOCK
 	if (!dvb_dmx_axe_batch_allowed())
 		goto fallback;
-	memset(accepted, 0, sizeof(accepted));
+	pid_map_clear(&accepted, sparse && previous_sparse);
+	if (sparse)
+		pid_map_clear(&sections, previous_sparse);
+	previous_sparse = sparse;
 #endif
 	list_for_each_entry(f, &d->feed_list, list_head) {
 #ifdef AXE_DVR_BLOCK
 		if (f->type == DMX_TYPE_SEC && f->pid < 0x2000) {
-			if (!mixed)
-				memset(sections, 0, sizeof(sections));
+			if (!mixed && !sparse)
+				pid_map_clear(&sections, false);
 			mixed = true;
-			sections[f->pid >> 5] |= 1U << (f->pid & 31);
+			pid_map_add(&sections, f->pid, sparse);
 			continue;
 		}
 #endif
@@ -49,7 +86,7 @@ static void quad_runs(int a, const u8 *ts, int count)
 			goto fallback;
 #ifdef AXE_DVR_BLOCK
 		if (f->feed.ts.is_filtering)
-			accepted[f->pid >> 5] |= 1U << (f->pid & 31);
+			pid_map_add(&accepted, f->pid, sparse);
 #endif
 	}
 #ifdef AXE_DVR_BLOCK
@@ -68,8 +105,8 @@ static void quad_runs(int a, const u8 *ts, int count)
 			const u8 *p = ts + i * TS_BYTES;
 			u16 pid = ((p[1] & 31) << 8) | p[2];
 
-			section = mixed && (sections[pid >> 5] & (1U << (pid & 31)));
-			if (!section && (accepted[pid >> 5] & (1U << (pid & 31))))
+			section = mixed && (sections.bits[pid >> 5] & (1U << (pid & 31)));
+			if (!section && (accepted.bits[pid >> 5] & (1U << (pid & 31))))
 				continue;
 		}
 		if (i > start) {

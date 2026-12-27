@@ -1673,10 +1673,16 @@ static bool wait_for_feed(void)
 	return false;
 }
 
+/* Rotate the first drain only; hardware channel mapping stays fixed. */
+static bool rotate_drain = true;
+module_param(rotate_drain, bool, 0644);
+MODULE_PARM_DESC(rotate_drain, "Rotate the first channel drained on each pass");
+
 static int serve(struct stfe_test *st, void __iomem *r, const dma_addr_t *bus,
 		 u8 *started_ib, struct axe_events *events)
 {
 	u32 last_event = 0;
+	unsigned int first = 0;
 	unsigned int synced_adds = 0, synced_removes = 0;
 	u8 synced_locks = 0xff;
 	u8 feeds = 0;
@@ -1695,13 +1701,16 @@ static int serve(struct stfe_test *st, void __iomem *r, const dma_addr_t *bus,
 			ret = -EIO;
 			break;
 		}
-		for (int ch = 0; ch < 4; ch++) {
+		for (int i = 0; i < 4; i++) {
+			int ch = (first + i) & 3;
+
 			if (check)
 				check_dreq(st, r, ch, bus[ch]);
 			ret = drain_channel(st, r, ch, false);
 			if (ret)
 				goto done;
 		}
+		first = READ_ONCE(rotate_drain) ? (first + 1) & 3 : 0;
 		mutex_lock(&pid_lock);
 		/* Enable once per LIVE session. Never reset a running FIFO. */
 		u8 locks = gated ? READ_ONCE(stream_locks) : 0xf;

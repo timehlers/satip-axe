@@ -26,6 +26,8 @@ struct axe_dmx {
 } streams[1];
 #define list_for_each_entry(f,h,m) for (f = *(h); f < *(h) + 5; f++)
 #define READ_ONCE(x) (x)
+#define module_param(...)
+#define MODULE_PARM_DESC(...)
 #define spin_lock(p) assert((*(p))++ == 0)
 #define spin_unlock(p) assert(--(*(p)) == 0)
 #define spin_lock_irqsave(p,f) do { (f) = 1; spin_lock(p); } while (0)
@@ -59,9 +61,24 @@ static void dvb_dmx_swfilter_packets(struct dvb_demux *d, const u8 *p, int count
 }
 #include "../kernel/drivers/quad-runs.h"
 
+static void check_maps(void)
+{
+	struct pid_map m = {0};
+	for (int i = 0; i < 8192; i++) {
+		pid_map_add(&m, i, true);
+		pid_map_add(&m, i, true);
+	}
+	assert(m.used == 256);
+	pid_map_clear(&m, true);
+	assert(!m.used);
+	for (int i = 0; i < 256; i++)
+		assert(!m.bits[i]);
+}
+
 int main(void)
 {
 	struct dvb_demux_feed *f = streams->demux.feed_list;
+	check_maps();
 	for (int i = 0; i < 5; i++) {
 		f[i].pid = (int[]){1, 1, 2, 2, 3}[i];
 		f[i].type = i < 3 ? DMX_TYPE_TS : DMX_TYPE_SEC;
@@ -74,6 +91,7 @@ int main(void)
 		shrink = mode == 2;
 		f[1].pid = mode == 3 ? 0x2000 : 1;
 		for (int seq = 0; seq < 4096; seq++) {
+			sparse_pid = (seq & 2) != 0;
 			u8 ts[6][TS_BYTES] = {0}, v[6], s[6];
 			int nv = 0, ns = 0, fast = 0;
 			for (int i = 0; i < 6; i++) {
@@ -96,5 +114,17 @@ int main(void)
 			if (mode && !shrink) assert(run_stats[0].fallback == 6);
 		}
 	}
-	puts("PASS 20480 mixed DVR/section batches: order, overlap, duplicates, fallback and resize");
+	/* A partially built map before fallback must not leak into a later batch. */
+	shrink = slow = 0;
+	for (int i = 0; i < 8; i++) {
+		u8 ts[TS_BYTES] = {0x47, 0x1f, 0xff};
+		sparse_pid = (i & 2) != 0;
+		streams->dev.dvr_buffer.space = sizeof(ts);
+		f[0].pid = i % 2 ? 1 : 8191;
+		f[1].pid = i == 2 ? 8192 : 1;
+		video = epg = 0;
+		quad_runs(0, ts, 1);
+		assert(video == (i % 2 == 0 && i != 2));
+	}
+	puts("PASS 20480 mixed batches, sparse/dense switches and PID word boundaries");
 }
