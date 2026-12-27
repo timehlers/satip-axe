@@ -1,0 +1,32 @@
+--- a/remux.h
++++ b/remux.h
+@@ -249,6 +249,22 @@
+   bool AtTsStart(void) { return index < length && (index % TS_SIZE) == 0; }
+        ///< Returns true if this payload handler is currently pointing to first byte
+        ///< of a TS packet.
++  void ScanNalTail(uint32_t &Scanner)
++  {
++    // GetByte() already handled the first byte and all TS header checks.
++    // Leave the next header and any NAL parsing to the normal path.
++    if (index >= length || (Scanner & 0xFFFFFF00) == 0x00000100)
++       return;
++    int offset = index % TS_SIZE;
++    if (!offset)
++       return;
++    int left = TS_SIZE - offset;
++    if (left > length - index)
++       left = length - index;
++    do {
++       Scanner = (Scanner << 8) | data[index++];
++       } while (--left && (Scanner & 0xFFFFFF00) != 0x00000100);
++  }
+   bool AtPayloadStart(void) { return AtTsStart() && TsPayloadStart(data + index) && TsPid(data + index) == pid; }
+        ///< Returns true if this payload handler is currently pointing to the first byte
+        ///< of a TS packet that starts a new payload.
+--- a/remux.c
++++ b/remux.c
+@@ -1503,3 +1503,4 @@
+       scanner = (scanner << 8) | GetByte(true);
++      tsPayload.ScanNalTail(scanner);
+       if ((scanner & 0xFFFFFF00) == 0x00000100) { // NAL unit start
+          uchar NalUnitType = scanner & 0x1F;

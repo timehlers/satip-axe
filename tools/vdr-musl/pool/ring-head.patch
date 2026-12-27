@@ -1,0 +1,36 @@
+--- a/ringbuffer.c
++++ b/ringbuffer.c
+@@ -308,10 +308,12 @@
+ int cRingBufferLinear::Put(const uchar *Data, int Count)
+ {
+   if (Count > 0) {
+      int Tail = tail;
+-     int rest = Size() - head;
+-     int diff = Tail - head;
++     // Only the producer advances head. Publish after both spans are complete.
++     const int Head = head.load();
++     int rest = Size() - Head;
++     int diff = Tail - Head;
+      int free = ((Tail < margin) ? rest : (diff > 0) ? diff : Size() + diff - margin) - 1;
+      if (statistics) {
+         int fill = Size() - free - 1 + Count;
+         if (fill >= Size())
+@@ -323,13 +325,13 @@
+            Count = free;
+         if (Count >= rest) {
+-           memcpy(buffer + head, Data, rest);
++           memcpy(buffer + Head, Data, rest);
+            if (Count - rest)
+               memcpy(buffer + margin, Data + rest, Count - rest);
+-           head = margin + Count - rest;
++           head.store(margin + Count - rest);
+            }
+         else {
+-           memcpy(buffer + head, Data, Count);
+-           head += Count;
++           memcpy(buffer + Head, Data, Count);
++           head.store(Head + Count);
+            }
+         }
+      else
+         Count = 0;

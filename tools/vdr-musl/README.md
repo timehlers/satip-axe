@@ -5,6 +5,16 @@ NFS package (libcap). Requires CMake, pkg-config, make, patch, curl and tar.
 
     AXE_OUT="$PWD/out/rc18/out" sh tools/build-vdr.sh
 
+For the optional AXE receiver profile use
+`VDR_POOL=yes PLUGINS=1 sh tools/build-vdr.sh`. The patches in `patches/`
+are always applied, those in `pool/` only with this profile (H.264 scan,
+ring writes, throttle and dynamic TS queues). The four-device budget is
+8 MiB per device plus 40 MiB shared in 4 MiB increments, at most 48 MiB
+per device. Each virtual ring spans 64 MiB for 32-bit counter rollover;
+unused pages are not preallocated. The default `VDR_POOL=no` restores
+the fixed 16 MiB queues.
+Flow instrumentation is confined to debug/rt22.
+
 This is a static headless build, without dynamic plugins, keyboard, OSD
 fonts or libc backtraces. The rwlock preference uses musl defaults.
 QEMU can check --version and config loading, not DVB reception.

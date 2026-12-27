@@ -1,0 +1,8 @@
+--- a/ringbuffer.c
++++ b/ringbuffer.c
+@@ -38,1 +38,1 @@
+-     dsyslog("buffer stats: %d (%d%%) used", maxFill, maxFill * 100 / (size - 1));
++     dsyslog("buffer stats: %d (%d%%) used", maxFill, int(maxFill * 100LL / (size - 1)));
+@@ -45,1 +45,1 @@
+-  int percent = Fill * 100 / (Size() - 1) / PERCENTAGEDELTA * PERCENTAGEDELTA; // clamp down to nearest quantum
++  int percent = int(Fill * 100LL / (Size() - 1)) / PERCENTAGEDELTA * PERCENTAGEDELTA;

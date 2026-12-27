@@ -1,0 +1,31 @@
+--- a/device.h
++++ b/device.h
+@@ -926,1 +926,1 @@
+-  cRingBufferLinear *ringBuffer;
++  class cPooledTS *ringBuffer;
+--- a/device.c
++++ b/device.c
+@@ -2041,1 +2041,2 @@
++#include "ts-vdr.h"
+ cTSBuffer::cTSBuffer(int File, int Size, int DeviceNumber)
+@@ -2047,1 +2048,8 @@
+-  ringBuffer = new cRingBufferLinear(Size, TS_SIZE, true, "TS");
++  ringBuffer = new cPooledTS(DeviceNumber);
++  if (!ringBuffer->Valid()) {
++     esyslog("ERROR: AXE POOL device=%d mapping failed", DeviceNumber);
++     delete ringBuffer;
++     ringBuffer = NULL;
++     return;
++     }
++  isyslog("AXE POOL device=%d base=8 max=48 budget=72 MiB", DeviceNumber);
+@@ -2066,2 +2074,3 @@
+      while (Running()) {
++           if (!ringBuffer->Maintain()) break;
+            if (firstRead || Poller.Poll(100)) {
+@@ -2091,4 +2100,6 @@
+ uchar *cTSBuffer::Get(int *Available, bool CheckAvailable)
+ {
++  if (!ringBuffer)
++     return NULL;
+   int Count = 0;
+   if (delivered) {

@@ -48,9 +48,16 @@ fi
 set -- "$out"/pkg/nfs.*/libcap-*/libcap
 cap=$1
 cat "$root"/tools/vdr-musl/patches/*.patch > vdr-series.patch
+case ${VDR_POOL:-no} in
+    yes) cat "$root"/tools/vdr-musl/pool/*.patch >> vdr-series.patch ;;
+    no) ;;
+    *) echo "VDR_POOL must be yes or no" >&2; exit 2 ;;
+esac
 if ! cmp -s vdr-series.patch vdr-2.8.4/.axe-patch; then
     set -- vdr-2.8.4/vdr.c vdr-2.8.4/i18n.c vdr-2.8.4/remux.h \
-        vdr-2.8.4/remux.c vdr-2.8.4/recorder.c vdr-2.8.4/dvbdevice.c
+        vdr-2.8.4/remux.c vdr-2.8.4/recorder.c vdr-2.8.4/dvbdevice.c \
+        vdr-2.8.4/device.c vdr-2.8.4/device.h vdr-2.8.4/ringbuffer.c
+    rm -f vdr-2.8.4/.axe-patch
     tar xf 2.8.4 "$@"
     patch --fuzz=0 -d vdr-2.8.4 -p1 < vdr-series.patch
     cp vdr-series.patch vdr-2.8.4/.axe-patch

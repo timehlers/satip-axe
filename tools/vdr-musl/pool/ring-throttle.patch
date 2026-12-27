@@ -1,0 +1,16 @@
+--- a/ringbuffer.c
++++ b/ringbuffer.c
+@@ -55,9 +55,11 @@
+         }
+      }
+   if (ioThrottle) {
+-     if (percent >= IOTHROTTLEHIGH)
++     // Only the producer updates this buffer's private throttle.
++     // Leave global accounting and locking to the state transitions.
++     if (percent >= IOTHROTTLEHIGH && !ioThrottle->Active())
+         ioThrottle->Activate();
+-     else if (percent < IOTHROTTLELOW)
++     else if (percent < IOTHROTTLELOW && ioThrottle->Active())
+         ioThrottle->Release();
+      }
+ }
