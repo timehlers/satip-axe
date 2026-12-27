@@ -60,7 +60,21 @@ out/pkg/tools.done: configs/dropbear.h
 out/pkg/minisatip.done: patches/minisatip-pid-lookup.patch patches/minisatip-stream-batching.patch patches/minisatip-pmt-index.patch patches/minisatip-axe-standby.patch
 out/pkg/minisatip.done: patches/minisatip-axe-sources.patch
 out/pkg/minisatip.done: out/pkg/libdvbcsa.done
-out/pkg/libdvbcsa.done: patches/libdvbcsa-1.2.0-mr18.patch
+out/pkg/libdvbcsa.done: patches/libdvbcsa-1.2.0-mr18.patch $(wildcard packages/rt/*)
+
+# Separate test package for running the client on a lab kernel without flashing.
+.PHONY: rt-minisatip
+rt-minisatip: out/pkg/rt-minisatip.done
+	mkdir -p out/rt-minisatip
+	cp out/rt-userspace/sbin/minisatip out/pkg/rt-libdvbcsa/bin/rt-check out/rt-minisatip/
+	cd out/rt-minisatip && sha256sum minisatip rt-check > SHA256SUMS
+	cd out && tar czf rt-minisatip.tar.gz rt-minisatip
+out/pkg/rt-minisatip.done: out/pkg/rt-libdvbcsa.done packages/minisatip.sh packages/build.sh $(wildcard patches/minisatip*.patch) | toolchain
+	sh packages/build.sh rt-minisatip
+	touch $@
+out/pkg/rt-libdvbcsa.done: packages/libdvbcsa.sh packages/build.sh patches/libdvbcsa-1.2.0-mr18.patch $(wildcard packages/rt/*) | toolchain
+	sh packages/build.sh rt-libdvbcsa
+	touch $@
 out/pkg/nfs.done: patches/nfs-utils-musl.patch
 
 out/userspace/bin/axe-nand: tools/target/nand-maintenance.h

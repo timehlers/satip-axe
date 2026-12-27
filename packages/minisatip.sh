@@ -1,8 +1,8 @@
 prefix=$work/prefix
 # libdvbcsa comes from packages/libdvbcsa.sh (shared with the VDR dvbapi plugin).
-test -s "$root/out/pkg/libdvbcsa/lib/libdvbcsa.a" || { echo "Build libdvbcsa first" >&2; exit 1; }
+test -s "$csa/lib/libdvbcsa.a" || { echo "Build libdvbcsa first" >&2; exit 1; }
 mkdir -p "$prefix"
-cp -R "$root/out/pkg/libdvbcsa/." "$prefix/"
+cp -R "$csa/." "$prefix/"
 checkout srt https://github.com/Haivision/srt.git 899348d8318eb9a3c5a5b6ec43c4a1114288773a
 cmake -S srt -B transport -DCMAKE_SYSTEM_NAME=Linux -DCMAKE_SYSTEM_PROCESSOR=sh4 \
     -DCMAKE_C_COMPILER=sh4-linux-gcc -DCMAKE_CXX_COMPILER=sh4-linux-g++ \
@@ -20,6 +20,10 @@ cmake -S minisatip -B build -DCMAKE_SYSTEM_NAME=Linux -DCMAKE_SYSTEM_PROCESSOR=s
     -DCMAKE_BUILD_TYPE=MinSizeRel -DCMAKE_PREFIX_PATH="$prefix" -DCMAKE_CXX_FLAGS="-I$prefix/include" -DSTATIC=ON -DLINUXDVB=ON -DSRT=ON \
     -DDVBCA=OFF -DDVBCSA=ON -DNETCVCLIENT=OFF -DCXX23=OFF -DBUILD_TESTING=OFF
 cmake --build build -j "$jobs" --target minisatip
+if [ "$1" = rt-minisatip ]; then
+    sh4-linux-nm build/minisatip | grep ' T axe_host_decrypt$'
+    sh4-linux-nm build/minisatip | grep ' T dvbcsa_bs_decrypt$'
+fi
 sh4-linux-strip -o "$dest/sbin/minisatip" build/minisatip
 mkdir -p "$dest/usr/share/minisatip/html"
 cp minisatip/html/* "$dest/usr/share/minisatip/html/"

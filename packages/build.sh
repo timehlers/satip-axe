@@ -3,6 +3,14 @@ set -eu
 root=$PWD
 dl=$root/out/downloads
 dest=$root/out/userspace
+package=$1
+csa=$root/out/pkg/libdvbcsa
+case "$package" in
+    rt-libdvbcsa|rt-minisatip)
+        package=${package#rt-}
+        dest=$root/out/rt-userspace
+        csa=$root/out/pkg/rt-libdvbcsa ;;
+esac
 mkdir -p "$dl" "$dest/bin" "$dest/sbin" "$dest/usr/sbin" "$dest/usr/bin" "$dest/usr/libexec" out/pkg
 jobs=${JOBS:-4}
 work=$(mktemp -d "$root/out/pkg/$1.XXXXXX")
@@ -38,4 +46,4 @@ checkout() {
     git clone --no-checkout "$repo" "$1"
     git -C "$1" checkout --detach "$3"
 }
-. "$root/packages/$1.sh"
+. "$root/packages/$package.sh"

@@ -5,7 +5,6 @@
 # faster bitslice engine, ICAM kept). On the STi7108 this decrypts about 76 %
 # more packets per second than plain 1.2.0. -fno-tree-vectorize: GCC 14
 # vectorises the bitslice loops at -O3 although SH4 has no vector unit.
-csa=$root/out/pkg/libdvbcsa
 checkout libdvbcsa https://code.videolan.org/videolan/libdvbcsa.git 8400cb726f8cd60d525c973cd5a196af1d9f7268
 patch -d libdvbcsa -p1 -F0 < "$root/patches/libdvbcsa-1.2.0-mr18.patch"
 cd libdvbcsa
@@ -15,3 +14,4 @@ CFLAGS=-fno-tree-vectorize ./configure --host=sh4-linux --prefix="$csa" --disabl
 make -j"$jobs"
 rm -rf "$csa"
 make install
+. "$root/packages/rt/build.sh"
