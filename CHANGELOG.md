@@ -2,6 +2,20 @@
 
 This change log will be updated whenever a new official release is made
 
+## Build 102 (candidate)
+
+* Use the second SH4 core on the STx7108 for on-demand DVB-CSA batch
+  processing. Linux stays on the host core. The asynchronous libdvbcsa
+  queue falls back to the host when the RT service is unavailable or busy.
+  Set `AXE_RT="no"` to disable autostart. The 4 MiB reservation remains.
+* Reduce repeated PID lookups and HTTP output overhead in minisatip.
+  Share temporary DVR buffer capacity between adapters and report
+  buffer pressure and ticket counters in `axe-report`.
+* Keep early serial boot messages and reduce console logging to level 4
+  after network setup, before DVB and RT startup. Keep the recovery shell.
+* Four high-rate streams can still fall behind or lose packets. VDR is
+  a separate experimental build, not part of the firmware images.
+
 ## Build 101
 
 * Read CFGVER 1 through 14 and recognizable unversioned configurations

@@ -295,8 +295,8 @@ No Docker, STLinux installation, root privileges or previous build is required.
 
 ```sh
 make -j4 dist
-(cd out && sha256sum -c satip-axe-101-nand.fw.sha256)
-python3 tools/check_image.py out/satip-axe-101-nand.fw
+(cd out && sha256sum -c satip-axe-102-nand.fw.sha256)
+python3 tools/check_image.py out/satip-axe-102-nand.fw
 ```
 
 The build uses an existing `sh4-linux-gcc` and `sh4-linux-g++` on PATH
@@ -305,13 +305,13 @@ SHA256 before extraction and installs it locally under `out/`. This
 requires an x86-64 Linux host and the `file` utility. Run `make toolchain`
 to prepare it separately. The archive is cached in `out/downloads/`.
 
-Set the firmware build number in [VERSION](VERSION) only (e.g. `101` or
-`101-rc1`). The numeric part is the stage; the complete version identifies
+Set the firmware build number in [VERSION](VERSION) only (e.g. `102` or
+`102-rc1`). The numeric part is the stage; the complete version identifies
 the archives, uImage headers and DVB module. Run `make test-archive` for
-the matching host tests in `out/axe-101-tests.zip` (example for build 101).
+the matching host tests in `out/axe-102-tests.zip` (example for build 102).
 
-`make dist` builds two public archives sequentially: `out/satip-axe-101-usb.zip`
-for RAM boot and `out/satip-axe-101-nand.zip` for the manual updater.
+`make dist` builds two public archives sequentially: `out/satip-axe-102-usb.zip`
+for RAM boot and `out/satip-axe-102-nand.zip` for the manual updater.
 It excludes personalized keys and RAM rehearsal flags. The NAND ZIP contains
 the image, SHA256 checksums and five [U-Boot flash scripts](FLASH-RECOVERY.md#direct-u-boot-install).
 Prefer `flash-inactive-fw1.scr` or `flash-inactive-fw2.scr` to protect the
@@ -388,7 +388,7 @@ After reboot check for `armed=Y runtime=Y` and increasing pings in two
 startup is not the same as a deliberately disabled watchdog.
 
 For supervised USB tests only, `make usb USB_WDT=1` creates a separate
-`satip-axe-101-usb-wdt.zip`. Use the USB instructions below with this
+`satip-axe-102-usb-wdt.zip`. Use the USB instructions below with this
 archive and its matching filenames. On a successful configured boot it
 overrides WATCHDOG_RUNTIME even if set to no. Check `axe-status` for
 increasing pings. A stalled feeder may reset the box after about 86 s;
@@ -434,9 +434,9 @@ stick with an MBR partition table and one FAT32 partition. In our experience,
 sticks and larger USB 2.0 sticks even when Linux mounts them normally.
 Making the partition smaller may not help. This also applies to USB flashing.
 
-Run `make usb`. Extract `out/satip-axe-101-usb.zip` at the root of
+Run `make usb`. Extract `out/satip-axe-102-usb.zip` at the root of
 the first partition of a separate empty FAT32 stick. Keep the filenames
-`satip-axe-101-usb.fw`, `idl4k.scr` and `SHA256SUMS` unchanged.
+`satip-axe-102-usb.fw`, `idl4k.scr` and `SHA256SUMS` unchanged.
 Verify with `sha256sum -c SHA256SUMS` from the stick. Do not add the NAND image.
 On IDL4K units configured to run updatefw before booting NAND, cold boot
 with the stick in USB0. The script loads the test kernel into RAM, without
@@ -460,7 +460,7 @@ cat /sys/module/idl4k_nim/version
 axe-status
 ```
 
-For build 101 expect `101` and `101-21504`. A warm reboot can
+For build 102 expect `102` and `102-21504`. A warm reboot can
 miss USB and start NAND instead. If the marker is missing, stop; do
 not start maintenance. After a clean shutdown, retry a cold USB boot.
 

@@ -1,7 +1,19 @@
 # IDL4K Linux 6.12 release gates
 
-Build 100 is pending hardware acceptance. Recheck all hardware
+Build 102 is pending hardware acceptance. Recheck all hardware
 gates on the final image, including a cold boot and restart without TTL.
+
+## Build 102
+
+- [ ] Confirm standard USB and NAND boot, early serial output and
+  `/proc/sys/kernel/printk` = `4 4 1 4` after network setup. Verify the
+  recovery shell and check for serial stalls during retunes.
+- [ ] Verify on-demand RT startup, ticket progress under load, idle
+  rearm, host fallback, opt-out, watchdog and NAND maintenance.
+- [ ] Measure idle and load power with the standard firmware.
+- [ ] Check tuner standby and DVR buffer release after closing streams.
+  Compare continuity and latency at matched input rates. A peak PCR
+  lag of 1 s or more fails the live target even without packet loss.
 
 ## After build 100
 
