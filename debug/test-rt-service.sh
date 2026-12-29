@@ -20,6 +20,7 @@ export t
 cat > "$t/mock" <<'EOF'
 modprobe() { test "$1" = libsha256; }
 insmod() {
+    test "$*" = "/axe_rt.ko depth=0 predictive=0 submit_wake=1" || exit 1
     mkdir -p "$params"
     echo N > "$params/stopping"
     echo N > "$params/requested"
@@ -29,7 +30,7 @@ insmod() {
 rmmod() { rm -rf "$params"; }
 reset_check() { echo 'ready=1 result=PASS used=0' > "$check"; }
 busybox() {
-    test "$1" = nice
+    test "$1 $2 $3" = "nice -n -10" || exit 1
     echo N > "$params/requested"
     echo Y > "$params/batch_ready"
     while ! grep -qx Y "$params/stopping" && [ ! -e "$t/idle" ]; do sleep 0.1; done

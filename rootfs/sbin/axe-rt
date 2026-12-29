@@ -63,7 +63,7 @@ supervise() {
         eligible || exit 1
         # The write blocks until idle cutoff or a requested drain. Never
         # read the mutex-protected check file while a session is active.
-        busybox nice -n -15 sh -c 'echo start-rt-once > "$1"' worker "$check"
+        busybox nice -n -10 sh -c 'echo start-rt-once > "$1"' worker "$check"
         grep -q 'ready=1 .*result=BENCH_OK used=1 .*safe=1$' "$check"
         [ ! -e "$state/stop" ] || break
         echo again > "$check"
@@ -148,7 +148,7 @@ exec 9>"$state/lock"
 flock -n 9 || exit 1
 rm -f "$state/stop" "$state/ready"
 modprobe libsha256
-insmod /axe_rt.ko depth=0 predictive=0
+insmod /axe_rt.ko depth=0 predictive=0 submit_wake=1
 (exec 7>&- 8>&-; supervise) </dev/null >/dev/console 2>&1 &
 pid=$!
 exec 9>&-
