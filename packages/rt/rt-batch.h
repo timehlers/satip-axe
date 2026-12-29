@@ -2,6 +2,7 @@
 /* Private ABI v1: local MR18 uint32 schedule, 32 lengths and 32 slots. */
 #define AXE_BATCH_BYTES 6400
 #include <sys/ioctl.h>
+#include "ticket-abi.h"
 #define AXE_CALL _IOWR('X', 1, unsigned char[AXE_BATCH_BYTES])
 #define AXE_BATCH_NODE "axe_rt_batch_v1"
 #ifndef __KERNEL__

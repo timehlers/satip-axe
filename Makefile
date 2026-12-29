@@ -67,7 +67,8 @@ out/pkg/libdvbcsa.done: patches/libdvbcsa-1.2.0-mr18.patch $(wildcard packages/r
 rt-minisatip: out/pkg/rt-minisatip.done
 	mkdir -p out/rt-minisatip
 	cp out/rt-userspace/sbin/minisatip out/pkg/rt-libdvbcsa/bin/rt-check out/rt-minisatip/
-	cd out/rt-minisatip && sha256sum minisatip rt-check > SHA256SUMS
+	cp out/pkg/rt-libdvbcsa/bin/queue-check out/rt-minisatip/
+	cd out/rt-minisatip && sha256sum minisatip rt-check queue-check > SHA256SUMS
 	cd out && tar czf rt-minisatip.tar.gz rt-minisatip
 out/pkg/rt-minisatip.done: out/pkg/rt-libdvbcsa.done packages/minisatip.sh packages/build.sh $(wildcard patches/minisatip*.patch) | toolchain
 	sh packages/build.sh rt-minisatip
