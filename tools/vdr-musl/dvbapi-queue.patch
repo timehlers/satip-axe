@@ -1,0 +1,100 @@
+--- a/DeCSA.h
++++ b/DeCSA.h
+@@ -27,5 +27,6 @@
+ #ifdef LIBDVBCSA
+ extern "C" {
+-#include <dvbcsa/dvbcsa.h>
++#include <dvbcsa/dvbcsa.h>
++#include <dvbcsa/dvbcsa_queue.h>
+ }
+ #else
+@@ -100,5 +101,6 @@
+   bool GetActiveParity(int pid, int& aparity, int& aparity2);
+ #else
+-  void Decrypt_batch(bool odd, struct dvbcsa_bs_batch_s *batch);
++  void Decrypt_batch(bool odd, struct dvbcsa_bs_batch_s *batch, int count,
++                     dvbcsa_bs_queue_t *queue);
+ #endif
+ 
+@@ -147,5 +149,6 @@
+   unsigned char **rangenew;
+ #else
+-  int cs;
++  dvbcsa_bs_queue_t *queue;
++  int cs;
+   struct dvbcsa_bs_batch_s *cs_tsbbatch_even;
+   struct dvbcsa_bs_batch_s *cs_tsbbatch_odd;
+--- a/DeCSA.cpp
++++ b/DeCSA.cpp
+@@ -490,9 +490,26 @@
+ 
+ #ifdef LIBDVBCSA
+-void DeCSAKey::Decrypt_batch(bool odd, struct dvbcsa_bs_batch_s *batch)
+-{
+-  // under the lock: the socket thread may set a new control word meanwhile
+-  cMutexLock lock(&mutexKEY);
+-  dvbcsa_bs_decrypt(odd ? cs_key_odd : cs_key_even, batch, 184);
++void DeCSAKey::Decrypt_batch(bool odd, struct dvbcsa_bs_batch_s *batch, int count,
++                             dvbcsa_bs_queue_t *queue)
++{
++  {
++    cMutexLock lock(&mutexKEY);
++    const auto *key = odd ? cs_key_odd : cs_key_even;
++    if (queue)
++      dvbcsa_bs_queue_set_key(queue, key);
++  }
++  if (!queue || dvbcsa_bs_queue_submit_many(queue, batch, count)) {
++    // Nothing was accepted. Never pass an oversized batch to the old API.
++    cMutexLock lock(&mutexKEY);
++    while (count > 0) {
++      int n = count < int(dvbcsa_bs_batch_size()) ? count : int(dvbcsa_bs_batch_size());
++      auto *next = batch[n].data;
++      batch[n].data = NULL;
++      dvbcsa_bs_decrypt(odd ? cs_key_odd : cs_key_even, batch, 184);
++      batch[n].data = next;
++      count -= n;
++      batch += n;
++    }
++  }
+ }
+ #endif
+@@ -525,5 +542,6 @@
+   rangenew = MALLOC(unsigned char *, (csnew * 2 + 5));
+ #else
+-  cs = dvbcsa_bs_batch_size();
++  queue = NULL;
++  cs = 3 * dvbcsa_bs_batch_size();
+   cs_tsbbatch_even = reinterpret_cast<dvbcsa_bs_batch_s *>(malloc((cs + 1) * sizeof(struct dvbcsa_bs_batch_s)));
+   cs_tsbbatch_odd = reinterpret_cast<dvbcsa_bs_batch_s *>(malloc((cs + 1) * sizeof(struct dvbcsa_bs_batch_s)));
+@@ -538,5 +556,6 @@
+   free(rangenew);
+ #else
+-  free(cs_tsbbatch_even);
++  dvbcsa_bs_queue_free(queue);
++  free(cs_tsbbatch_even);
+   free(cs_tsbbatch_odd);
+ #endif
+@@ -1369,5 +1388,7 @@
+   if (currIdx >= 0 && wantsparity > 0 && parent->GetKeyStruct(currIdx) )
+   {
+-    if (cs_fill_even)
++    if (!queue)
++      queue = dvbcsa_bs_queue_alloc();
++    if (cs_fill_even)
+     {
+       cs_tsbbatch_even[cs_fill_even].data = NULL;
+@@ -1374,3 +1395,3 @@
+-      parent->DeCSAKeyArray[currIdx].Decrypt_batch(false, cs_tsbbatch_even);
++      parent->DeCSAKeyArray[currIdx].Decrypt_batch(false, cs_tsbbatch_even, cs_fill_even, queue);
+     }
+     if (cs_fill_odd)
+@@ -1377,6 +1398,7 @@
+     {
+       cs_tsbbatch_odd[cs_fill_odd].data = NULL;
+-      parent->DeCSAKeyArray[currIdx].Decrypt_batch(true, cs_tsbbatch_odd);
+-    }
++      parent->DeCSAKeyArray[currIdx].Decrypt_batch(true, cs_tsbbatch_odd, cs_fill_odd, queue);
++    }
++    dvbcsa_bs_queue_flush(queue);
+     return true;
+   }

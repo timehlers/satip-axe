@@ -25,7 +25,9 @@ For private testing only. Do not include the binary in firmware releases.
 Run `PLUGINS=1 sh tools/build-vdr.sh` after the firmware build. This
 requires Git, the firmware libdvbcsa build (`out/pkg/libdvbcsa`, from
 `packages/libdvbcsa.sh`) and network access on first use. The dvbapi
-plugin is built with ICAM support (`LIBDVBCSA_NEW`).
+plugin is built with ICAM support (`LIBDVBCSA_NEW`). The AXE build applies
+`dvbapi-queue.patch` to the pinned plugin, not to VDR core. Rebuild the
+static library before relinking. See [queue tests](../../packages/rt/README.md).
 Extract `out/axe-vdr-2.8.4-plugins-sh4.tar.gz` separately. Use only
 `sh run-3.sh --check` and `sh run-3.sh` in the new directory. The first
 command should list both static plugins. It does not test reception.

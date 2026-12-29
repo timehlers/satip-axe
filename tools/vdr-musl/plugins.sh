@@ -11,6 +11,10 @@ checkout streamdev vdr-projects/vdr-plugin-streamdev f1e0353267fa519a13a148b895b
 checkout dvbapi manio/vdr-plugin-dvbapi 52ed8b060d77bd359d84b46f6b8904f17eb24924
 csa=$out/pkg/libdvbcsa/lib/libdvbcsa.a
 test -s "$csa" || { echo "Build libdvbcsa first (make out/pkg/libdvbcsa.done)" >&2; exit 1; }
+test -s "$(dirname "$csa")/../include/dvbcsa/dvbcsa_queue.h" || {
+    echo "Rebuild libdvbcsa for the AXE queue API" >&2; exit 1
+}
+patch -F0 -d "$obj/dvbapi" -p1 < "$root/tools/vdr-musl/dvbapi-queue.patch"
 ln -s "$PWD/vdr-2.8.4" "$obj/vdr"
 cp vdr-2.8.4/plugin.c "$obj/"
 patch -d "$obj" -p1 < "$root/tools/vdr-musl/static.patch"
