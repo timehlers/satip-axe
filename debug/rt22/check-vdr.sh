@@ -28,3 +28,5 @@ g++ -O2 -I. "$lab/test-ring-head.cpp" -o test-ring
 ./test-ring
 g++ -O2 -Wall -Werror -pthread -I"$musl" "$lab/test-ts-pool.cpp" -o test-pool
 ./test-pool
+g++ -O2 -Wall -Werror -pthread -I"$musl" "$lab/test-ts-wake.cpp" -o test-wake
+./test-wake

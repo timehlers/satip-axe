@@ -3,6 +3,8 @@ static TsPool tsPool;
 
 class cPooledTS : public cRingBuffer {
   TsWindow window;
+  cCondWait space;
+  std::atomic<int> waiting{0};
   int device;
   void Clear() override {} // private TS queue is destroyed on retune
   void Report(int old) {
@@ -29,7 +31,11 @@ public:
     uchar *p=window.reserve(n);
     Report(old);
     if (!n) {
-      WaitForPut();
+      // Arm before rechecking the consumer tail. Signal is sticky even
+      // when Del runs between the recheck and Wait.
+      waiting.store(1);
+      if (Available() >= window.size()) space.Wait(100);
+      waiting.store(0);
       errno=EAGAIN;
       return -1;
     }
@@ -49,6 +55,6 @@ public:
   }
   void Del(int count) {
     window.del(count);
-    EnablePut();
+    if (count > 0 && waiting.load() && waiting.exchange(0)) space.Signal();
   }
 };
