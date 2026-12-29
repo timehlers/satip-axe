@@ -10,6 +10,7 @@ export PATH="$out/sh-sh4--musl--stable-2025.08-1/bin:$PATH"
 . ./csa-source.sh
 work=$(mktemp -d "$out/assist.XXXXXX")
 cp -r module *.h "$work/"
+cp ../../packages/rt/ticket-abi.h "$work/"
 cd "$work"
 mkdir out rt-assist
 cc -std=c99 -O2 -Wall -Werror "$lab/admission-test.c" -o admission-test

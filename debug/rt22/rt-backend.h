@@ -387,8 +387,10 @@ static int user_release(struct inode *inode, struct file *file)
 {
 #ifdef AXE_RESIDENT
 	mutex_lock(&job_lock);
-	if (file == owner && !packet_bytes)
+	if (file == owner && !packet_bytes) {
+		discard_tickets();
 		owner = NULL;
+	}
 	mutex_unlock(&job_lock);
 #else
 	atomic_set(&client, 2);
@@ -736,7 +738,7 @@ static enum outcome rt_exchange(void)
 #endif
 #ifdef AXE_DIRECT_IN
 	/* Initialize before the first ioctl can write the input payload. */
-	BUILD_BUG_ON(ARRAY_SIZE(slots) > RING_SLOTS);
+	BUILD_BUG_ON(AXE_JOB_LIMIT > RING_SLOTS);
 	mutex_lock(&job_lock);
 	input_seq = 1;
 #ifdef AXE_RETURN_TRACE
