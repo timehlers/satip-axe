@@ -30,9 +30,11 @@ for m in idl4k_nim stv0900; do
     echo "$m=$(value /sys/module/$m/version) src=$(value /sys/module/$m/srcversion)"
 done
 echo "known_dvbs2=$(value /sys/module/stv0900/parameters/known_dvbs2) tainted=$(value /proc/sys/kernel/tainted)"
-for m in idl4k_nim axe_wdt_reset axe_flex_ro; do
+echo "printk=$(cat /proc/sys/kernel/printk 2>/dev/null || echo unknown) ignore_loglevel=$(value /sys/module/printk/parameters/ignore_loglevel)"
+for m in idl4k_nim axe_rt axe_wdt_reset axe_flex_ro; do
     case "$m" in
-        idl4k_nim) set -- bamp_db idle_pm dma_cc ;;
+        idl4k_nim) set -- bamp_db idle_pm dma_cc sparse_pid rotate_drain extra_ring ;;
+        axe_rt) set -- depth predictive submit_wake ticket_credits reply_credit ticket_last ;;
         axe_wdt_reset) set -- armed runtime pings ;;
         axe_flex_ro) set -- data_rw all_rw verified_pages data_stats nand_info ;;
     esac

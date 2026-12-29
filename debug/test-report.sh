@@ -5,13 +5,19 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 # Standalone BusyBox ash may select applets before PATH. Bind fixtures
 # explicitly so the test never reads the host kernel or service logs.
-sed -e "s|/proc/|$tmp/proc/|g;s|/sys/|$tmp/sys/|g" \
+sed -e "s|/proc/|$tmp/proc/|g;s|/sys/module/|$tmp/sys/module/|g;s|/sys/class/|$tmp/sys/class/|g" \
     -e "s|(dmesg |($tmp/dmesg |;s|(logread |($tmp/logread |" \
     -e "s|pidof minisatip|$tmp/pidof minisatip|g;s|sleep 2|$tmp/sleep 2|" \
     -e "s|/bin/axe-nand-health|$tmp/axe-nand-health|g" rootfs/sbin/axe-report > "$tmp/report"
 cd "$tmp"
 mkdir -p proc/123 proc/net proc/sys/kernel
 mkdir -p sys/module/idl4k_nim/parameters
+mkdir -p sys/module/axe_rt/parameters sys/module/printk/parameters
+echo '4 4 1 4' > proc/sys/kernel/printk
+echo N > sys/module/printk/parameters/ignore_loglevel
+echo Y > sys/module/idl4k_nim/parameters/extra_ring
+echo Y > sys/module/axe_rt/parameters/submit_wake
+echo 768 > sys/module/axe_rt/parameters/ticket_last
 echo 0 > sys/module/idl4k_nim/parameters/bamp_db
 echo Y > sys/module/idl4k_nim/parameters/idle_pm
 echo N > sys/module/idl4k_nim/parameters/dma_cc
@@ -30,6 +36,10 @@ printf '%s\n' '#!/bin/sh' 'echo "<5>AXE SEC switch adapter=1 type=committed port
     'echo "AXE idle rx=2 park=1 mask=c private"' > dmesg
 chmod +x sleep logread dmesg pidof
 sh report > result
+grep -qx 'printk=4 4 1 4 ignore_loglevel=N' result
+grep -qx 'idl4k_nim extra_ring=Y' result
+grep -qx 'axe_rt submit_wake=Y' result
+grep -qx 'axe_rt ticket_last=768' result
 grep -q 'axe_live unavailable' result
 grep -qx 'idl4k_nim bamp_db=0' result
 grep -qx 'idl4k_nim idle_pm=Y' result
