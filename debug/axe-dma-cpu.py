@@ -15,30 +15,53 @@ HERE = Path(__file__).resolve().parent
 HOST = "192.168.1.3"
 SUITE = runpy.run_path(str(HERE / "axe-acceptance.py"))
 PARAM = "/sys/module/idl4k_nim/parameters/dma_cc"
-STATS = """
-grep '^cpu ' /proc/stat
-awk '$2=="(axe-dvb-xp70)" || $2=="(minisatip)" {print $2,$1,$14,$15}' /proc/[0-9]*/stat 2>/dev/null || :
+DMA_STATS = """
+rotate=/sys/module/idl4k_nim/parameters/rotate_drain
+if test -r "$rotate"; then echo "rotate_drain=$(cat "$rotate")"; fi
 cat /proc/axe_flow
 """
+# A PID may disappear after glob expansion. Skip that file, not the rest
+# of the process list (BusyBox awk exits on an unreadable input file).
+STATS = r"""
+grep '^cpu ' /proc/stat
+for f in /proc/[0-9]*/stat; do
+    IFS= read -r row < "$f" || continue
+    printf '%s\n' "$row"
+done 2>/dev/null | awk '$2=="(axe-dvb-xp70)" || $2=="(minisatip)" {print $2,$1,$14,$15}'
+""" + DMA_STATS
 
 
-def snapshot(raw, mode):
-    rows = [line.split() for line in raw.splitlines()]
-    cpu = next(row for row in rows if row[0] == "cpu")
-    ticks = list(map(int, cpu[1:9]))
-    result = dict(total=sum(ticks), idle=ticks[3]+ticks[4])
-    for name in ("axe-dvb-xp70", "minisatip"):
-        row, = [r for r in rows if r[0] == f"({name})"]
-        result[name] = int(row[2])+int(row[3])
-        result[name+"_pid"] = int(row[1])
-    flow = [dict(p.split("=") for p in r) for r in rows if r[0].startswith("adapter=")]
+def dma_snapshot(raw, mode):
+    result = {}
+    flow = [dict(p.split("=") for p in line.split())
+            for line in raw.splitlines() if line.startswith("adapter=")]
     if {r["adapter"] for r in flow} != set("0123") or len(flow) != 4:
         raise ValueError("missing adapter")
     for r in flow:
-        if int(r["dma_cc"]) != int(mode == "Y"):
+        if r.get("dma_cc") != ("1" if mode == "Y" else "0"):
             raise ValueError("unexpected dma_cc")
         for key in ("fast", "fallback", "cc_packets", "cc_start_gaps", "cc_gaps", "cc_headers"):
+            if key not in r:
+                raise ValueError(f"adapter {r['adapter']}: missing {key}")
             result[key+r["adapter"]] = int(r[key])
+    return result
+
+
+def snapshot(raw, mode):
+    result = dma_snapshot(raw, mode)
+    rows = [line.split() for line in raw.splitlines() if line.strip()]
+    cpu = next((row for row in rows if row[0] == "cpu"), [])
+    if len(cpu) < 9:
+        raise ValueError("missing or incomplete /proc/stat CPU counters")
+    ticks = list(map(int, cpu[1:9]))
+    result.update(total=sum(ticks), idle=ticks[3]+ticks[4])
+    for name in ("axe-dvb-xp70", "minisatip"):
+        matches = [r for r in rows if r[0] == f"({name})"]
+        if len(matches) != 1 or len(matches[0]) != 4:
+            raise ValueError(f"expected one CPU sample for {name}, got {matches!r}")
+        row = matches[0]
+        result[name] = int(row[2])+int(row[3])
+        result[name+"_pid"] = int(row[1])
     return result
 
 
@@ -63,12 +86,12 @@ def startup(suite, out):
     suite.phase = "four-stream startup"
     try:
         suite.remote(f"echo Y > {PARAM}")
-        before = snapshot(suite.remote(STATS), "Y")
+        before = dma_snapshot(suite.remote(DMA_STATS), "Y")
         suite.sample()
         run = subprocess.run(
             ["python3", "-u", str(HERE/"axe-direct-quad.py"), HOST, "--soak", "30"],
             env=dict(os.environ, AXE_EVIDENCE=str(out)), timeout=120)
-        after = snapshot(suite.remote(STATS), "Y")
+        after = dma_snapshot(suite.remote(DMA_STATS), "Y")
         for i in "0123":
             delta = {k: (after[k+i]-before[k+i]) % (1 << 32)
                      for k in ("cc_packets", "cc_start_gaps", "cc_gaps", "cc_headers")}
@@ -95,11 +118,11 @@ def staggered(suite, out, order="3421", swap_zdf=False, close_fe1=False):
     def counters(label):
         suite.phase = label
         now = suite.sample()
-        raw = suite.remote(STATS)
+        raw = suite.remote(DMA_STATS)
         stamp = time.monotonic() - start
         with (out / "dma.log").open("a") as log:
             print(stamp, label, raw, file=log)
-        current = snapshot(raw, "Y")
+        current = dma_snapshot(raw, "Y")
         print(f"+{stamp:.1f}s {label} lock={now['lock']} FE1..4", end="")
         for key in ("cc_packets", "cc_start_gaps", "cc_gaps", "cc_headers"):
             delta = [(current[key+i]-previous[key+i]) % (1 << 32) for i in "0123"]
@@ -113,7 +136,7 @@ def staggered(suite, out, order="3421", swap_zdf=False, close_fe1=False):
 
     try:
         suite.remote(f"echo Y > {PARAM}")
-        previous = snapshot(suite.remote(STATS), "Y")
+        previous = dma_snapshot(suite.remote(DMA_STATS), "Y")
         with ThreadPoolExecutor(4) as pool:
             try:
                 stations = {1: "RTL", 2: "SAT3", 3: "ARD", 4: "ZDF"}
@@ -202,11 +225,16 @@ def main():
     suite.wait_idle()
     if suite.base["version"] not in ("100-rc13-21504", "100-rc14-21504", "100-rc15-21504", "100-rc16-21504", "100-rc17-21504", "100-rc20-21504", SUITE["MODULE"]) or suite.remote("cat "+PARAM).strip() != "N":
         raise ValueError("need compatible USB with dma_cc=N")
-    snapshot(suite.remote(STATS), "N")
+    raw = suite.remote(DMA_STATS)
+    dma_snapshot(raw, "N")
+    for line in raw.splitlines():
+        if line.startswith("rotate_drain="):
+            print(line, flush=True)
     if args.staggered:
         return staggered(suite, out, args.order, args.swap_zdf, args.close_fe1)
     if args.startup:
         return startup(suite, out)
+    snapshot(suite.remote(STATS), "N")
     child = subprocess.Popen(["python3", "-u", str(HERE/"axe-acceptance.py"),
                               HOST, "--soak-only", "--soak", "600"], start_new_session=True)
     def wait(seconds):
