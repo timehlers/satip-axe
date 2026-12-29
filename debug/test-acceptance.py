@@ -45,6 +45,39 @@ for mode in ("switch=-u volts=0", "switch=-j volts=0", "mode=direct volts=0,0,0,
                 raise AssertionError((mode, extra))
     print(mode, "XP70 gate OK")
 
+# Historical counters are allowed; new delivery errors are not. Extra buffers
+# are allowed during streaming but must have been returned at idle.
+sample = (f"version={suite['MODULE']} standby=Y standby_fault=N open_mask=0 idle_pm=Y "
+          "sec_send_errors=0 pid=241 adapters=0-3 uptime=45 live=1,0,0 "
+          "enabled=1 commanded=0 lock=0 rc=0 switch=-u volts=0\n")
+sample += "".join(f"adapter={a} bad=0 full=0 dvr_overflows=3 dvr_error_bytes=123 "
+                  "dvr_short=1 dvr_skipped=2\n" for a in range(4))
+sample += "push_failures=0\nextra_ring=1 loans=0/4 floor_MiB=32\n"
+for ad in range(4):
+    sample += (f"budget ad={ad} limit=0\ncascade ad={ad} pending_B=0\n"
+               f"ad={ad} grows=3 frees=3 denied=0\nrecycle ad={ad} rotations=2\n")
+base = suite["parse"](sample)
+suite["validate"](base, base)
+assert suite["idle"](base)
+for old, new in (("loans=0", "loans=1"), ("pending_B=0", "pending_B=188"), ("frees=3", "frees=2")):
+    busy = suite["parse"](sample.replace(old, new, 1))
+    suite["validate"](busy, base)
+    assert not suite["idle"](busy)
+for key in ("dvr_overflows", "dvr_error_bytes", "dvr_short", "dvr_skipped"):
+    try:
+        suite["validate"](suite["parse"](sample.replace(key + "=", key + "=9", 1)), base)
+    except ValueError as exc:
+        assert f"adapter 0 {key}" in str(exc)
+    else:
+        raise AssertionError(key)
+try:
+    suite["parse"](sample.split("cascade ad=3")[0])
+except ValueError as exc:
+    assert "pool_stats" in str(exc)
+else:
+    raise AssertionError("missing adapter in pool_stats")
+print("DVR counter deltas, outstanding loans, pending bytes and release OK")
+
 for profile, selective, volts, high in (
     ("direct", "0", "18,13,18,18", "1"),
     ("quattro", "0", "18,13,18,13", "3"),

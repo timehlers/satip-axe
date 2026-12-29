@@ -46,20 +46,43 @@ awk '{print "uptime=" $1}' /proc/uptime
 awk '/^MemAvailable:/ {print "available_kB=" $2}' /proc/meminfo
 cat /proc/axe_flow
 cat /proc/axe_tune
+if test -r pool_stats; then cat pool_stats; fi
 """.replace("@STAGE@", build["stage"])
 
 
 def parse(text):
     fields = {}
     flow = []
+    pending = {}
+    grows = {}
+    frees = {}
     for line in text.splitlines():
         if line.startswith("adapter="):
             flow.append(dict(item.split("=", 1) for item in line.split()))
+        elif line.startswith("cascade ad="):
+            row = dict(item.split("=", 1) for item in line.split()[1:])
+            pending[row["ad"]] = int(row["pending_B"])
+        elif line.startswith("ad="):
+            row = dict(item.split("=", 1) for item in line.split())
+            grows[row["ad"]] = int(row["grows"])
+            frees[row["ad"]] = int(row["frees"])
+        elif line.startswith(("budget ", "recycle ")):
+            continue
         elif "=" in line:
             fields.update(item.split("=", 1) for item in line.split())
-    if {r["adapter"] for r in flow} != set("0123"):
+    if len(flow) != 4 or {r["adapter"] for r in flow} != set("0123"):
         raise ValueError("incomplete /proc/axe_flow")
     fields["flow"] = {r["adapter"]: [int(r[k]) for k in ("bad", "full")] for r in flow}
+    if fields["version"] == MODULE:
+        if set(pending) != set("0123") or set(grows) != set("0123"):
+            raise ValueError("incomplete DVR pool_stats")
+        loans, limit = map(int, fields["loans"].split("/"))
+        if not 0 <= loans <= limit:
+            raise ValueError("invalid DVR loan count")
+        fields["pool_idle"] = loans == 0 and not any(pending.values()) and grows == frees
+        fields["pool_grows"] = sum(grows.values())
+        errors = ("dvr_overflows", "dvr_error_bytes", "dvr_short", "dvr_skipped")
+        fields["dvr"] = {(r["adapter"], k): int(r[k]) for r in flow for k in errors}
     fields["profile"] = {"-j": "JESS", "-u": "SCR"}.get(fields.get("switch"), fields.get("mode"))
     return fields
 
@@ -77,6 +100,10 @@ def validate(now, base):
         for key in ("version", "profile", "pid", "slots", "input", "sec_send_errors", "flow"):
             if now.get(key) != base.get(key):
                 raise ValueError(f"{key} changed: {base.get(key)} -> {now.get(key)}")
+        for (ad, key), value in now.get("dvr", {}).items():
+            old = base["dvr"][ad, key]
+            if old != value:
+                raise ValueError(f"adapter {ad} {key} changed: {old} -> {value}")
         if float(now["uptime"]) < float(base["uptime"]):
             raise ValueError("box rebooted")
 
@@ -105,6 +132,8 @@ def cable_active(now, mask):
 
 
 def idle(now):
+    if not now.get("pool_idle", True):
+        return False
     if now["live"] != "1,0,0" or int(now["lock"], 16) or int(now["commanded"], 16):
         return False
     if cable_pm(now):
@@ -152,10 +181,15 @@ class Suite:
 
     def wait_idle(self):
         end = time.monotonic() + 100
-        while not idle(self.sample()):
+        now = self.sample()
+        while not idle(now):
             if time.monotonic() >= end:
-                raise ValueError("not idle after 100s; check other viewers and standby")
+                raise ValueError("not idle after 100s; check viewers, standby and DVR pool_stats")
             time.sleep(5)
+            now = self.sample()
+        if "pool_idle" in now:
+            growth = now["pool_grows"] - self.base["pool_grows"]
+            print(f"PASS DVR pool idle, no new DVR errors; extra allocations since start: {growth}", flush=True)
         if cable_pm(self.base):
             print("PASS standby, all four feeds and tones off (driver state)", flush=True)
 
