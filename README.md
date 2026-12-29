@@ -204,18 +204,34 @@ upgrade-fw verify SLOT FILE SHA256
 `verify` compares that image and the final page padding with the selected
 slot, skipping bad blocks. It rejects even corrected ECC in the pages read.
 Build 100 requires USB recovery for updates and lacks `show-boot-env`.
-Newer builds support normal NAND and standard USB boots. With the runtime
-watchdog off and streaming stopped, `show-boot-env` reads SPI twice and
+Newer builds support normal NAND and standard USB boots. With streaming
+stopped, `show-boot-env` reads SPI twice and
 checks the environment CRC. Both `plan` and `write` repeat this check and
 reject an unknown saved default. They require healthy writable
-FLEX, no bad blocks in the target, runtime watchdog off, DVB loaded but
+FLEX, no bad blocks in the target, DVB loaded but
 stopped (`axe-satip stop`). Build 100 requires read-only data (`axe-data ro`).
 Starting with build 101, stop users of `/mnt/data` but leave it writable.
 After confirmation, the updater saves a recheck request, syncs and remounts
 data read-only. It restores writable data only after successful verification.
 If any prerequisite fails, it refuses to erase.
 
-Only `upgrade-fw write SLOT FILE SHA256` programs NAND. It requires a TTY
+Starting with the build 102 updater (`d35e85e6`; not in USB #12 or NAND #14),
+`show-boot-env` and `plan` also accept an active AXE runtime watchdog
+without pausing it. Earlier updaters require a maintenance boot with
+runtime supervision off. A normal write still requires it off.
+
+On standard firmware only, a supervised operator may instead append
+`--pause-watchdog` to the write command with an active AXE runtime
+watchdog. First run `axe-nand test-watchdog` and require a successful
+pause, resume and feeder check. The slot confirmation also authorizes
+one continuous pause for erase, programming and readback. The updater
+checks for a fresh ping before maintenance, verifies the pause before
+erase and checks rearm and a new ping afterwards, including on I/O errors.
+Last close requests rearm if the process dies. A hung operation has no
+automatic reset. Never kill the feeder. If recovery is not confirmed,
+keep power connected, inspect axe-status and do not reboot.
+
+Only `upgrade-fw write SLOT FILE SHA256 [--pause-watchdog]` programs NAND. It requires a TTY
 and a slot-specific confirmation. SLOT is fw1 or fw2. Prefer the other slot.
 Overwriting the saved default requires typing `ERASE-DEFAULT-fw1` or
 `ERASE-DEFAULT-fw2`. A manual U-Boot override can make the running NAND
