@@ -59,6 +59,7 @@ out/pkg/base.done: configs/busybox.config $(wildcard patches/busybox*.patch)
 out/pkg/tools.done: configs/dropbear.h
 out/pkg/minisatip.done: patches/minisatip-pid-lookup.patch patches/minisatip-stream-batching.patch patches/minisatip-pmt-index.patch patches/minisatip-axe-standby.patch
 out/pkg/minisatip.done: patches/minisatip-axe-sources.patch
+out/pkg/minisatip.done: patches/minisatip-queue.patch patches/minisatip-queue-perf.patch
 out/pkg/minisatip.done: out/pkg/libdvbcsa.done
 out/pkg/libdvbcsa.done: patches/libdvbcsa-1.2.0-mr18.patch $(wildcard packages/rt/*)
 

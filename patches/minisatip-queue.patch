@@ -1,0 +1,35 @@
+--- a/src/csa.cpp
++++ b/src/csa.cpp
+@@ -31,5 +31,6 @@
+ extern "C" {
+ #endif
+-#include <dvbcsa/dvbcsa.h>
++#include <dvbcsa/dvbcsa.h>
++#include <dvbcsa/dvbcsa_queue.h>
+ #ifdef __cplusplus
+ }
+@@ -92,5 +93,13 @@
+ void dvbcsa_decrypt_stream(SCW *cw, SPMT_batch *batch, int batch_len) {
+     const unsigned int n = dvbcsa_bs_batch_size();
+-    std::vector<struct dvbcsa_bs_batch_s> bs(n + 1);
++    struct Queue {
++        dvbcsa_bs_queue_t *q = dvbcsa_bs_queue_alloc();
++        ~Queue() { dvbcsa_bs_queue_free(q); }
++    };
++    static thread_local Queue queue;
++    auto *q = batch_len > static_cast<int>(n) ? queue.q : nullptr;
++    auto *key = static_cast<const dvbcsa_bs_key_s *>(cw->key);
++    if (q) dvbcsa_bs_queue_set_key(q, key);
++    std::vector<struct dvbcsa_bs_batch_s> bs(n + 1);
+     int batch_size = static_cast<int>(n);
+     struct dvbcsa_bs_batch_s *b = bs.data();
+@@ -102,5 +111,6 @@
+         copy_batch(b, batch + i, len);
+-        dvbcsa_bs_decrypt((const struct dvbcsa_bs_key_s *)cw->key,
+-                          (const struct dvbcsa_bs_batch_s *)b, 184);
+-    }
++        if (!q || dvbcsa_bs_queue_submit(q, b))
++            dvbcsa_bs_decrypt(key, b, 184);
++    }
++    if (q) dvbcsa_bs_queue_flush(q);
+ }

@@ -1,0 +1,31 @@
+--- a/pmt.cpp
++++ b/pmt.cpp
+@@ -1465,4 +1465,6 @@
+     int i;
+     int pids_all = 0;
++    // The adapter is locked throughout this pass. No filter callbacks here.
++    SPid *last = nullptr;
+ 
+     if (ad->drop_encrypted &&
+@@ -1472,9 +1474,10 @@
+             pids_all = 1;
+     }
++    if (pids_all)
++        return;
+     for (i = 0; i < ad->rlen; i += DVB_FRAME) {
+         uint8_t *b = ad->buf + i;
+         int pid = PID_FROM_TS(b);
+-        if (pid == 0x1FFF ||
+-            pids_all) // When pids=all don't drop encrypted packets
++        if (pid == 0x1FFF)
+             continue;
+         if ((b[3] & 0x80) == 0x80) {
+@@ -1505,5 +1508,7 @@
+                 p->dec_err++;
+         } else if (pid > 0x001F && pid < 0x1FFF && ad->ca_mask) {
+-            SPid *p = find_pid(ad->id, pid);
++            if (!last || last->pid != pid)
++                last = find_pid(ad->id, pid);
++            SPid *p = last;
+             if (p && !p->is_decrypted) {
+                 p->is_decrypted = 1;

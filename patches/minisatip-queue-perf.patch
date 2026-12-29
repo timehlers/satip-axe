@@ -1,0 +1,510 @@
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -294,4 +294,5 @@
+ # Main executable
+ add_executable(minisatip ${MINISATIP_SOURCES})
++set_source_files_properties(src/stream.cpp src/csa.cpp PROPERTIES COMPILE_OPTIONS "-O2")
+ target_include_directories(minisatip PRIVATE
+     ${CMAKE_SOURCE_DIR}/src
+--- a/src/pmt.h
++++ b/src/pmt.h
+@@ -57,4 +57,9 @@
+ } SPMT_batch;
+ 
++static inline int get_adaptation_len(const uint8_t *b) {
++    if (!(b[3] & 0x20)) return 4;
++    return b[4] < 183 ? b[4] + 5 : 188;
++}
++
+ typedef void (*Create_CW)(void *);
+ typedef void (*Delete_CW)(void *);
+@@ -71,4 +76,5 @@
+     Set_CW set_cw, stop_cw;
+     Decrypt_Stream decrypt_stream;
++    Decrypt_Stream decrypt_ts = nullptr;
+ } SCW_op;
+ 
+--- a/src/pmt.cpp
++++ b/src/pmt.cpp
+@@ -86,13 +86,4 @@
+ }
+ 
+-static inline int get_adaptation_len(uint8_t *b) {
+-    int adapt_len = 0;
+-    if (b[3] & 0x20) {
+-        adapt_len = (b[4] < 183) ? b[4] + 5 : 188;
+-    } else
+-        adapt_len = 4;
+-    return adapt_len;
+-}
+-
+ static inline int get_has_pcr(uint8_t *b) {
+     if ((b[3] & 0x20) == 0 || b[4] == 0)
+@@ -659,4 +650,8 @@
+ 
+ void cw_decrypt_stream(SCW *cw, SPMT_batch *batch, size_t len) {
++    if (cw->op->decrypt_ts) {
++        cw->op->decrypt_ts(cw, batch, static_cast<int>(len));
++        return;
++    }
+     std::vector<SPMT_batch> outv(len + 1);
+     SPMT_batch *out = outv.data();
+@@ -1003,4 +998,5 @@
+ }
+ 
++__attribute__((optimize("O2")))
+ int pmt_decrypt_stream(adapter *ad) {
+     SPMT *pmt = NULL;
+@@ -1013,5 +1009,11 @@
+     int rlen = ad->rlen;
+     int64_t now = getTick();
+-    std::vector<int> pmt_id(static_cast<size_t>(rlen / DVB_FRAME + 10), -1);
++    // At most one entry per packet, including a possible short tail.
++    // Avoid allocating and clearing a vector for the normal DVR block.
++    int ids[266];
++    std::vector<int> large;
++    if (rlen > static_cast<int>(sizeof(ids) / sizeof(ids[0])) * DVB_FRAME)
++        large.resize(static_cast<size_t>(rlen / DVB_FRAME + 1));
++    int *pmt_id = large.empty() ? ids : large.data();
+     size_t pmt_ids = 0;
+ 
+@@ -1022,5 +1024,7 @@
+         pid = PID_FROM_TS(b);
+         if (b[3] & 0x80) {
+-            p = find_pid(ad->id, pid);
++            // Same adapter lock as CCin. Never cache the PMT itself.
++            if (!p || p->pid != pid || p->flags <= PID_STATE_INACTIVE)
++                p = find_pid(ad->id, pid);
+             pmt = get_pmt_for_existing_pid(p);
+             if (!pmt) {
+@@ -1039,4 +1043,5 @@
+             {
+                 decrypt_batch(pmt);
++                p = nullptr; // callbacks may change the PID table
+                 LOG("Parity change for %s PMT %d, new active parity %d pid "
+                     "%d "
+@@ -1057,10 +1062,13 @@
+             pmt->batch[pmt->blen].data = b;
+             pmt->batch[pmt->blen++].len = 188;
+-            pmt_id[pmt_ids++] = pmt->id;
++            // Consecutive packets of one PMT need only one final flush.
++            const int id = pmt->id;
++            if (!pmt_ids || pmt_id[pmt_ids - 1] != id)
++                pmt_id[pmt_ids++] = id;
+         }
+     }
+ 
+     // decrypt everything that's left
+-    for (int id : std::span(pmt_id).first(pmt_ids)) {
++    for (int id : std::span(pmt_id, pmt_ids)) {
+         pmt = pmts[static_cast<size_t>(id)];
+         if (pmt && pmt->blen > 0)
+@@ -1132,17 +1140,33 @@
+ // Snapshot slot indices, not pointers. Zero means absent; PID 8192 is valid.
+ class ActivePidIndex {
+-    static_assert(MAX_PIDS <= 255);
++    static_assert(MAX_PIDS <= 128);
+     SPid *base;
+-    uint8_t slots[8193] = {};
++    // At most half full. Store the key too: the snapshot must survive
++    // PID changes during PMT selection, just like the direct index.
++    uint8_t slots[256] = {};
++    uint16_t keys[256];
+ 
+   public:
+     explicit ActivePidIndex(adapter *ad) : base(ad->pids) {
+-        for (int i = 0; i < MAX_PIDS; ++i)
+-            if (base[i].flags == PID_STATE_ACTIVE && unsigned(base[i].pid) <= 8192)
+-                slots[base[i].pid] = static_cast<uint8_t>(i + 1);
++        for (int i = 0; i < MAX_PIDS; ++i) {
++            if (base[i].flags != PID_STATE_ACTIVE || unsigned(base[i].pid) > 8192)
++                continue;
++            const unsigned pid = base[i].pid;
++            unsigned k = pid & 255;
++            while (slots[k] && keys[k] != pid)
++                k = (k + 1) & 255;
++            keys[k] = static_cast<uint16_t>(pid);
++            slots[k] = static_cast<uint8_t>(i + 1);
++        }
+     }
+ 
+     SPid *operator[](unsigned pid) const {
+-        return pid <= 8192 && slots[pid] ? &base[slots[pid] - 1] : nullptr;
++        unsigned k = pid & 255;
++        while (slots[k]) {
++            if (keys[k] == pid)
++                return &base[slots[k] - 1];
++            k = (k + 1) & 255;
++        }
++        return nullptr;
+     }
+ };
+@@ -1437,4 +1461,6 @@
+     int i;
+     int pids_all = 0;
++    // The adapter is locked throughout this pass. No filter callbacks here.
++    SPid *last = nullptr;
+ 
+     if (ad->drop_encrypted &&
+@@ -1444,9 +1470,10 @@
+             pids_all = 1;
+     }
++    if (pids_all)
++        return;
+     for (i = 0; i < ad->rlen; i += DVB_FRAME) {
+         uint8_t *b = ad->buf + i;
+         int pid = PID_FROM_TS(b);
+-        if (pid == 0x1FFF ||
+-            pids_all) // When pids=all don't drop encrypted packets
++        if (pid == 0x1FFF)
+             continue;
+         if ((b[3] & 0x80) == 0x80) {
+@@ -1477,5 +1504,7 @@
+                 p->dec_err++;
+         } else if (pid > 0x001F && pid < 0x1FFF && ad->ca_mask) {
+-            SPid *p = find_pid(ad->id, pid);
++            if (!last || last->pid != pid)
++                last = find_pid(ad->id, pid);
++            SPid *p = last;
+             if (p && !p->is_decrypted) {
+                 p->is_decrypted = 1;
+@@ -1606,5 +1635,5 @@
+ #endif
+ 
+-int pmt_process_stream(adapter *ad) {
++int pmt_process_stream(adapter *ad, int first_filter) {
+     SPid *p = nullptr;
+     int i, pid;
+@@ -1614,5 +1643,7 @@
+     ad->null_packets = 0;
+ 
+-    for (i = 0; i < rlen; i += DVB_FRAME) {
++    // CCin ran under the same adapter lock. After the first possible
++    // callback, scan normally: filters can reorder the PID table.
++    for (i = first_filter; i < rlen; i += DVB_FRAME) {
+         b = ad->buf + i;
+         if (b[0] != 0x47) {
+--- a/src/csa.cpp
++++ b/src/csa.cpp
+@@ -91,5 +91,7 @@
+ }
+ 
+-void dvbcsa_decrypt_stream(SCW *cw, SPMT_batch *batch, int batch_len) {
++template<bool ts>
++static void run_batches(void *opaque, SPMT_batch *batch, int batch_len) {
++    auto *cw = static_cast<SCW *>(opaque);
+     const unsigned int n = dvbcsa_bs_batch_size();
+     struct Queue {
+@@ -101,7 +103,9 @@
+     auto *key = static_cast<const dvbcsa_bs_key_s *>(cw->key);
+     if (q) dvbcsa_bs_queue_set_key(q, key);
+-    std::vector<struct dvbcsa_bs_batch_s> bs(n + 1);
++    dvbcsa_bs_batch_s stack[33];
++    std::vector<dvbcsa_bs_batch_s> large;
++    if (n > 32) large.resize(n + 1);
+     int batch_size = static_cast<int>(n);
+-    struct dvbcsa_bs_batch_s *b = bs.data();
++    auto *b = n <= 32 ? stack : large.data();
+     int i;
+     for (i = 0; i < batch_len; i += batch_size) {
+@@ -109,5 +113,14 @@
+         if (len > batch_size)
+             len = batch_size;
+-        copy_batch(b, batch + i, len);
++        if constexpr (ts) {
++            for (int j = 0; j < len; ++j) {
++                auto *data = batch[i+j].data;
++                int offset = get_adaptation_len(data);
++                b[j] = {data + offset, static_cast<unsigned>(DVB_FRAME - offset)};
++            }
++            b[len] = {};
++        } else {
++            copy_batch(b, batch + i, len);
++        }
+         if (!q || dvbcsa_bs_queue_submit(q, b))
+             dvbcsa_bs_decrypt(key, b, 184);
+@@ -121,5 +134,6 @@
+                  .set_cw = (Set_CW)dvbcsa_set_cw,
+                  .stop_cw = NULL,
+-                 .decrypt_stream = (Decrypt_Stream)dvbcsa_decrypt_stream};
++                 .decrypt_stream = run_batches<false>,
++                 .decrypt_ts = run_batches<true>};
+ 
+ SCW_op csa_icam_op = {.algo = CA_ALGO_DVBCSA_ICAM,
+@@ -128,5 +142,6 @@
+                       .set_cw = (Set_CW)dvbcsa_set_cw_icam,
+                       .stop_cw = NULL,
+-                      .decrypt_stream = (Decrypt_Stream)dvbcsa_decrypt_stream};
++                      .decrypt_stream = run_batches<false>,
++                      .decrypt_ts = run_batches<true>};
+ 
+ void init_algo_csa() {
+--- /dev/null
++++ b/src/mini-spans.h
+@@ -0,0 +1,49 @@
++#pragma once
++#include <cstdint>
++#include <sys/uio.h>
++
++// Offsets only. Resolve subscriptions after reacquiring the adapter lock.
++struct MiniSpans {
++    static constexpr int limit = 256;
++    struct Run { uint16_t pid, end; } runs[limit];
++    const unsigned char *base = nullptr;
++    int bytes = 0, count = 0;
++
++    void begin(const unsigned char *buf, int n) {
++        count = 0;
++        bytes = n;
++        base = n > 0 && n <= limit * 188 && n % 188 == 0 ? buf : nullptr;
++    }
++
++    void record(int offset, int pid) {
++        if (!base) return;
++        if (base[offset] != 0x47) {
++            base = nullptr;
++            return;
++        }
++        if (!count || runs[count-1].pid != pid)
++            runs[count++].pid = pid;
++        runs[count-1].end = offset + 188;
++    }
++
++    int select(unsigned char *buf, int n, const uint32_t *mask, iovec *out, int &length) const {
++        length = 0;
++        if (!base || base != buf || bytes != n || !count || runs[count-1].end != n)
++            return -1;
++        int used = 0, start = 0;
++        bool append = false;
++        for (int i = 0; i < count; ++i) {
++            const auto pid = runs[i].pid;
++            const auto end = runs[i].end;
++            bool keep = (mask[256] & 1U) || (mask[pid >> 5] & (1U << (pid & 31)));
++            if (keep) {
++                if (!append) out[used++] = {buf + start, 0};
++                out[used-1].iov_len += end - start;
++                length += end - start;
++            }
++            append = keep;
++            start = end;
++        }
++        return used;
++    }
++};
+--- a/src/stream.cpp
++++ b/src/stream.cpp
+@@ -26,4 +26,5 @@
+ #include "pmt.h"
+ #include "socketworks.h"
++#include "mini-spans.h"
+ #include "srt.h"
+ #include <algorithm>
+@@ -61,5 +62,5 @@
+ SMutex bw_mutex;
+ extern int tuner_s2, tuner_t, tuner_c, tuner_t2, tuner_c2;
+-int pmt_process_stream(adapter *ad);
++int pmt_process_stream(adapter *ad, int first_filter);
+ 
+ streams *get_stream(int i) { return get_sid_nw(i); }
+@@ -836,5 +837,6 @@
+ }
+ 
+-int flush_stream(streams *sid, struct iovec *iov, int iiov, int64_t ctime) {
++static int flush_stream(streams *sid, struct iovec *iov, int iiov, int64_t ctime,
++                        sockets *locked = nullptr, int length = 0) {
+     int rv = 0;
+     char ra[50];
+@@ -874,5 +876,6 @@
+ #endif
+     {
+-        rv = sockets_writev(sid->rsock_id, iov, iiov);
++        rv = locked ? mini_http_send(locked, iov, iiov, length)
++                    : sockets_writev(sid->rsock_id, iov, iiov);
+     }
+ 
+@@ -932,5 +935,5 @@
+ }
+ 
+-int check_cc(adapter *ad) {
++int check_cc(adapter *ad, int &first_filter) {
+     int i;
+     int cc, cc_before;
+@@ -943,10 +946,16 @@
+         return 0;
+ 
++    first_filter = ad->rlen;
+     for (i = 0; i < ad->rlen; i += DVB_FRAME) {
+         b = ad->buf + i;
+-        if (b[1] & 0x80)
++        if (b[1] & 0x80) {
++            if (i < first_filter)
++                first_filter = i;
+             continue;
++        }
+ 
+         pid = PID_FROM_TS(b);
++        if ((pid == 8191 || b[0] != 0x47 || (pid == 0 && opts.emulate_pids_all)) && i < first_filter)
++            first_filter = i;
+         if (pid == 8191)
+             continue;
+@@ -957,4 +966,6 @@
+         if (!p || p->pid != pid || p->flags <= PID_STATE_INACTIVE)
+             p = find_pid(ad->id, pid);
++        if (p && p->filter != -1 && i < first_filter)
++            first_filter = i;
+ 
+         if ((!p)) {
+@@ -1015,5 +1026,5 @@
+ }
+ 
+-void check_cc2(adapter *ad) {
++static void check_cc2(adapter *ad, MiniSpans &spans) {
+     int i;
+     int cc, cc_before;
+@@ -1025,10 +1036,12 @@
+         return;
+ 
++    spans.begin(ad->buf, ad->rlen);
+     for (i = 0; i < ad->rlen; i += DVB_FRAME) {
+         b = ad->buf + i;
++        pid = PID_FROM_TS(b);
++        spans.record(i, pid);
+         if (b[1] & 0x80)
+             continue;
+ 
+-        pid = PID_FROM_TS(b);
+         if (pid == 8191)
+             continue;
+@@ -1067,5 +1080,5 @@
+ // Locks used structs in order (sockets -> stream -> adapter) to
+ // avoid races. Requires the adapter lock not held on entry.
+-int process_packets_for_stream(streams *sid, adapter *ad) {
++static int process_packets_for_stream(streams *sid, adapter *ad, const MiniSpans &spans) {
+     int i, st_id = sid->sid;
+     SPid *p;
+@@ -1128,4 +1141,13 @@
+ 
+     if (sid->type == STREAM_HTTP) {
++        static_assert(max_iov >= MiniSpans::limit);
++        int selected = spans.select(ad->buf, ad->rlen, pids, iov, total_len);
++        if (selected >= 0) {
++            if (s && s->type == TYPE_HTTP && s->id == sid->rsock_id && s->enabled)
++                flush_stream(sid, iov, selected, rtime, s, total_len);
++            else
++                flush_stream(sid, iov, selected, rtime);
++            return 0;
++        }
+         iiov = 0;
+         max_pack = 0;
+@@ -1231,11 +1253,13 @@
+          ad->id, rlen, s->lbuf, ms_ago);
+ 
+-    check_cc(ad);
++    int first_filter = 0;
++    check_cc(ad, first_filter);
+ 
+ #ifndef DISABLE_TABLES
+-    pmt_process_stream(ad);
++    pmt_process_stream(ad, first_filter);
+ #endif
+ 
+-    check_cc2(ad);
++    MiniSpans spans;
++    check_cc2(ad, spans);
+ 
+     lock.unlock();
+@@ -1243,5 +1267,5 @@
+     for (streams *sid : streams_pool)
+         if (sid->adapter == ad->id)
+-            process_packets_for_stream(sid, ad);
++            process_packets_for_stream(sid, ad, spans);
+ 
+     nsecs += getTickUs() - stime;
+--- a/src/socketworks.h
++++ b/src/socketworks.h
+@@ -122,4 +122,6 @@
+ int set_linux_socket_timeout(int sockfd);
+ int socket_enque_highprio(sockets *s, struct iovec *iov, int iovcnt);
++// Caller holds the HTTP socket lock and has summed the selected spans.
++int mini_http_send(sockets *s, iovec *iov, int count, int len);
+ int sockets_writev_prio(int sock_id, struct iovec *iov, int iovcnt,
+                         int high_prio);
+--- a/src/socketworks.cpp
++++ b/src/socketworks.cpp
+@@ -1301,14 +1301,10 @@
+ 
+ // returns -1 or -EWOULDBLOCK
+-int my_writev(sockets *s, struct iovec *iov, int iiov) {
+-    int rv = 0, len = 0, i;
++static int writev_known(sockets *s, struct iovec *iov, int iiov, int len) {
++    int rv = 0;
+     char ra[50];
+     int64_t stime = 0;
+     int _errno;
+ 
+-    len = 0;
+-    for (i = 0; i < iiov; i++)
+-        len += static_cast<int>(iov[i].iov_len);
+-
+     DEBUGM("start writev handle %d, iiov %d, len %d", s->sock, iiov, len);
+     if (opts.log & DEFAULT_LOG)
+@@ -1318,4 +1314,6 @@
+         if ((s->type == TYPE_UDP || s->type == TYPE_RTP) && len > 1450)
+             rv = writev_udp(s->sock, iov, iiov);
++        else if (iiov == 1 && s->type == TYPE_HTTP)
++            rv = static_cast<int>(write(s->sock, iov[0].iov_base, iov[0].iov_len));
+         else
+             rv = static_cast<int>(writev(s->sock, iov, iiov));
+@@ -1365,4 +1363,11 @@
+ }
+ 
++int my_writev(sockets *s, struct iovec *iov, int iiov) {
++    int len = 0;
++    for (int i = 0; i < iiov; i++)
++        len += static_cast<int>(iov[i].iov_len);
++    return writev_known(s, iov, iiov, len);
++}
++
+ // Replies queued behind stream data; a client that never reads stops here
+ #define MAX_PRIO_DATA (1024 * 1024)
+@@ -1462,17 +1467,12 @@
+ }
+ 
+-int sockets_writev_prio(int sock_id, struct iovec *iov, int iovcnt,
+-                        int high_prio) {
+-    int i, len = 0, rv = 0, offset = 0;
+-    sockets *s = get_sockets(sock_id);
+-    if (!s)
+-        return -1;
+-    for (i = 0; i < iovcnt; i++)
+-        len += static_cast<int>(iov[i].iov_len);
++static int send_known(sockets *s, struct iovec *iov, int iovcnt,
++                      int high_prio, int len) {
++    int rv = 0, offset = 0;
+     if (len == 0)
+         return 0;
+ 
+     if (fifo_used(&s->fifo) == 0) {
+-        rv = my_writev(s, iov, iovcnt);
++        rv = writev_known(s, iov, iovcnt, len);
+         if (rv == len || rv == 0 || rv == -1) {
+             s->flush_enqued_data = 0;
+@@ -1519,4 +1519,18 @@
+ }
+ 
++int mini_http_send(sockets *s, iovec *iov, int count, int len) {
++    return send_known(s, iov, count, 0, len);
++}
++
++int sockets_writev_prio(int sock_id, struct iovec *iov, int iovcnt,
++                        int high_prio) {
++    sockets *s = get_sockets(sock_id);
++    if (!s) return -1;
++    int len = 0;
++    for (int i = 0; i < iovcnt; i++)
++        len += static_cast<int>(iov[i].iov_len);
++    return send_known(s, iov, iovcnt, high_prio, len);
++}
++
+ int sockets_write(int sock_id, void *buf, size_t len) {
+     struct iovec iov[1];
