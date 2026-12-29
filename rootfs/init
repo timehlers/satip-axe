@@ -72,6 +72,8 @@ else
     boot_result=failed
 fi
 wd_progress network
+# Keep the early boot console, then limit serial traffic before DVB and RT.
+set_sysctl /proc/sys/kernel/printk '4 4 1 4'
 if [ "$wd_recovery" = no ]; then
     phase dvb-start
     if /sbin/axe-dvb load; then
