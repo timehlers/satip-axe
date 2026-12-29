@@ -4,6 +4,9 @@ This change log will be updated whenever a new official release is made
 
 ## Build 102 (candidate)
 
+* Restore paired clock writes for SCR (EN50494) without switching the
+  ADC test registers. Keep the shared transmitter clocked even when
+  both receivers on its chip are parked. JESS routing is unchanged.
 * Use the second SH4 core on the STx7108 for on-demand DVB-CSA batch
   processing. Linux stays on the host core. The asynchronous libdvbcsa
   queue falls back to the host when the RT service is unavailable or busy.
