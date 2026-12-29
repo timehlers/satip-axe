@@ -16,7 +16,6 @@ static int (*init_orig)(struct dvb_frontend *);
 static bool sec_enabled, sec_jess;
 /* Worker must not block draining other tuners on a long demod search. */
 static u8 stream_locks;
-static u32 tune_epoch[4];
 /* Serialize command boundaries with delivery, not with demod search. */
 static DEFINE_MUTEX(delivery_lock);
 static u8 slots[4], commanded, locked;

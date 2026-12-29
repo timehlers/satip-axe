@@ -10,6 +10,8 @@ static struct axe_dmx *axe_dvr_stream(struct file *file)
 	return container_of(dev, struct axe_dmx, dev);
 }
 
+#include "quad-pool.h"
+
 static int axe_dvr_open(struct inode *inode, struct file *file)
 {
 	struct axe_dmx *s = axe_dvr_stream(file);
@@ -24,8 +26,12 @@ static int axe_dvr_release(struct inode *inode, struct file *file)
 {
 	struct axe_dmx *s = axe_dvr_stream(file);
 
-	if ((file->f_flags & O_ACCMODE) == O_RDONLY)
+	if ((file->f_flags & O_ACCMODE) == O_RDONLY) {
+		mutex_lock(&s->reading);
 		WRITE_ONCE(s->reader, false);
+		pool_drop(s);
+		mutex_unlock(&s->reading);
+	}
 	return s->core->release(inode, file);
 }
 
@@ -48,7 +54,9 @@ static ssize_t axe_dvr_read(struct file *file, char __user *dst, size_t count,
 			pending = dvb_ringbuffer_avail(buf);
 		spin_unlock_irqrestore(&s->dev.lock, flags);
 	}
-	ret = s->core->read(file, dst, count, pos);
+	if (!prefixes[s - streams].old.data && prefixes[s - streams].gap_bytes)
+		pending = prefixes[s - streams].gap_bytes;
+	ret = pool_read(s, file, dst, count, pos);
 	if (ret == -EOVERFLOW) {
 		atomic_add(pending, &s->dvr_error_bytes);
 		atomic_inc(&s->dvr_overflows);
@@ -66,6 +74,8 @@ static void axe_dvr_install(struct axe_dmx *s)
 	s->ops = *s->core;
 	s->ops.open = axe_dvr_open;
 	s->ops.release = axe_dvr_release;
+	s->ops.poll = pool_poll;
+	s->ops.unlocked_ioctl = pool_ioctl;
 	s->ops.read = axe_dvr_read;
 	smp_store_release(&node->fops, &s->ops);
 }
@@ -86,6 +96,7 @@ static bool axe_dvr_flush_locked(int adapter, u32 epoch, const char *phase)
 		retry = true;
 		goto report;
 	}
+	pool_drop(s);
 	spin_lock_irqsave(&d->lock, flags);
 	result = "no-reader";
 	if (READ_ONCE(s->reader) && buf->data && !d->exit && !d->may_do_mmap) {
