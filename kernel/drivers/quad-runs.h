@@ -76,10 +76,17 @@ static void quad_runs(int a, const u8 *ts, int count)
 	bool ready;
 #ifdef AXE_DVR_BLOCK
 	/* Only the single XP70 worker calls quad_runs. */
-	static struct pid_map accepted, sections;
+	static struct feed_cache {
+		struct pid_map accepted, sections;
+		u16 keys[PID_SLOTS];
+		unsigned n;
+		bool valid, mixed, sparse;
+	} cache[4];
+	struct feed_cache *c = &cache[a];
+	unsigned k = 0;
 	bool mixed = false;
 	bool sparse = READ_ONCE(sparse_pid);
-	static bool previous_sparse = true;
+	bool previous_sparse = c->sparse;
 	struct dvb_ringbuffer *buf = &s->dev.dvr_buffer;
 	int start = 0;
 	bool wrote = false;
@@ -96,18 +103,42 @@ static void quad_runs(int a, const u8 *ts, int count)
 		stats->disabled += count;
 		goto fallback;
 	}
-	pid_map_clear(&accepted, sparse && previous_sparse);
-	if (sparse)
-		pid_map_clear(&sections, previous_sparse);
-	previous_sparse = sparse;
+	/* Start/stop counters alone miss section and filtering changes. */
+	if (sparse && c->valid && previous_sparse) {
+		list_for_each_entry(f, &d->feed_list, list_head) {
+			u16 key;
+
+			if (k >= c->n || f->pid >= 0x2000)
+				goto rebuild;
+			if (f->type == DMX_TYPE_SEC)
+				key = f->pid | 0x2000;
+			else if (f->type == DMX_TYPE_TS && f->ts_type == TS_PACKET)
+				key = f->pid | (f->feed.ts.is_filtering ? 0x4000 : 0);
+			else
+				goto rebuild;
+			if (c->keys[k++] != key)
+				goto rebuild;
+		}
+		if (k == c->n) {
+			mixed = c->mixed;
+			goto maps_ready;
+		}
+	}
+rebuild:
+	c->valid = false;
+	c->n = 0;
+	pid_map_clear(&c->accepted, sparse && previous_sparse);
+	pid_map_clear(&c->sections, sparse && previous_sparse);
+	c->sparse = sparse;
 #endif
 	list_for_each_entry(f, &d->feed_list, list_head) {
 #ifdef AXE_DVR_BLOCK
+		if (c->n >= PID_SLOTS)
+			goto fallback;
 		if (f->type == DMX_TYPE_SEC && f->pid < 0x2000) {
-			if (!mixed && !sparse)
-				pid_map_clear(&sections, false);
+			c->keys[c->n++] = f->pid | 0x2000;
 			mixed = true;
-			pid_map_add(&sections, f->pid, sparse);
+			pid_map_add(&c->sections, f->pid, sparse);
 			continue;
 		}
 #endif
@@ -117,11 +148,15 @@ static void quad_runs(int a, const u8 *ts, int count)
 			goto fallback;
 		}
 #ifdef AXE_DVR_BLOCK
+		c->keys[c->n++] = f->pid | (f->feed.ts.is_filtering ? 0x4000 : 0);
 		if (f->feed.ts.is_filtering)
-			pid_map_add(&accepted, f->pid, sparse);
+			pid_map_add(&c->accepted, f->pid, sparse);
 #endif
 	}
 #ifdef AXE_DVR_BLOCK
+	c->valid = true;
+	c->mixed = mixed;
+maps_ready:
 	/* Recheck under the same lock as dmxdev resize and release. A block
 	 * never crosses adapters and cannot exceed the reserved free space. */
 	spin_lock(&s->dev.lock);
@@ -136,8 +171,8 @@ static void quad_runs(int a, const u8 *ts, int count)
 			const u8 *p = ts + i * TS_BYTES;
 			u16 pid = ((p[1] & 31) << 8) | p[2];
 
-			section = mixed && (sections.bits[pid >> 5] & (1U << (pid & 31)));
-			if (!section && (accepted.bits[pid >> 5] & (1U << (pid & 31))))
+			section = mixed && (c->sections.bits[pid >> 5] & (1U << (pid & 31)));
+			if (!section && (c->accepted.bits[pid >> 5] & (1U << (pid & 31))))
 				continue;
 		}
 		if (i > start) {

@@ -12,7 +12,7 @@ typedef uint16_t u16;
 typedef uint32_t u32;
 #define AXE_DVR_BLOCK
 #define TS_BYTES 188
-enum { DMX_TYPE_TS, DMX_TYPE_SEC, TS_PACKET };
+enum { DMX_TYPE_TS, DMX_TYPE_SEC, TS_PACKET, PID_SLOTS = 64 };
 struct dvb_demux_feed {
 	int type, pid, ts_type;
 	struct { struct { bool is_filtering; } ts; } feed;

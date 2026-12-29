@@ -37,6 +37,7 @@ static void quad_batch(int ch, const u8 *ring, u32 off, int pending)
 				observe_pat(ch ^ 1, ts);
 #endif
 		}
+		cc_finish(ch);
 		if (valid) {
 #ifdef AXE_PID_RUNS
 			quad_runs(ch ^ 1, data, valid);

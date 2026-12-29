@@ -24,6 +24,21 @@ static inline void cc_map(int ch, int i, u16 old, u16 want)
 	cc_slots[ch][i].age = 0;
 }
 
+/* Single worker, borrowed DMA pointers valid only within quad_batch. */
+static const u8 *cc_last[PID_SLOTS];
+static u8 cc_touched[PID_SLOTS];
+static unsigned cc_used;
+
+static inline void cc_finish(int ch)
+{
+	while (cc_used) {
+		unsigned i = cc_touched[--cc_used];
+
+		axe_ts_finish_batch(&cc_slots[ch][i].state, cc_last[i]);
+		cc_last[i] = NULL;
+	}
+}
+
 static inline void cc_observe(int ch, u16 pid, const u8 *ts)
 {
 	struct cc_stats *stats = &cc_totals[ch];
@@ -44,7 +59,11 @@ static inline void cc_observe(int ch, u16 pid, const u8 *ts)
 	stats->packets++;
 	if (s->age < 5)
 		s->age++;
-	rc = axe_ts_check(&s->state, ts);
+	bool first = !cc_last[slot - 1];
+
+	rc = axe_ts_check_batch(&s->state, &cc_last[slot - 1], ts);
+	if (first && cc_last[slot - 1])
+		cc_touched[cc_used++] = slot - 1;
 	if (rc == AXE_TS_OK)
 		return;
 	s->state.seen = 0;
@@ -56,5 +75,7 @@ static inline void cc_observe(int ch, u16 pid, const u8 *ts)
 		stats->start_gaps++;
 	else
 		stats->gaps++;
-	axe_ts_check(&s->state, ts);
+	axe_ts_check_batch(&s->state, &cc_last[slot - 1], ts);
+	if (first)
+		cc_touched[cc_used++] = slot - 1;
 }
