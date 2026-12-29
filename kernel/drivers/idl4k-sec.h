@@ -362,6 +362,9 @@ static int path_clocks(int i, bool sleep)
 	u8 addr = 0x68 + c, clk[2], old[2], synt = 0, prev = 0;
 
 	lockdep_assert_held(&sec_lock);
+	/* EN50494 can transmit via a master with both receivers parked. */
+	if (sec_enabled && !sec_direct && !sec_jess && c == scr_master / 2)
+		pair = false;
 	if (pair && sleep && (commanded & (3 << (2 * c))))
 		return -EBUSY;
 	for (int n = 0; n < 2; n++) {
@@ -422,8 +425,8 @@ static int rx_power(int i, bool sleep)
 	lockdep_assert_held(&sec_lock);
 	if (!!(parked & BIT(i)) == sleep)
 		return 0;
-	/* Keep the shared SCR transmitter clocked even without a master FE open. */
-	if (sec_direct || !sec_enabled) {
+	/* Leave ADC test registers alone on SCR. Keep JESS on its own sequence. */
+	if (sec_direct || !sec_enabled || !sec_jess) {
 		if (path_clocks(i, sleep))
 			goto fail;
 		goto done;

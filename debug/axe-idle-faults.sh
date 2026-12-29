@@ -187,6 +187,36 @@ static void check_scr(void)
     puts("PASS SCR/JESS shared and per-FE senders, slot mapping, contention and close");
 }
 
+static void check_scr_clocks(void)
+{
+    const int orders[][4] = {{2,3,1,0}, {0,1,2,3}};
+    sec_jess=false;
+    for (int master=0;master<4;master++) for (int order=0;order<2;order++) {
+        reset();
+        scr_master=master;
+        volts=SEC_VOLTAGE_13;
+        for (int n=0;n<4;n++) {
+            int i=orders[order][n];
+            struct dvb_frontend fe={i};
+            commanded |= BIT(i);
+            assert(sec_search(&fe)==DVBFE_ALGO_SEARCH_SUCCESS);
+            assert(parked==(15^commanded) && stream_locks==commanded);
+            for (int c=0;c<2;c++) {
+                u8 *v=hw[c].demod;
+                bool off=c!=master/2 && !(commanded & (3 << (2*c)));
+                assert(v[R0900_SYNTCTRL]==(off ? 0x80 : 0));
+                assert((v[R0900_STOPCLK1] & 0x10)==(off ? 0x10 : 0));
+                assert((v[R0900_STOPCLK2] & 0x01)==(off ? 1 : 0));
+                assert(v[R0900_TSTTNR1]==2 && v[R0900_TSTTNR3]==2);
+                if (n==3) assert(!v[R0900_STOPCLK1] && !v[R0900_STOPCLK2]);
+            }
+        }
+    }
+    scr_master=0;
+    volts=SEC_VOLTAGE_OFF;
+    puts("PASS SCR101 clocks, all master inputs, orders 3421 and 1234");
+}
+
 static void check_planes(void)
 {
     sec_direct=true;
@@ -315,6 +345,7 @@ int main(void)
     printf("Path park/wake: %d/%d changed registers; blocked sibling %d/%d, other chip %d/%d\n",
            changed,total,sibling,total,other,total);
     check_scr();
+    check_scr_clocks();
     check_planes();
     return sibling!=total || other!=total;
 }
