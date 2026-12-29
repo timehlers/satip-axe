@@ -51,6 +51,8 @@ supervise() {
     trap '' HUP
     trap 'touch "$state/stop"' INT TERM
     trap 'rm -f "$state/ready"; rmmod axe_rt || echo "AXE RT unload failed" >&2' EXIT
+    # A firmware update may have been launched from removable media.
+    cd /
     echo check > "$check"
     grep -q 'ready=1 .*result=PASS used=0' "$check"
     touch "$state/ready"

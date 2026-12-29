@@ -28,7 +28,10 @@ insmod() {
     echo 0 > "$params/batch_reads"
 }
 rmmod() { rm -rf "$params"; }
-reset_check() { echo 'ready=1 result=PASS used=0' > "$check"; }
+reset_check() {
+    test "$(pwd -P)" = / || exit 1
+    echo 'ready=1 result=PASS used=0' > "$check"
+}
 busybox() {
     test "$1 $2 $3" = "nice -n -10" || exit 1
     echo N > "$params/requested"
@@ -69,6 +72,7 @@ cat > "$t/axe-nand" <<'EOF'
 set -eu
 test ! -d "$t/sys/module/axe_rt/parameters"
 if [ "$1" = write ]; then
+    if [ "$3" = verified ]; then test -f ./verified || exit 1; fi
     sed -i 's/rw,/ro,/' "$t/proc/mounts"
     if [ "$3" = verified ]; then sed -i 's/ro,/rw,/' "$t/proc/mounts"; fi
     exit 0
@@ -94,7 +98,9 @@ rt maintenance axe-nand repair fw1
 rt status | grep -q stopped
 cp "$t/axe-nand" "$t/upgrade-fw"
 rt start
-rt maintenance upgrade-fw write fw2 verified
+mkdir "$t/stick"
+touch "$t/stick/verified"
+(cd "$t/stick" && rt maintenance upgrade-fw write fw2 verified)
 rt status | grep -q waiting
 rt maintenance upgrade-fw write fw2 unconfirmed
 rt status | grep -q stopped
