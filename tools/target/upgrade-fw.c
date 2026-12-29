@@ -20,6 +20,7 @@
 #include <unistd.h>
 #include <zlib.h>
 #include "nand-maintenance.h"
+#include "nand-watchdog.h"
 
 enum { SLOT = 0x2000000, BLOCK = 131072, PAGE = 2048 };
 
@@ -185,9 +186,50 @@ static const char *confirmation(unsigned target, int saved)
     return target == 1 ? "ERASE-fw1" : "ERASE-fw2";
 }
 
+enum watchdog_policy { READ_ONLY, REQUIRE_OFF, REQUIRE_PAUSE };
+static enum watchdog_policy policy = READ_ONLY;
+static int pause_fd = -1;
+
+static int upgrade_ready(void)
+{
+    if (policy == REQUIRE_OFF ||
+        (policy == READ_ONLY && absent("/sys/module/axe_wdt_reset")))
+        return maintenance_ready();
+    if (!maintenance_checks()) return 0;
+    if (!runtime_active())
+        return blocked("Cannot confirm active AXE runtime watchdog and feeder.");
+    if (policy == REQUIRE_PAUSE &&
+        (!absent("/etc/axe-usb-wdt") || access(WDT_CTL, W_OK)))
+        return blocked("Need standard firmware and AXE maintenance device for pause.");
+    return 1;
+}
+
+/* Also used by err()/errx() exits during erase, programming or readback.
+ * The kernel owns last-close recovery if the process dies unexpectedly. */
+static void finish_pause(void)
+{
+    if (pause_fd < 0) return;
+    int ctl = pause_fd;
+    pause_fd = -1;
+    if (resume_watchdog(ctl) || !confirm_feeder()) {
+        warnx("watchdog recovery NOT confirmed; check axe-status, keep power on, do not reboot");
+        _exit(1);
+    }
+    puts("Runtime watchdog rearmed and feeder ping confirmed.");
+}
+
+static void begin_pause(void)
+{
+    if (policy != REQUIRE_PAUSE) return;
+    if (atexit(finish_pause)) errx(1, "cannot register watchdog recovery; no erase");
+    pause_fd = pause_watchdog();
+    if (pause_fd < 0)
+        errx(1, "watchdog pause failed; no erase; check axe-status before continuing");
+}
+
 static void require_idle(void)
 {
-    if (!maintenance_ready()) errx(1, "maintenance checks failed");
+    if (!upgrade_ready()) errx(1, "maintenance checks failed");
     FILE *live = fopen("/proc/axe_live", "r");
     unsigned enabled, filters;
     if (!live || fscanf(live, "%u %*d %u", &enabled, &filters) != 2 || enabled || filters)
@@ -323,6 +365,8 @@ static void check_slot(unsigned slot, size_t size, const uint8_t *image, enum ac
         puts("After confirmation: queue a NAND recheck, remount /mnt/data read-only and restore rw after verification.");
         printf("Plan %s: erase %u blocks, program %zu pages, verify %zu bytes\n",
                name, SLOT/BLOCK, padded/PAGE, padded);
+        if (action == PLAN && policy == READ_ONLY && runtime_active())
+            puts("Watchdog remains active. Write requires --pause-watchdog on standard firmware.");
         if (action == WRITE) {
             snprintf(path, sizeof(path), "/dev/mtd%u", slot+1);
             int out = open(path, O_RDWR | O_NOFOLLOW);
@@ -330,24 +374,34 @@ static void check_slot(unsigned slot, size_t size, const uint8_t *image, enum ac
                 errx(1, "cannot lock expected target %s", path);
             char answer[32], expected[32];
             snprintf(expected, sizeof expected, "%s\n", confirm);
+            if (policy == REQUIRE_PAUSE)
+                puts("Confirmation also authorizes pausing runtime supervision through readback.\n"
+                     "A hung update has no automatic reset. Do not interrupt power.");
             printf("Confirm independent recovery and stable power. Boot selection will not change.\n"
                    "Type %s to destroy nand-fw%u: ", confirm, slot);
             fflush(stdout);
             if (!isatty(0) || !isatty(1) || !fgets(answer, sizeof answer, stdin) ||
                 strcmp(answer, expected)) errx(1, "cancelled before erase");
             if (maintenance() != 0) errx(1, "data mount changed; no erase");
+            if (policy == REQUIRE_PAUSE) {
+                puts("Waiting up to 20 seconds for a fresh watchdog ping before maintenance.");
+                fflush(stdout);
+                if (!wait_for_ping(1)) errx(1, "no fresh watchdog ping; no erase");
+            }
             sigset_t set;
             sigfillset(&set);
             if (sigprocmask(SIG_BLOCK, &set, NULL) || mark_scan_stale())
                 err(1, "maintenance guard");
             prepare_data();
             if (maintenance() != 1) errx(1, "DATA not read-only; no erase");
-            puts("Starting erase; keep power on until verification completes");
+            puts("Preparing erase; keep power on until verification completes");
             fflush(stdout);
+            begin_pause();
             program(out, image, size);
             verify_slot(fd, offset, image, size, skipped);
             if (close(out))
                 err(1, "close target");
+            finish_pause();
             if (maintenance() != 1) errx(1, "unexpected DATA mount after verification");
             restore_data();
         }
@@ -452,10 +506,18 @@ int main(int argc, char **argv)
         argc--;
         argv++;
     }
+    if (action == WRITE) {
+        policy = REQUIRE_OFF;
+        if (argc == 5 && !strcmp(argv[4], "--pause-watchdog")) {
+            policy = REQUIRE_PAUSE;
+            argc--;
+        }
+    }
     if (argc != 4 || (action == CHECK ? strcmp(argv[1], "image") :
         (strcmp(argv[1], "fw1") && strcmp(argv[1], "fw2"))) || strlen(argv[3]) != 64 ||
         strspn(argv[3], "0123456789abcdef") != 64)
-        errx(2, "usage: upgrade-fw show-boot-env | verify|plan|write fw1|fw2 FILE SHA256 | image FILE SHA256");
+        errx(2, "usage: upgrade-fw show-boot-env | verify|plan fw1|fw2 FILE SHA256 | "
+             "write fw1|fw2 FILE SHA256 [--pause-watchdog] | image FILE SHA256");
     uint8_t *image;
     size_t size = check_image(argv[2], argv[3], &image);
     if (strcmp(argv[1], "image") && nand_lock() < 0) return 1;

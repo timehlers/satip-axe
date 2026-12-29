@@ -79,8 +79,8 @@ out/pkg/rt-libdvbcsa.done: packages/libdvbcsa.sh packages/build.sh patches/libdv
 	touch $@
 out/pkg/nfs.done: patches/nfs-utils-musl.patch
 
-out/userspace/bin/axe-nand: tools/target/nand-maintenance.h
-out/userspace/bin/upgrade-fw: tools/target/upgrade-fw.c tools/target/nand-maintenance.h out/pkg/editor.done | prepare toolchain
+out/userspace/bin/axe-nand out/userspace/bin/upgrade-fw: tools/target/nand-maintenance.h tools/target/nand-watchdog.h
+out/userspace/bin/upgrade-fw: tools/target/upgrade-fw.c out/pkg/editor.done | prepare toolchain
 	mkdir -p $(@D)
 	$(CROSS_COMPILE)gcc -Os -static -s -D__user= -I$(src)/include/uapi/mtd -Iout/pkg/fw-zlib $< out/pkg/fw-zlib/libz.a -o $@
 out/userspace/bin/%: tools/target/%.c | prepare toolchain

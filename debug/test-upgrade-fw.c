@@ -8,12 +8,72 @@
 #include <stdio.h>
 #include <string.h>
 #include <errno.h>
+#include <fcntl.h>
+#include <signal.h>
+enum wdt_fault { NORMAL, DEAD, NO_CTL, FORCED, PAUSE_FAIL, BAD_STATUS, RESUME_FAIL, NO_PING };
+static enum wdt_fault wdt;
+static int paused, resumes, leases, elapsed;
+static int mock_access(const char *path, int mode)
+{
+    (void)mode;
+    if (!strcmp(path,"/sys/module/axe_wdt_reset") ||
+        (!strcmp(path,"/dev/axe-wdt-maintenance") && wdt!=NO_CTL) ||
+        (!strcmp(path,"/etc/axe-usb-wdt") && wdt==FORCED)) return 0;
+    errno=ENOENT;
+    return -1;
+}
+static int mock_open(const char *path, int flags, ...)
+{
+    if (!strcmp(path,"/dev/null")) return open(path,flags);
+    assert(!strcmp(path,"/dev/axe-wdt-maintenance") && !paused);
+    leases++;
+    return 101;
+}
+static ssize_t mock_control(int fd, const void *buf, size_t n)
+{
+    assert(fd==101 && n==6);
+    if (!memcmp(buf,"PAUSE\n",6)) {
+        if (wdt==PAUSE_FAIL) return -1;
+        paused=1;
+    } else {
+        assert(!memcmp(buf,"RESUME",6) && paused);
+        resumes++;
+        if (wdt==RESUME_FAIL) return -1;
+        paused=0;
+    }
+    return 6;
+}
+static int mock_close(int fd)
+{
+    if (fd!=101) return close(fd);
+    paused=0;
+    return 0;
+}
+#define open mock_open
+#define close mock_close
+#define write mock_control
+#define access mock_access
+#define sleep(n) ((void)(elapsed+=(n)))
 enum data_fault { READY, RO, NO_MARKER, NO_REMOUNT, STILL_RW, NO_RESTORE, STILL_RO, MIXED };
 static enum data_fault scenario;
 static int step;
 static FILE *mount_info(const char *path, const char *mode)
 {
-    if (strcmp(path, "/proc/self/mountinfo")) return fopen(path, mode);
+    assert(!strcmp(mode, "r"));
+    if (strcmp(path, "/proc/self/mountinfo")) {
+        FILE *s=tmpfile();
+        assert(s);
+        if (strstr(path,"/data_stats")) fputs("erases=0 markers=0 errors=0\n",s);
+        else if (!strcmp(path,"/tmp/axe-runtime-wdt"))
+            fprintf(s,"active pid=%d interval=15 timeout=86\n",wdt==DEAD ? 0 : getpid());
+        else if (strstr(path,"/runtime")) fputs("Y\n",s);
+        else if (strstr(path,"/armed")) fputs(paused ? "N\n" : "Y\n",s);
+        else if (strstr(path,"/paused")) fputs(paused && wdt!=BAD_STATUS ? "Y\n" : "N\n",s);
+        else if (strstr(path,"/pings")) fprintf(s,"%d\n",wdt!=NO_PING && elapsed>=2);
+        else assert(0);
+        rewind(s);
+        return s;
+    }
     const char *flags = scenario == RO || (step == 3 && scenario != STILL_RW) ||
                         (step == 4 && scenario == STILL_RO) ? "ro" : "rw";
     FILE *f = tmpfile();
@@ -62,6 +122,7 @@ static enum fault fault;
 
 static int fake_ioctl(int fd, unsigned long op, void *arg)
 {
+    assert(policy!=REQUIRE_PAUSE || paused);
     assert(fd == 100);
     if (op == MEMERASE) {
         struct erase_info_user *e = arg;
@@ -83,6 +144,7 @@ static int fake_ioctl(int fd, unsigned long op, void *arg)
 
 static ssize_t fake_program(int fd, const void *buf, size_t n, off_t pos)
 {
+    assert(policy!=REQUIRE_PAUSE || paused);
     assert(fd == 100 && erases == SLOT/BLOCK && n == PAGE && writes < 2);
     assert(pos == writes*PAGE);
     memcpy(flash+pos, buf, n);
@@ -102,8 +164,53 @@ static void check_env(const char *entry, size_t length, int expected)
     assert(!boot_slot(env));
 }
 
+static void check_cleanup(void)
+{
+    assert(!paused && leases==1);
+    assert(resumes==(wdt!=PAUSE_FAIL && wdt!=BAD_STATUS));
+    if (!resumes) assert(!erases && !writes);
+    else assert(elapsed==2);
+}
+
+static void test_guard(void)
+{
+    assert(upgrade_ready() && !leases);
+    assert(wait_for_ping(1) && elapsed==2);
+    assert(!wait_for_ping(1) && elapsed==22);
+    elapsed=0;
+    policy=REQUIRE_OFF;
+    assert(!upgrade_ready());
+    policy=REQUIRE_PAUSE;
+    for (wdt=DEAD;wdt<=FORCED;wdt++) assert(!upgrade_ready());
+    for (wdt=NORMAL;wdt<=NO_PING;wdt++) {
+        if (wdt>=DEAD && wdt<=FORCED) continue;
+        for (fault=OK;fault<=(wdt==NORMAL ? BAD_MSG : OK);fault++) {
+            fflush(NULL);
+            pid_t child=fork();
+            assert(child>=0);
+            if (!child) {
+                assert(upgrade_ready() && !leases);
+                assert(!atexit(check_cleanup));
+                begin_pause();
+                program(100,image,sizeof image);
+                verify_slot(100,0,image,sizeof image,(uint8_t[SLOT/BLOCK]){0});
+                finish_pause();
+                exit(0);
+            }
+            int status;
+            assert(waitpid(child,&status,0)==child && WIFEXITED(status));
+            assert(WEXITSTATUS(status)==(wdt==NORMAL && fault==OK ? 0 : 1));
+        }
+    }
+    policy=READ_ONLY;
+    wdt=NORMAL;
+    puts("PASS watchdog guards, pause, recovery on write/readback errors and missing ping");
+    fflush(stdout);
+}
+
 int main(void)
 {
+    test_guard();
     for (scenario = READY; scenario <= MIXED; scenario++) {
         pid_t child = fork();
         assert(child >= 0);
