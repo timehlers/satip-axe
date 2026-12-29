@@ -20,7 +20,7 @@ compile() {
         -O3 -funroll-loops -fno-tree-vectorize -ffreestanding -fno-pic -fno-pie \
         -fno-stack-protector -ffunction-sections -fdata-sections -c "$@"
 }
-compile -DAXE_BATCH -DAXE_TICKS -DAXE_RING -DAXE_FEED "$lab/csa-worker.c" -o feed.o
+compile -DAXE_WORD_IO -DAXE_BATCH -DAXE_TICKS -DAXE_RING -DAXE_FEED "$lab/csa-worker.c" -o feed.o
 set --
 for unit in dvbcsa_bs_algo dvbcsa_bs_block dvbcsa_bs_stream dvbcsa_bs_transpose_block dvbcsa_bs_transpose_stream32 dvbcsa_block; do
     compile "$src/src/$unit.c" -o "$unit.o"
@@ -28,7 +28,7 @@ for unit in dvbcsa_bs_algo dvbcsa_bs_block dvbcsa_bs_stream dvbcsa_bs_transpose_
 done
 sh4-linux-ld --gc-sections -T "$lab/worker.ld" out/mailbox.o feed.o "$@" -o feed.elf
 sh4-linux-objcopy -j .text -O binary feed.elf rt-assist/axe-rt-batch.bin
-awk '/^#define RT_SHA256 / {gsub(/"/,"",$3); print $3 "  rt-assist/axe-rt-batch.bin"}' module/feed-expected.h | sha256sum -c -
+awk '/^#define RT_SHA256 / {gsub(/"/,"",$3); print $3 "  rt-assist/axe-rt-batch.bin"}' module/word-expected.h | sha256sum -c -
 flags="-DAXE_IDLE_TEST -DAXE_RESTART_TEST -DAXE_QUICK_TEST -DAXE_BATCH -DAXE_LONG_BATCH -DAXE_DEMAND -DAXE_RESIDENT -DAXE_ASYNC -DAXE_TICKS -DAXE_RING -DAXE_DIRECT_IN -DAXE_FEED -DAXE_ASSIST"
 make -C "$kernel" ARCH=sh CROSS_COMPILE=sh4-linux- M="$work/module" KCFLAGS="$flags" modules
 mkdir -p "$out/rt"

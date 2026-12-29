@@ -45,7 +45,18 @@ static unsigned process(const unsigned *src, unsigned *dst, unsigned count, unsi
     if (op == 1) return count;
 #endif
     if (op || count != sizeof(local)/4) return 0;
+#ifdef AXE_WORD_IO
+    /* Ring slots and the local ABI are word aligned. Keep the private
+     * copy: the shared input must not be used after validation. */
+    typedef unsigned word __attribute__((may_alias));
+    _Static_assert(sizeof(word) == 4 && _Alignof(struct axe_batch) >= 4 &&
+                   __builtin_offsetof(struct axe_batch, data) == 512, "ring layout");
+    word *words = (word *)&local;
+    for (unsigned i = 0; i < sizeof(local)/4; ++i)
+        words[i] = src[i];
+#else
     memcpy(&local, src, sizeof(local));
+#endif
     unsigned n = 0;
     for (unsigned i = 0; i < 32; ++i) {
         if (local.len[i] > 184) return 0;
@@ -62,8 +73,16 @@ static unsigned process(const unsigned *src, unsigned *dst, unsigned count, unsi
     TRACE[2] = TCNT2;
 #endif
     /* Return no schedule; the first 512 bytes are reserved. */
+#ifdef AXE_WORD_IO
+    volatile unsigned *reply = dst;
+    for (unsigned i = 0; i < 128; ++i)
+        reply[i] = 0;
+    for (unsigned i = 128; i < sizeof(local)/4; ++i)
+        reply[i] = words[i];
+#else
     memset(dst, 0, 512);
     memcpy(dst + 128, local.data, sizeof(local.data));
+#endif
     return count;
 }
 #ifdef AXE_RING

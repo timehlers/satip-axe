@@ -11,7 +11,7 @@
 #ifdef AXE_BATCH
 #include "../rt-batch.h"
 #ifdef AXE_FEED
-#include "feed-expected.h"
+#include "word-expected.h"
 #elif defined(AXE_RING)
 #include "ring-expected.h"
 #elif defined(AXE_TICKS)
