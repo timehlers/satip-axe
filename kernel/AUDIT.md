@@ -20,7 +20,8 @@ Offsets below are SH4 .text offsets, not I2C addresses. Static evidence:
   are stopped does it add 0x10/0x01 and set SYNTCTRL (0xf1b6) bit 7.
   `_demod900_standby_off` (0xec20) wakes shared resources then restores
   path clocks. The RAM experiment also changed ADC/DiSEqC power bits;
-  its 1.5 W reduction is not a measurement of the vendor sequence alone.
+  the display dropped five [0.3 W steps](../RELEASE-CHECKLIST.md#power-meter-resolution).
+  This does not isolate the effect of the vendor sequence.
 * `satpll6120_setup` (0x12694..0x12712) and `_satpll6120_init` (0x12420)
   seed registers 0x09/0x0a with 01/0c and 0b/30 respectively for the two
   chips, with both low channel-enable bits clear. Both path control bytes

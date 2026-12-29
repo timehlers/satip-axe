@@ -3,6 +3,14 @@
 Build 102 is pending hardware acceptance. Recheck all hardware
 gates on the final image, including a cold boot and restart without TTL.
 
+## Power meter resolution
+
+All wall-power readings in this project, including historical measurements
+and firmware comparisons, are displayed in 0.3 W steps. This is the display
+resolution, not an accuracy specification. Equal readings can hide a change;
+one step does not establish an exact 0.3 W difference or a precise percentage.
+The same limitation applies when the meter averages internally.
+
 ## Build 102
 
 - [ ] Confirm standard USB and NAND boot, early serial output and
@@ -114,8 +122,8 @@ known-good compatible power supply, changing no other variable.
   B/C/D/A/AB 15.5/15.2/15.2/14.6/15.5 W. ABCD 18.5 W at 37.93 Mbit/s
   (single observation; RC15 pair without RF trimming: 19.4 W at 37.36 Mbit/s).
 - [ ] Optional, not a release blocker: investigate FE1-only power on .3.
-  Both the RC15 RFAB RAM probe and stock RC16 measured 14.6 W versus
-  14.3 W on Jalle19 (+0.3 W, about 2.1%). TS rates differed; confirm
+  Both the RC15 RFAB RAM probe and stock RC16 displayed 14.6 W versus
+  14.3 W on Jalle19 (one display step). TS rates differed; confirm
   under comparable load before changing pair power. Preserve peer continuity.
 - [ ] Stock RC16: verify SSC1 hard IRQ, watchdog and dma_cc=N.
   Verify halt/reboot wait for service control and detach storage cleanly.
@@ -1776,10 +1784,10 @@ Presence below does not establish runtime or command-line compatibility.
   Initial RC1 and Stage 116 idle readings were 14.6 W.
   Separate RC1 isolation run: SAT>IP stopped 14.9 W, DVB unloaded
   14.9 W, both STV0900 in standby 13.4 W, registers restored 14.9 W.
-  The 1.5 W reduction is diagnostic only, not a production idle result.
+  The five-step drop is diagnostic only, not a production idle result.
   .3 SCR C -> C+D -> C: both Jalle and the idle2 RAM trial measured
   15.2 -> 16.7 -> 15.8 W, at 14.33/17.52/14.33 and 14.30/17.84/14.28
-  Mbit/s respectively. The 0.6 W difference is not unique to Linux 6.12.
+  Mbit/s respectively. The two-step difference is not unique to Linux 6.12.
 - [x] .3 RC4 USB, SCR input 1: wall power returned automatically from
   19.4 W to the initial 9.2 W after closing all four streams (ABCD -> idle).
 - [ ] Verify alternate shared inputs LNB2 through LNB4 on hardware for
