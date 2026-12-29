@@ -13,15 +13,62 @@ The same limitation applies when the meter averages internally.
 
 ## Build 102
 
-- [ ] Confirm standard USB and NAND boot, early serial output and
-  `/proc/sys/kernel/printk` = `4 4 1 4` after network setup. Verify the
-  recovery shell and check for serial stalls during retunes.
-- [ ] Verify on-demand RT startup, ticket progress under load, idle
-  rearm, host fallback, opt-out, watchdog and NAND maintenance.
-- [ ] Measure idle and load power with the standard firmware.
-- [ ] Check tuner standby and DVR buffer release after closing streams.
-  Compare continuity and latency at matched input rates. A peak PCR
-  lag of 1 s or more fails the live target even without packet loss.
+### Candidate archives
+
+Firmware sources: `a547b36a` (same build inputs as the tested images).
+ZIP SHA256:
+
+- USB diagnosis #22: `d15c8485245fd55b98a0a44475a266c07c7463b8b94e382b042035ba4d800d48`
+- Standard USB #24: `c3af93c97d4f0c4a05ce9ba8e55e01970f693adc732bbf0af3c464259d1d70ac`
+- NAND #26: `30e726f35a91b1b9f7da04c5625bc8d5b3d8460cb3d84d71b7e20cff882547b6`
+
+NAND **.fw** SHA256 for upgrade-fw:
+`5837c793518468b8165ac42d12d621f8d222540ab85c173a7b87ed16aaa8aa4c`.
+
+### Acceptance
+
+- [x] Verified archives and manifests. USB diagnostics, supervised NAND
+  update, watchdog pause, rearm and feeder checks passed during development.
+- [x] NAND #26 booted after targeted refresh. Initial fw1 readback matched
+  the image but required two ECC corrections. After refreshing two blocks,
+  independent image verification and three reads were clean. A separate
+  fw2 correction did not recur. Final pre-reboot scan: all partitions OK.
+- [ ] Confirm no USB RAM marker and review the current NAND scan after boot.
+- [ ] SCR continuity: four FTA streams, order 3421, 300 s. While FE2
+  started, already live FE3 and FE4 lost continuity on USB #12 and NAND
+  #26 (three and four client gaps respectively). No later gaps observed.
+  A clean USB repeat does not resolve the intermittent startup failure.
+  Run `python3 -u axe-acceptance.py RECEIVER --soak-only --soak 300`
+  from the matching test archive; require zero gaps and return to idle.
+- [x] USB #12: 1/2/4 Scrambled HD streams exercised RT tickets without
+  A/V gaps in the 10 s observation windows. Standby and RT rearm confirmed.
+  This does not establish a latency bound.
+- [ ] Repeat RT load and idle checks on final firmware; verify host fallback,
+  opt-out and DVR buffer release after growth. Compare matched input rates.
+  Peak PCR lag of 1 s or more fails the live target even without packet loss.
+- [ ] Check cold boot and restart without TTL, early console output, recovery
+  shell, printk level 4 after network setup and serial stalls during retunes.
+
+After 102: emphasize the failed readback warning on terminals and repeat
+it after watchdog cleanup. Keep plain text for logs.
+
+### Build 102 USB power
+
+Reference measurements on USB kernel #6 before the SCR clock change.
+SCR setup: SCR input 1, minisatip over HTTP. Two separate runs, each
+with 20 s to settle and 10 s of measurement per step. Both runs displayed
+9.2 W before streaming and 8.9 W after returning to standby.
+
+| HD streams | FTA (W) | FTA TS (Mbit/s) | Scrambled HD (W) | Scrambled HD TS (Mbit/s) | Difference (W) |
+|---:|---:|---:|---:|---:|---:|
+| 1 | 14.3 | 7.64 | 14.6 | 5.13 | +0.3 |
+| 2 | 15.2 | 24.53 | 15.5 | 12.50 | +0.3 |
+| 4 | 18.5 | 40.67 | 19.1 | 29.30 | +0.6 |
+
+No client A/V continuity gaps during the 10 s windows. RT ticket counts
+increased under scrambled load only. The differences are one or two
+[display steps](#power-meter-resolution) for the whole system at different
+TS rates, not a measurement of RT core power or a live latency test.
 
 ## After build 100
 
