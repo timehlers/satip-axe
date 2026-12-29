@@ -32,3 +32,9 @@ g++ -O2 -Wall -Werror -pthread -I"$musl" "$lab/test-ts-wake.cpp" -o test-wake
 ./test-wake
 g++ -O2 -Wall -Werror -I"$musl" "$lab/test-filter-pids.cpp" -o test-pids
 ./test-pids
+patch --fuzz=0 -p1 < "$musl/pool/ts-pool.patch"
+patch --fuzz=0 -p1 < "$musl/pool/ts-runs.patch"
+sed -n '/^void cDevice::Action(void)/,/^}/p' device.c > device-action.inc
+sed -n '/^bool cDvbDevice::GetTSPacket(/,/^}/p' dvbdevice.c >> device-action.inc
+g++ -O2 -Wall -Werror -I. -I"$musl" "$lab/test-recorder-run.cpp" -o test-runs
+./test-runs

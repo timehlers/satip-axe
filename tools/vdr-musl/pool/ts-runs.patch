@@ -1,0 +1,177 @@
+--- a/ci.h
++++ b/ci.h
+@@ -11,5 +11,6 @@
+ #define __CI_H
+ 
+-#include <stdint.h>
++#include <atomic>
++#include <stdint.h>
+ #include <stdio.h>
+ #include "channels.h"
+@@ -237,5 +238,6 @@
+ private:
+   cMutex mutex;
+-  cCondVar processed;
++  std::atomic<bool> postRegistered{false};
++  cCondVar processed;
+   cCiAdapter *ciAdapter;
+   cCamSlot *masterSlot;
+@@ -471,5 +473,8 @@
+        ///< to set the WantsTsData parameter in the call to the base class
+        ///< constructor to true in order to receive the TS data.
+-  virtual bool TsPostProcess(uchar *Data);
++  // Opt in only for clear packets of one PID that need no per-packet work.
++  virtual int ClearLimit(int Pid, int Count) { return 0; }
++  bool PostRegistered(void) const { return postRegistered.load(); }
++  virtual bool TsPostProcess(uchar *Data);
+        ///< If there is a cCiSession that needs to do additional processing on TS packets
+        ///< (after the CAM has done the decryption), this function will call its
+--- a/ci.c
++++ b/ci.c
+@@ -1832,5 +1832,7 @@
+ void cCiTransportConnection::SetTsPostProcessor(cCiSession *CiSession)
+ {
+-  tsPostProcessor = CiSession;
++  // Once a postprocessor registers, keep this slot on the packet path.
++  camSlot->postRegistered.store(true);
++  tsPostProcessor = CiSession;
+ }
+ 
+--- a/receiver.h
++++ b/receiver.h
+@@ -37,5 +37,6 @@
+                ///< to do things like starting/stopping a thread.
+                ///< It is guaranteed that Receive() will not be called before Activate(true).
+-  virtual void Receive(const uchar *Data, int Length) = 0;
++  virtual int RunSpace(void) { return 0; } // opt in to same-PID payload runs
++  virtual void Receive(const uchar *Data, int Length) = 0;
+                ///< This function is called from the cDevice we are attached to, and
+                ///< delivers one TS packet from the set of PIDs the cReceiver has requested.
+--- a/recorder.h
++++ b/recorder.h
+@@ -27,5 +27,5 @@
+   cUnbufferedFile *recordFile;
+   char *recordingName;
+-  bool working;
++  std::atomic<bool> working{false};
+   bool firstIframeSeen;
+   off_t fileSize;
+@@ -46,5 +46,6 @@
+        ///< to properly get a call to Activate(false) when your object is
+        ///< destroyed.
+-  virtual void Receive(const uchar *Data, int Length) override;
++  int RunSpace(void) override { return working ? ringBuffer->Free() : 0; }
++  virtual void Receive(const uchar *Data, int Length) override;
+   virtual void Action(void) override;
+ public:
+--- a/recorder.c
++++ b/recorder.c
+@@ -166,5 +166,5 @@
+        0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+        0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+-       0xFF, 0xFF}; // Length is always TS_SIZE!
++       0xFF, 0xFF}; // Adaptation packets are always delivered singly.
+      if ((Data[3] & 0b00110000) == 0b00100000 && !memcmp(Data + 4, aff, sizeof(aff)))
+         return; // Adaptation Field Filler found, skipping
+--- a/device.h
++++ b/device.h
+@@ -117,5 +117,6 @@
+ #define DTV_STAT_HAS_LOCK        0x0010
+ 
+-class cDevice : public cThread {
++class cTSBuffer;
++class cDevice : public cThread {
+   friend class cLiveSubtitle;
+   friend class cDeviceHook;
+@@ -888,5 +889,9 @@
+   virtual void CloseDvr(void);
+       ///< Shuts down the DVR.
+-  virtual bool GetTSPacket(uchar *&Data);
++  // Consumer-only offer, valid just until the next GetTSPacket.
++  cTSBuffer *runBuffer = NULL;
++  cCamSlot *runSlot = NULL;
++  int runBytes = 0;
++  virtual bool GetTSPacket(uchar *&Data);
+       ///< Gets exactly one TS packet from the DVR of this device and returns
+       ///< a pointer to it in Data. Only the first 188 bytes (TS_SIZE) Data
+--- a/dvbdevice.c
++++ b/dvbdevice.c
+@@ -2406,5 +2406,12 @@
+            if (!Data)
+               Available = 0;
+-           Data = cs->Decrypt(Data, Available);
++           uchar *original = Data;
++           int offered = Available;
++           Data = cs->Decrypt(Data, Available);
++           if (Data && Data == original && Available == TS_SIZE && offered >= 2 * TS_SIZE) {
++              runBuffer = tsBuffer;
++              runSlot = cs;
++              runBytes = offered;
++              }
+            tsBuffer->Skip(Available);
+            checkTsBuffer = Data != NULL;
+--- a/device.c
++++ b/device.c
+@@ -9,5 +9,6 @@
+ 
+ #define MUTE_DEPRECATED_FLUSH
+-#include "device.h"
++#include "device.h"
++#include "recorder-run.h"
+ #include <errno.h>
+ #include <math.h>
+@@ -1839,6 +1840,8 @@
+ void cDevice::Action(void)
+ {
+-  if (Running() && OpenDvr()) {
+-     while (Running()) {
++  if (Running() && OpenDvr()) {
++     unsigned groups = 0, grouped = 0;
++     while (Running()) {
++           runBuffer = NULL;
+            // Read data from the DVR device:
+            uchar *b = NULL;
+@@ -1852,9 +1855,30 @@
+                  int Pid = TsPid(b);
+                  bool IsScrambled = TsIsScrambled(b);
+-                 cMutexLock MutexLock(&mutexReceiver);
+-                 for (int i = 0; i < MAXRECEIVERS; i++) {
+-                     cReceiver *Receiver = receiver[i];
+-                     if (Receiver && Receiver->WantsPid(Pid)) {
+-                        Receiver->Receive(b, TS_SIZE);
++                 cMutexLock MutexLock(&mutexReceiver);
++                 bool first = true;
++                 for (int i = 0; i < MAXRECEIVERS; i++) {
++                     cReceiver *Receiver = receiver[i];
++                     if (Receiver && Receiver->WantsPid(Pid)) {
++                        int length = TS_SIZE;
++                        if (first && runBuffer && cs == runSlot && !IsScrambled &&
++                            !Receiver->startScrambleDetection && !Receiver->startEitInjection &&
++                            !cs->PostRegistered()) {
++                           int space = Receiver->RunSpace();
++                           if (space >= 2 * TS_SIZE) {
++                              int limit = min(runBytes, cs->ClearLimit(Pid, runBytes));
++                              length = RecorderRun(b, limit, space);
++                              for (int j = i + 1; length > TS_SIZE && j < MAXRECEIVERS; ++j)
++                                  if (receiver[j] && receiver[j]->WantsPid(Pid))
++                                     length = TS_SIZE;
++                              }
++                           }
++                        first = false;
++                        Receiver->Receive(b, length);
++                        if (length > TS_SIZE) {
++                           runBuffer->Skip(length);
++                           ++groups;
++                           grouped += length / TS_SIZE;
++                           break;
++                           }
+                         // Check whether the TS packet is scrambled:
+                         if (Receiver->startScrambleDetection) {
+@@ -1905,5 +1929,6 @@
+               break;
+            }
+-     CloseDvr();
++     isyslog("AXE POOL device=%d groups=%u grouped_packets=%u", DeviceNumber()+1, groups, grouped);
++     CloseDvr();
+      }
+ }

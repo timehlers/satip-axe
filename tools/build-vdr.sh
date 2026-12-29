@@ -56,7 +56,8 @@ esac
 if ! cmp -s vdr-series.patch vdr-2.8.4/.axe-patch; then
     set -- vdr-2.8.4/vdr.c vdr-2.8.4/i18n.c vdr-2.8.4/remux.h \
         vdr-2.8.4/remux.c vdr-2.8.4/recorder.c vdr-2.8.4/dvbdevice.c \
-        vdr-2.8.4/device.c vdr-2.8.4/device.h vdr-2.8.4/ringbuffer.c
+        vdr-2.8.4/device.c vdr-2.8.4/device.h vdr-2.8.4/ringbuffer.c \
+        vdr-2.8.4/receiver.h vdr-2.8.4/recorder.h vdr-2.8.4/ci.h vdr-2.8.4/ci.c
     rm -f vdr-2.8.4/.axe-patch
     tar xf 2.8.4 "$@"
     patch --fuzz=0 -d vdr-2.8.4 -p1 < vdr-series.patch

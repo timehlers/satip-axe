@@ -17,6 +17,7 @@ test -s "$(dirname "$csa")/../include/dvbcsa/dvbcsa_queue.h" || {
 patch -F0 -d "$obj/dvbapi" -p1 < "$root/tools/vdr-musl/dvbapi-queue.patch"
 if [ "${VDR_POOL:-no}" = yes ]; then
     patch -F0 -d "$obj/dvbapi" -p1 < "$root/tools/vdr-musl/dvbapi-pid.patch"
+    patch -F0 -d "$obj/dvbapi" -p1 < "$root/tools/vdr-musl/dvbapi-run.patch"
 fi
 ln -s "$PWD/vdr-2.8.4" "$obj/vdr"
 cp vdr-2.8.4/plugin.c "$obj/"

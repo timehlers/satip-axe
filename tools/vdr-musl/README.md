@@ -13,6 +13,16 @@ ring writes, throttle and dynamic TS queues). The four-device budget is
 per device. Each virtual ring spans 64 MiB for 32-bit counter rollover;
 unused pages are not preallocated. The default `VDR_POOL=no` restores
 the fixed 16 MiB queues.
+The post-Queue-2 receiver experiment in this profile uses on-demand
+producer wakeups, a per-adapter negative PID filter and ts-runs.patch.
+Rebuild core and static plugins together (private class layouts changed).
+Only the static dvbapi slot and recorder opt in. A run contains at most 32
+already clear, contiguous payload-only packets for one PID and one receiver.
+It never waits to fill a group. Active filters, a registered postprocessor,
+scramble detection, EIT injection and wrap mode use single packets. The
+recorder's free space and the current fill-control watermark limit the run.
+The AXE POOL close line counts groups and packets handed off in groups,
+not packets persisted to disk.
 Flow instrumentation is confined to debug/rt22.
 
 This is a static headless build, without dynamic plugins, keyboard, OSD

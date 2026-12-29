@@ -1,0 +1,37 @@
+--- a/SCCAMSlot.h
++++ b/SCCAMSlot.h
+@@ -60,5 +60,9 @@
+   //               arrives from the device. If not known, should be
+   //               set to Timeout.
+-  bool CanProcess(const uchar *Data, int Count);
++  // Bound a clear run so every packet would pass CanProcess in READY.
++  int ClearLimit(int Count) const {
++    return state.load() == READY ? Count - lowWaterMark.load() + TS_SIZE : 0;
++  }
++  bool CanProcess(const uchar *Data, int Count);
+   // Should be called on each cCamSlot::Decrypt(), on each packet (not only
+   // encrypted). If it returns false, Decrypt() should return NULL and
+@@ -97,5 +101,6 @@
+     return &frame;
+   }
+-  uchar *Decrypt(uchar *Data, int &Count);
++  int ClearLimit(int Pid, int Count) override;
++  uchar *Decrypt(uchar *Data, int &Count);
+   virtual bool Assign(cDevice *Device, bool Query = false);
+   virtual const char *GetCamName(void);
+--- a/SCCAMSlot.cpp
++++ b/SCCAMSlot.cpp
+@@ -139,5 +139,12 @@
+ }
+ 
+-uchar *SCCAMSlot::Decrypt(uchar *Data, int &Count)
++int SCCAMSlot::ClearLimit(int Pid, int Count)
++{
++  if (filter->MayFilter(cardIndex, Pid))
++    return 0;
++  return decsaFillControl.ClearLimit(Count);
++}
++
++uchar *SCCAMSlot::Decrypt(uchar *Data, int &Count)
+ {
+   if (!Data)
