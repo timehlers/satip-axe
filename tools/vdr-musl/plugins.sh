@@ -15,6 +15,9 @@ test -s "$(dirname "$csa")/../include/dvbcsa/dvbcsa_queue.h" || {
     echo "Rebuild libdvbcsa for the AXE queue API" >&2; exit 1
 }
 patch -F0 -d "$obj/dvbapi" -p1 < "$root/tools/vdr-musl/dvbapi-queue.patch"
+if [ "${VDR_POOL:-no}" = yes ]; then
+    patch -F0 -d "$obj/dvbapi" -p1 < "$root/tools/vdr-musl/dvbapi-pid.patch"
+fi
 ln -s "$PWD/vdr-2.8.4" "$obj/vdr"
 cp vdr-2.8.4/plugin.c "$obj/"
 patch -d "$obj" -p1 < "$root/tools/vdr-musl/static.patch"

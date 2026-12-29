@@ -30,3 +30,5 @@ g++ -O2 -Wall -Werror -pthread -I"$musl" "$lab/test-ts-pool.cpp" -o test-pool
 ./test-pool
 g++ -O2 -Wall -Werror -pthread -I"$musl" "$lab/test-ts-wake.cpp" -o test-wake
 ./test-wake
+g++ -O2 -Wall -Werror -I"$musl" "$lab/test-filter-pids.cpp" -o test-pids
+./test-pids

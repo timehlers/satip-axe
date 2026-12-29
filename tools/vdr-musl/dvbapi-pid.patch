@@ -1,0 +1,65 @@
+--- a/Filter.h
++++ b/Filter.h
+@@ -20,5 +20,6 @@
+ #define ___FILTER_H
+ 
+-#include <map>
++#include <map>
++#include "filter-pids.h"
+ #include <vector>
+ #include "DeCSA.h"
+@@ -51,5 +52,6 @@
+ {
+ private:
+-  cMutex mutex;
++  cMutex mutex;
++  FilterPids active;
+   map<pair<int, int>, pidfilters> pidmap;
+   void Collect(pidfilters &pf, uint8_t adapter_index, int pid, const unsigned char *data, int len);
+@@ -57,5 +59,6 @@
+ 
+ public:
+-  ~cDvbapiFilter();
++  ~cDvbapiFilter();
++  bool MayFilter(unsigned ad, unsigned pid) const { return active.possible(ad, pid); }
+   void Analyze(uint8_t adapter_index, unsigned char *data, int len);
+   bool SetFilter(uint8_t adapter_index, int pid, int start, unsigned char demux, unsigned char num, unsigned char *filter, unsigned char *mask);
+--- a/Filter.cpp
++++ b/Filter.cpp
+@@ -68,5 +68,6 @@
+       memcpy(it->mask, mask, DMX_FILTER_SIZE);
+       for (int i = 0; i < DMX_FILTER_SIZE; i++)
+-        it->filter[i] &= it->mask[i];
++        it->filter[i] &= it->mask[i];
++      active.set(adapter_index, pid, true);
+     }
+     else if (start == 0)
+@@ -85,5 +86,6 @@
+             {
+               DEBUGLOG("%s: deleted the last filter for pid=%04X, removing list", __FUNCTION__, pid);
+-              pidmap.erase(pmit);
++              pidmap.erase(pmit);
++              active.set(adapter_index, pid, false);
+             }
+             break;
+@@ -100,5 +102,6 @@
+   cMutexLock lock(&mutex);
+   DEBUGLOG("%s", __FUNCTION__);
+-  pidmap.clear();
++  pidmap.clear();
++  active.clear();
+ }
+ 
+@@ -197,8 +200,8 @@
+ void cDvbapiFilter::Analyze(uint8_t adapter_index, unsigned char *data, int len)
+ {
+-  cMutexLock lock(&mutex);
+-  int pid = ((data[1] << 8) + data[2]) & MAX_CSA_PID;
+-  if ((unsigned) pid >= MAX_CSA_PID || pid == 0)
+-    return;
++  int pid = ((data[1] << 8) + data[2]) & MAX_CSA_PID;
++  if ((unsigned) pid >= MAX_CSA_PID || pid == 0 || !MayFilter(adapter_index, pid))
++    return;
++  cMutexLock lock(&mutex);
+   map<pair<int, int>, pidfilters>::iterator pmit = pidmap.find(make_pair(adapter_index, pid));
+   if (pmit == pidmap.end())
