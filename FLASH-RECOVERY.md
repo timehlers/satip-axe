@@ -38,6 +38,8 @@ Go to [readback failures](#readback-failures).
    if uncertain. The Linux updater never changes the saved environment.
    The [direct U-Boot procedure](#direct-u-boot-install) explicitly does.
 3. Use the [USB RAM boot instructions](README.md#usb-ram-test-no-serial-console-required).
+   Prefer a small USB 2.0 stick for both recovery and flashing. Linux may
+   mount a stick that the original U-Boot cannot detect.
    Verify the trusted USB ZIP, extract it to the root of the first FAT32
    partition, check `sha256sum -c SHA256SUMS` there and cold boot via USB0.
    The ZIP's `idl4k.scr` loads **USB firmware into RAM**. A slot-test

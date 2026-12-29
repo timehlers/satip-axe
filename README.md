@@ -428,6 +428,12 @@ Stop the receiver with Ctrl+C. This does not change remote syslog.
 
 ## USB RAM test (no serial console required)
 
+For best compatibility with the original IDL4K U-Boot, use a small USB 2.0
+stick with an MBR partition table and one FAT32 partition. In our experience,
+1–8 GB is a good starting point, not a hard limit. U-Boot may miss USB 3.x
+sticks and larger USB 2.0 sticks even when Linux mounts them normally.
+Making the partition smaller may not help. This also applies to USB flashing.
+
 Run `make usb`. Extract `out/satip-axe-101-usb.zip` at the root of
 the first partition of a separate empty FAT32 stick. Keep the filenames
 `satip-axe-101-usb.fw`, `idl4k.scr` and `SHA256SUMS` unchanged.
